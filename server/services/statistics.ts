@@ -7,6 +7,7 @@ import { isRowRestricted, ownerEq, ownerViaContract } from "@/lib/ownership";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
 import type { DateRange } from "@/lib/date-range";
 import { getOpenAgingExcludedIssues } from "@/lib/invoice-data-quality";
+import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
   AGING_BUCKET_KEYS,
   type AgingBucketKey,
@@ -815,6 +816,103 @@ async function getInvoiceAgingForDate(
     else out.bucket90 = round2(new Prisma.Decimal(out.bucket90).plus(remain));
   }
   return out;
+}
+
+// 年度总结专用:精确到 asOf 时刻的逾期应收,不把当前时刻扩张到 UTC 日末。
+export async function getAnnualAgingAt(user: SessionUser, asOf: Date): Promise<AnnualAgingData> {
+  requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
+  const empty: AnnualAgingData = {
+    buckets: { "0-30": 0, "31-60": 0, "61-90": 0, "90+": 0 },
+    totalReceivable: 0,
+    over90Amount: 0,
+    over90Ratio: 0,
+    dataQualityExcludedAmount: 0,
+    dataQualityExcludedInvoiceCount: 0,
+    customers: []
+  };
+  const invoices = await prisma.invoice.findMany({
+    where: {
+      deletedAt: null,
+      status: "ISSUED",
+      actualIssueDate: { lte: asOf },
+      ...(ownerViaContract(user) as Prisma.InvoiceWhereInput)
+    },
+    select: {
+      id: true,
+      customerId: true,
+      customerName: true,
+      amount: true,
+      actualIssueDate: true,
+      dueDate: true
+    }
+  });
+  if (invoices.length === 0) return empty;
+
+  const [dqMap, paid] = await Promise.all([
+    getOpenAgingExcludedIssues(invoices.map((invoice) => invoice.id)),
+    prisma.payment.groupBy({
+      by: ["invoiceId"],
+      where: {
+        invoiceId: { in: invoices.map((invoice) => invoice.id) },
+        status: { in: ["CONFIRMED", "RECONCILED"] },
+        receivedAt: { lte: asOf },
+        deletedAt: null
+      },
+      _sum: { amount: true }
+    })
+  ]);
+  const paidMap = new Map(paid.map((row) => [row.invoiceId, new Prisma.Decimal(row._sum.amount ?? 0)]));
+  const customerMap = new Map<string, { name: string; total: Prisma.Decimal; over90: Prisma.Decimal; count: number }>();
+  let dataQualityExcludedAmount = new Prisma.Decimal(0);
+  let dataQualityExcludedInvoiceCount = 0;
+
+  for (const invoice of invoices) {
+    const basisDate = invoice.dueDate ?? invoice.actualIssueDate;
+    if (!basisDate) continue;
+    const remaining = new Prisma.Decimal(invoice.amount).minus(paidMap.get(invoice.id) ?? 0);
+    if (remaining.lessThanOrEqualTo(0.01)) continue;
+    if (asOf.getTime() < new Date(basisDate).getTime()) continue;
+    if (dqMap.get(invoice.id)?.length) {
+      dataQualityExcludedAmount = dataQualityExcludedAmount.plus(remaining);
+      dataQualityExcludedInvoiceCount += 1;
+      continue;
+    }
+    const days = daysBetween(asOf, new Date(basisDate));
+    const bucket = bucketOf(days);
+    const key = bucket === "0-30" ? "0-30" : bucket === "31-60" ? "31-60" : bucket === "61-90" ? "61-90" : "90+";
+    empty.buckets[key] = round2(new Prisma.Decimal(empty.buckets[key]).plus(remaining));
+    const customer = customerMap.get(invoice.customerId) ?? {
+      name: invoice.customerName,
+      total: new Prisma.Decimal(0),
+      over90: new Prisma.Decimal(0),
+      count: 0
+    };
+    customer.total = customer.total.plus(remaining);
+    if (key === "90+") customer.over90 = customer.over90.plus(remaining);
+    customer.count += 1;
+    customerMap.set(invoice.customerId, customer);
+  }
+
+  empty.totalReceivable = round2(
+    new Prisma.Decimal(empty.buckets["0-30"])
+      .plus(empty.buckets["31-60"])
+      .plus(empty.buckets["61-90"])
+      .plus(empty.buckets["90+"])
+  );
+  empty.over90Amount = empty.buckets["90+"];
+  empty.over90Ratio = empty.totalReceivable > 0
+    ? round2(new Prisma.Decimal(empty.over90Amount).div(empty.totalReceivable).mul(100))
+    : 0;
+  empty.dataQualityExcludedAmount = round2(dataQualityExcludedAmount);
+  empty.dataQualityExcludedInvoiceCount = dataQualityExcludedInvoiceCount;
+  empty.customers = [...customerMap.entries()].map(([key, row]) => ({
+    key,
+    name: row.name,
+    totalReceivable: round2(row.total),
+    over90Amount: round2(row.over90),
+    invoiceCount: row.count
+  })).sort((a, b) => b.totalReceivable - a.totalReceivable || a.name.localeCompare(b.name, "zh-CN"));
+  return empty;
 }
 
 // 4. Top 客户（按合同额 / 回款额）

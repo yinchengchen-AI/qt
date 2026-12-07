@@ -21,6 +21,8 @@ import {
   generateLLMReport,
   generateLocalSummary
 } from "@/server/services/ai-report-generation";
+import { annualSummaryFixture } from "@/tests/fixtures/annual-summary";
+import type { BusinessReportData } from "@/server/services/business-report-data";
 import {
   businessReportDataFixture as fixture,
   reportOptions as options
@@ -105,5 +107,26 @@ describe("AI 经营报告", () => {
     const mod = await import("@/server/services/ai-report-generation");
     await expect(mod.generateLLMReport(fixture, options)).rejects.toMatchObject({ status: 503 });
     await expect(mod.generateBusinessReport(fixture, options)).resolves.toMatchObject({ source: "LOCAL" });
+  });
+});
+
+describe("年度规则摘要", () => {
+  it("包含年度同比与续签发现", () => {
+    const annual = annualSummaryFixture();
+    const data: BusinessReportData = {
+      ...fixture,
+      annual: {
+        year: annual.year,
+        isCurrentYear: annual.isCurrentYear,
+        previousOverview: annual.previousOverview,
+        yoy: annual.yoy,
+        customerStats: annual.customerStats,
+        contractStats: annual.contractStats
+      }
+    };
+    const report = generateLocalSummary(data);
+
+    expect(report.keyFindings.some((item) => item.includes("合同额同比 25%"))).toBe(true);
+    expect(report.keyFindings.some((item) => item.includes("续签合同 1 份"))).toBe(true);
   });
 });

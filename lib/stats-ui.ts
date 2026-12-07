@@ -38,6 +38,12 @@ export const CATEGORICAL_COLORS = [
   "#1890ff", // antd blue
 ] as const;
 
+/** 同比增长率(百分比);上年非正基数时无可比增长率。 */
+export function calcGrowthRate(current: number, previous: number): number | null {
+  if (previous <= 0) return null;
+  return Number((((current - previous) / previous) * 100).toFixed(2));
+}
+
 /** 账龄桶 */
 export type AgingBucket = "0-30" | "31-60" | "61-90" | "90+";
 export const AGING_BUCKETS: AgingBucket[] = ["0-30", "31-60", "61-90", "90+"];

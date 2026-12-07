@@ -561,7 +561,7 @@ PLANNED ─confirm─▶ CONFIRMED ─reconcile─▶ RECONCILED
 
 ## 11. 统计分析
 
-**路径**:`统计分析 / 总览 / 账龄 / 业绩`
+**路径**:`统计分析 / 总览 / 年度总结 / 账龄 / 业绩排行`
 
 ### 11.1 总览(Overview)
 
@@ -615,7 +615,19 @@ PLANNED ─confirm─▶ CONFIRMED ─reconcile─▶ RECONCILED
 - **导出**: Excel `业绩排行_<dimension>_<YYYY-MM-DD>.xlsx`,走 `/api/statistics/export?type=performance&dimension=...`,仅 ADMIN / FINANCE(满足 `STATISTICS:EXPORT`)
 - 移动端同上(图表/表格只显示 Top 5)
 
-### 11.4 Top 客户
+### 11.4 年度业绩总结(Annual Summary)
+
+- **入口与范围**:`/statistics/annual-summary`,默认当前年,年份写入 `?year=YYYY`;ADMIN / FINANCE / OPS 看全公司,SALES / EXPERT 只看自己负责合同的年度数据,不显示团队排行。
+- **年度同比**:当前年统计 1 月 1 日至当前时刻,对比上年同期;历史年统计完整自然年,对比完整上一年。上年金额 `<= 0` 时显示「上年无有效基数」,闰日上年同期钳制到 2 月 28 日。
+- **核心内容**:合同 / 开票 / 回款及同比、月度趋势、负责人 Top 10、区域 Top 5、客户贡献 Top 10、Top5 客户集中度、服务类型、新签 / 续签、期末逾期应收与 90+ 风险。
+- **业务口径**:合同按 `signDate`、开票按 `actualIssueDate`、回款按 `receivedAt` 分别过滤;三类金额均按合同负责人 `ownerUserId` 归因,不混入“本人签约但他人负责”的合同。回款率指「已回款 / 已开票」。
+- **客户指标**:新增客户按客户 `createdAt` 和客户负责人统计;成交客户是年度有效合同的去重客户,按合同负责人归因。两者可重叠,不能相加。续签直接以本年度合同自身 `renewedFromId` 非空判定,源合同删除不影响续签统计。
+- **期末应收**:按到期日口径,发票开具与回款均严格截止到年度终点;期末后开票 / 回款不计入。年度内开票 / 回款与期末逾期应收是不同指标,不混算。
+- **历史说明**:整份报告基于当前业务记录回算,合同状态、负责人、客户区域、红冲 / 退款及数据质量标记取当前值,不是不可变历史快照。
+- **AI 年度解读**:点击「生成经营解读」后按年份生成,切年清空旧结果。只发送同比、数量、续签、服务类型和风险等白名单聚合指标,不发送客户 / 员工名称或 ID、合同 / 发票明细;AI 不可用时显示规则摘要。
+- **PDF / Excel**:满足 `STATISTICS:EXPORT` 时显示入口,默认 ADMIN / FINANCE 可用;管理员授权后 SALES / EXPERT 也只能导出自己的数据。PDF 含 TopN 调节行;Excel 含年度总览、完整维度、合同 / 开票 / 回款明细及全量总计,预收款、红冲原票和负票均保留,便于逐类对账。
+
+### 11.5 Top 客户
 
 - 独立 API(`/api/statistics/top-customers`),通常被总览 / 账龄页引用
 - 维度:合同金额(`metric=contract`) / 回款金额(`metric=payment`),Top N(默认 10,上限 50)

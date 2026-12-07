@@ -39,7 +39,31 @@ export function buildBusinessReportPayload(data: BusinessReportData): Record<str
     统计区间: { 开始: localIsoDate(data.range.from), 结束: localIsoDate(data.range.to) },
     业绩总览: data.overview,
     应收账龄: data.aging,
-    月度趋势: data.series ?? []
+    月度趋势: data.series ?? [],
+    ...(data.annual ? {
+      年度对比: {
+        年份: data.annual.year,
+        是否当年截至当前: data.annual.isCurrentYear,
+        上年业绩总览: data.annual.previousOverview,
+        同比增长率: data.annual.yoy,
+        客户指标: {
+          新增客户: data.annual.customerStats.newCount,
+          上年新增客户: data.annual.customerStats.previousNewCount,
+          成交客户: data.annual.customerStats.activeCount,
+          Top5客户集中度: data.annual.customerStats.top5Concentration
+        },
+        合同与续签: {
+          新签合同数: data.annual.contractStats.newCount,
+          续签合同数: data.annual.contractStats.renewalCount,
+          续签金额: data.annual.contractStats.renewalAmount,
+          服务类型: data.annual.contractStats.byServiceType.map((row) => ({
+            服务类型: row.label,
+            合同数: row.contractCount,
+            合同额: row.contractAmount
+          }))
+        }
+      }
+    } : {})
   };
 }
 
@@ -68,6 +92,12 @@ export function generateLocalSummary(data: BusinessReportData, now = new Date())
   const o = data.overview;
   const a = data.aging;
   const keyFindings = [
+    ...(data.annual?.yoy.contractAmount !== null && data.annual?.yoy.contractAmount !== undefined
+      ? [`合同额同比 ${data.annual.yoy.contractAmount}%`]
+      : []),
+    ...(data.annual
+      ? [`续签合同 ${data.annual.contractStats.renewalCount} 份，金额 ${data.annual.contractStats.renewalAmount.toFixed(2)} 元`]
+      : []),
     `90+ 天应收 ${a.over90Amount.toFixed(2)} 元，占比 ${a.over90Ratio}%`,
     ...(a.dataQualityExcludedAmount > 0
       ? [`数据质量隔离金额 ${a.dataQualityExcludedAmount.toFixed(2)} 元，不计入当前应收口径`]

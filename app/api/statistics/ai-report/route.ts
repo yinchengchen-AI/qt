@@ -3,14 +3,23 @@ import { err, ok } from "@/lib/api";
 import { resolveStatsRange } from "@/lib/date-range";
 import { runWithRequestContext } from "@/lib/request-context";
 import { requireSession } from "@/lib/session";
+import { annualSummaryQuerySchema, assertAnnualYear } from "@/lib/validators/annual-summary";
 import { generateBusinessReport } from "@/server/services/ai-report-generation";
-import { collectBusinessReportData } from "@/server/services/business-report-data";
+import {
+  collectAnnualBusinessReportData,
+  collectBusinessReportData
+} from "@/server/services/business-report-data";
 
 const query = z.object({
+  year: annualSummaryQuerySchema.shape.year,
   range: z.enum(["month", "quarter", "year"]).optional(),
   from: z.string().datetime().optional(),
   to: z.string().datetime().optional(),
   force: z.enum(["1"]).optional()
+}).superRefine((value, context) => {
+  if (value.year !== undefined && (value.range || value.from || value.to)) {
+    context.addIssue({ code: "custom", path: ["year"], message: "year 不能与 range/from/to 混用" });
+  }
 });
 
 export async function GET(req: Request) {
@@ -18,11 +27,19 @@ export async function GET(req: Request) {
     try {
       const user = await requireSession();
       const parsed = query.parse(Object.fromEntries(new URL(req.url).searchParams));
-      const range = resolveStatsRange({ preset: parsed.range, from: parsed.from, to: parsed.to });
-      const data = await collectBusinessReportData(user, range);
+      if (parsed.year !== undefined) assertAnnualYear(parsed.year);
+      const data = parsed.year !== undefined
+        ? await collectAnnualBusinessReportData(user, parsed.year)
+        : await collectBusinessReportData(
+            user,
+            resolveStatsRange({ preset: parsed.range, from: parsed.from, to: parsed.to })
+          );
+      const cacheScope = parsed.year !== undefined
+        ? `annual:${parsed.year}:${user.id}:${user.roleCode}`
+        : `${user.id}:${user.roleCode}`;
       const report = await generateBusinessReport(data, {
         userId: user.id,
-        cacheScope: `${user.id}:${user.roleCode}`,
+        cacheScope,
         force: parsed.force === "1"
       });
       return ok(report);

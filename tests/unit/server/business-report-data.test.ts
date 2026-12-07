@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "@/lib/session";
-import { collectBusinessReportData } from "@/server/services/business-report-data";
+import { collectAnnualBusinessReportData, collectBusinessReportData } from "@/server/services/business-report-data";
+import { buildBusinessReportPayload } from "@/server/services/ai-report-generation";
+import { getAnnualSummary } from "@/server/services/annual-summary";
+import { annualSummaryFixture } from "@/tests/fixtures/annual-summary";
 import { getInvoiceAging, getOverview, getTimeSeries } from "@/server/services/statistics";
 import {
   agingResultFixture,
@@ -15,6 +18,8 @@ vi.mock("@/server/services/statistics", () => ({
   getInvoiceAging: vi.fn(),
   getTimeSeries: vi.fn()
 }));
+
+vi.mock("@/server/services/annual-summary", () => ({ getAnnualSummary: vi.fn() }));
 
 beforeEach(() => {
   vi.mocked(getOverview).mockResolvedValue(overviewFixture);
@@ -38,5 +43,31 @@ describe("collectBusinessReportData", () => {
     expect(result).toEqual(businessReportDataFixture);
     expect(JSON.stringify(result)).not.toContain("PRIVATE-001");
     expect(JSON.stringify(result)).not.toContain("i-private");
+  });
+});
+
+describe("collectAnnualBusinessReportData", () => {
+  it("仅白名单年度聚合进入最终 payload，客户和员工标识被剔除", async () => {
+    const annual = annualSummaryFixture();
+    annual.customers[0]!.name = "PRIVATE-CUSTOMER";
+    annual.customers[0]!.key = "PRIVATE-CUSTOMER-ID";
+    annual.team![0]!.name = "PRIVATE-OWNER";
+    annual.team![0]!.key = "PRIVATE-OWNER-ID";
+    annual.aging.customers[0]!.name = "PRIVATE-AGING-CUSTOMER";
+    vi.mocked(getAnnualSummary).mockResolvedValue(annual);
+    const user = { id: "admin-1", roleCode: "ADMIN" } as SessionUser;
+
+    const result = await collectAnnualBusinessReportData(user, 2026);
+    const payloadText = JSON.stringify(buildBusinessReportPayload(result));
+
+    expect(getAnnualSummary).toHaveBeenCalledWith(user, 2026);
+    expect(result.annual?.yoy.contractAmount).toBe(25);
+    expect(result.annual?.contractStats.renewalAmount).toBe(400);
+    expect(payloadText).toContain("Top5客户集中度");
+    expect(payloadText).not.toContain("PRIVATE-CUSTOMER");
+    expect(payloadText).not.toContain("PRIVATE-OWNER");
+    expect(payloadText).not.toContain("PRIVATE-AGING-CUSTOMER");
+    expect(payloadText).not.toContain("topCustomers");
+    expect(payloadText).not.toContain("team");
   });
 });

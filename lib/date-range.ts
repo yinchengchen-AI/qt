@@ -86,6 +86,35 @@ export function presetRange(preset: RangePreset, now: Date = new Date()): DateRa
   return { from, to: now };
 }
 
+export function resolveAnnualRange(year: number, now: Date = new Date()): {
+  range: DateRange;
+  previousRange: DateRange;
+  isCurrentYear: boolean;
+} {
+  const isCurrentYear = year === now.getFullYear();
+  const range = isCurrentYear
+    ? { from: new Date(year, 0, 1), to: new Date(now) }
+    : { from: new Date(year, 0, 1), to: new Date(year, 11, 31, 23, 59, 59, 999) };
+  const previousRange = isCurrentYear
+    ? {
+        from: new Date(year - 1, 0, 1),
+        to: new Date(
+          year - 1,
+          now.getMonth(),
+          Math.min(now.getDate(), new Date(year - 1, now.getMonth() + 1, 0).getDate()),
+          now.getHours(),
+          now.getMinutes(),
+          now.getSeconds(),
+          now.getMilliseconds()
+        )
+      }
+    : {
+        from: new Date(year - 1, 0, 1),
+        to: new Date(year - 1, 11, 31, 23, 59, 59, 999)
+      };
+  return { range, previousRange, isCurrentYear };
+}
+
 /**
  * 统一的统计区间解析:预设 > 自定义 from/to > 默认本月。
  * 全统计模块(总览 / 业绩排行 / 账龄)统一用它,消除

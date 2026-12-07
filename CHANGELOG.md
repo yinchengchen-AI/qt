@@ -2,6 +2,29 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.28.0(2026-12-07)年度业绩总结
+
+新增公司 / 个人年度业绩总结，集中呈现同比、月度趋势、团队 / 客户 / 区域 / 服务类型、续签与期末逾期应收；PDF 与 Excel 可直接用于年度汇报和逐类对账。**DB schema / migrations: 无变化**。
+
+### 变更
+
+- **feat(statistics)**: 新增 `/statistics/annual-summary` 与年度只读 API。当前年对比上年同期，历史年对比完整上一年；覆盖合同、开票、回款、新增 / 成交客户、Top5 集中度、新签 / 续签和期末 90+ 风险。
+- **feat(ownership)**: 年度维度与明细采用 strict-owner，排除“本人签约但他人负责”的合同；客户 / 区域从合同 owner 的结果集反查，团队完整保留 ADMIN、停用及已删除 owner 的历史业绩。
+- **feat(export)**: PDF 提供 TopN 调节行；Excel 提供年度总览、完整维度及合同 / 开票 / 回款三类明细。红冲原票、负票和未关联发票的预收款均保留，表尾取全量总计，截断只影响明细展示。
+- **feat(ai)**: 年度经营解读按需生成，缓存按年份、用户和角色隔离；prompt 仅含白名单聚合指标，不含客户 / 员工名称或 ID、合同 / 发票明细，支持规则摘要降级和切年请求取消。
+- **fix(aging)**: 年度期末应收按精确截止时间计算，排除期末后发票与回款，不将当前时刻扩张到 UTC 日末。
+- **test**: 增加年度区间、strict-owner、跨年度聚合、期末边界、三类明细、动态导出权限、AI 白名单及三端真实流程回归；用户手册补充完整指标口径与历史回算说明。
+
+### 验证
+
+- `npm run typecheck`、`npm run lint`、`npm run build`: PASS。
+- 年度相关及共用 AI Vitest 回归: 39 个用例 PASS；新增 Playwright 三项目: 10 passed / 2 skipped（SALES 角色仅在 chromium 验证，避免既有登录限流）。
+- 真实年度 API → 页面 → PDF / Excel 流程通过，三类导出明细总计与年度 API 对平。
+- 完整 `npm test` 为 1192 / 1194 通过；2 个失败均为既有证书任务在本地缺少 `CertificateExpiryNotice` 表时产生大量错误并超过 5 秒，相关测试文件独立运行通过，本功能未修改证书逻辑或数据库。
+- 完整 Playwright 为 122 passed / 59 failed / 65 skipped / 81 did not run；年度用例全部通过，失败集中在既有登录、`networkidle`、区域和 responsive 场景。用户在知悉上述既有验证结果后明确要求提交并部署，本次发版不改变证书逻辑或既有 E2E 场景。
+
+
+
 ## v0.27.1(2026-11-25)CI 供应链策略修复
 
 将 `@types/node` 从 22.20.6 调整为 22.20.5。22.20.6 发布于本版推送当天,触发 CI pnpm minimumReleaseAge 检查;22.20.5 仍满足 Vite 8 的 `>=22.12.0` 要求且符合既有供应链策略,**不通过放宽安全检查绕过**。**DB schema / migrations: 无变化**。

@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.27.1-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.28.0-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.27.1**(2026-11-25)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.28.0**(2026-12-07)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-11-25 — AI 经营解读、周报复用与权限缓存隔离 -->
+<!-- 最近更新于 2026-12-07 — 公司/个人年度业绩总结、可核对导出与白名单 AI 解读 -->
 
 ---
 
@@ -29,7 +29,7 @@
 | **合同管理** | 合同 CRUD、状态机 (DRAFT → ACTIVE → CLOSED)、电子发票号、红冲、附件管理、自动状态推进 (cron) |
 | **开票管理** | 发票 CRUD、R-11 回款保护、开票金额上限校验、红冲、与回款的关联关系 |
 | **回款管理** | 回款登记、确认 / 对账、与发票的双向关联、R-08 合同级开票限额 |
-| **统计分析** | 总览 / 账龄 / 业绩 / Top 排行、xlsx 导出 (exceljs 流式) |
+| **统计分析** | 总览 / 年度总结 / 账龄 / 业绩 / Top 排行、PDF 与 xlsx 导出 |
 | **消息与公告** | 通知中心 (全部 / 未读 / 已读 / 公告)、逾期合同跟进回款提醒、操作日志、员工档案 |
 
 ### 技术亮点
@@ -169,6 +169,7 @@ if (sumAmt > newAmount + TOL.toNumber()) {
 ### 统计分析
 
 - **总览** — 月/季/年切换,统计客户数、合同额、开票额、回款额
+- **年度总结** — 公司 / 个人年度同比、月度趋势、团队 / 客户 / 区域 / 服务类型、续签与期末逾期应收,提供三类明细对账导出和白名单 AI 解读
 - **账龄分析** — 按账龄区间统计待回款金额
 - **业绩排行** — 按员工统计业绩,支持 xlsx 导出
 - **Top 排行** — Top 客户 / Top 合同按金额排序
@@ -396,6 +397,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.28.0(2026-12-07)年度业绩总结
+
+新增公司 / 个人年度总结:同比、月度趋势、团队 / 客户 / 区域 / 服务类型、续签和期末逾期应收集中呈现;PDF 提供 TopN 调节行,Excel 提供合同 / 开票 / 回款明细及全量总计。年度 AI 仅使用白名单聚合指标,strict-owner 与动态导出权限保持行级隔离。无 DB schema 变化。
 
 ### v0.27.1(2026-11-25)CI 供应链策略修复
 

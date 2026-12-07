@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api";
 import type { SessionUser } from "@/lib/session";
 import { ERROR_CODES } from "@/types/errors";
 import { GET } from "@/app/api/statistics/ai-report/route";
-import { collectBusinessReportData } from "@/server/services/business-report-data";
+import { collectAnnualBusinessReportData, collectBusinessReportData } from "@/server/services/business-report-data";
 import { generateBusinessReport } from "@/server/services/ai-report-generation";
 import { businessReportDataFixture as reportData, localReportFixture } from "@/tests/fixtures/business-report";
 
@@ -30,7 +30,8 @@ vi.mock("@/lib/session", async (importOriginal) => {
 });
 
 vi.mock("@/server/services/business-report-data", () => ({
-  collectBusinessReportData: vi.fn()
+  collectBusinessReportData: vi.fn(),
+  collectAnnualBusinessReportData: vi.fn()
 }));
 
 vi.mock("@/server/services/ai-report-generation", () => ({
@@ -41,6 +42,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   sessionHolder.actor = salesUser;
   vi.mocked(collectBusinessReportData).mockResolvedValue(reportData);
+  vi.mocked(collectAnnualBusinessReportData).mockResolvedValue(reportData);
   vi.mocked(generateBusinessReport).mockResolvedValue(localReportFixture);
 });
 
@@ -79,5 +81,27 @@ describe("GET /api/statistics/ai-report", () => {
     const response = await GET(new Request("http://localhost/api/statistics/ai-report?from=not-a-date"));
     expect(response.status).toBe(400);
     expect(collectBusinessReportData).not.toHaveBeenCalled();
+  });
+});
+
+describe("年度 AI 解读", () => {
+  it("year 使用年度收集器并隔离年度缓存", async () => {
+    const response = await GET(new Request("http://localhost/api/statistics/ai-report?year=2026"));
+
+    expect(response.status).toBe(200);
+    expect(collectAnnualBusinessReportData).toHaveBeenCalledWith(salesUser, 2026);
+    expect(generateBusinessReport).toHaveBeenCalledWith(reportData, {
+      userId: salesUser.id,
+      cacheScope: `annual:2026:${salesUser.id}:${salesUser.roleCode}`,
+      force: false
+    });
+  });
+
+  it("拒绝 year 与 range/from/to 混用及未来年份", async () => {
+    const mixed = await GET(new Request("http://localhost/api/statistics/ai-report?year=2026&range=year"));
+    expect(mixed.status).toBe(400);
+    const future = await GET(new Request(`http://localhost/api/statistics/ai-report?year=${new Date().getFullYear() + 1}`));
+    expect(future.status).toBe(400);
+    expect(collectAnnualBusinessReportData).not.toHaveBeenCalled();
   });
 });

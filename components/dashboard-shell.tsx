@@ -117,6 +117,7 @@ const MENU: MenuItem[] = [
     icon: <AreaChartOutlined />,
     children: [
       { path: "/statistics/overview", name: "总览", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
+      { path: "/statistics/annual-summary", name: "年度总结", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
       { path: "/statistics/aging", name: "账龄分析", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
       { path: "/statistics/performance", name: "业绩排行", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
       { path: "/statistics/data-quality", name: "异常数据", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
@@ -883,6 +884,7 @@ const CRUMB_LABEL: Record<string, string> = {
   CUSTOM: "自定义报表",
   statistics: "统计分析",
   overview: "总览",
+  "annual-summary": "年度总结",
   aging: "账龄分析",
   performance: "业绩排行",
   "data-quality": "异常数据",

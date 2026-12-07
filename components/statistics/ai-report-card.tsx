@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ProCard } from "@ant-design/pro-components";
 import { Alert, Button, Space, Tag, Typography } from "antd";
 import type { RangePreset } from "@/lib/date-range";
@@ -11,27 +11,39 @@ type AiReportCardProps = {
   range?: RangePreset;
   from?: string;
   to?: string;
+  year?: number;
 };
 
-export function AiReportCard({ range, from, to }: AiReportCardProps) {
+export function AiReportCard({ range, from, to, year }: AiReportCardProps) {
   const [report, setReport] = useState<AnalysisReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestSequence = useRef(0);
+  const abortController = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortController.current?.abort(), []);
 
   const load = async (force = false) => {
+    const sequence = ++requestSequence.current;
+    abortController.current?.abort();
+    const controller = new AbortController();
+    abortController.current = controller;
     setLoading(true);
     setError(null);
     try {
       const qs = new URLSearchParams();
+      if (year !== undefined) qs.set("year", String(year));
       if (range) qs.set("range", range);
       if (from) qs.set("from", from);
       if (to) qs.set("to", to);
       if (force) qs.set("force", "1");
-      setReport(await fetchApiData<AnalysisReport>(`/api/statistics/ai-report?${qs}`));
+      const result = await fetchApiData<AnalysisReport>(`/api/statistics/ai-report?${qs}`, { signal: controller.signal });
+      if (sequence === requestSequence.current) setReport(result);
     } catch (e) {
-      setError((e as Error).message);
+      if (controller.signal.aborted) return;
+      if (sequence === requestSequence.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (sequence === requestSequence.current) setLoading(false);
     }
   };
 
