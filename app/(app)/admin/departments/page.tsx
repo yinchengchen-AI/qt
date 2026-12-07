@@ -35,17 +35,17 @@ export default function DepartmentsPage() {
   const [view, setView] = useState<"tree" | "list">("tree");
   const [includeInactive, setIncludeInactive] = useState(false);
   // 走 tree=true 拿嵌套结构;列表视图客户端递归展平
-  const { data: departments, isLoading: loading, mutate: reload } = useSWR<Department[]>(
+  const { data: departmentResponse, isLoading: loading, mutate: reload } = useSWR<{ tree: Department[] }>(
     `/api/departments?pageSize=500&tree=true&includeInactive=${includeInactive}`,
     async (url: string) => {
       const r = await fetch(url, { credentials: "include" });
       const j = await r.json();
       if (j.code !== 0) throw new Error(j.message);
-      return (j.data?.tree ?? []) as Department[];
+      return j.data ?? { tree: [] };
     },
     { refreshInterval: 0 }
   );
-  const data = departments ?? [];
+  const data = departmentResponse?.tree ?? [];
   const flatten = (nodes: Department[]): Department[] => nodes.flatMap((n) => [n, ...flatten(n.children ?? [])]);
 
   async function onDelete(d: Department) {

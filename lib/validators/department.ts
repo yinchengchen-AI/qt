@@ -30,8 +30,8 @@ export const departmentListQuerySchema = z.object({
   keyword: z.string().optional(),
   parentId: z.string().optional(),
   /** tree=true 时返回层级结构而非平铺列表 */
-  tree: z.coerce.boolean().default(false),
-  includeInactive: z.coerce.boolean().default(false)
+  tree: z.stringbool().default(false),
+  includeInactive: z.stringbool().default(false)
 });
 
 export const departmentMoveSchema = z.object({

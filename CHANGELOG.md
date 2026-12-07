@@ -2,6 +2,22 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.28.1(2026-12-07)部门启用筛选修复
+
+修复从员工管理进入部门管理后切换“含停用 / 仅启用”触发前端 500 错误页的问题，并修正布尔查询参数解析，确保“仅启用”真正排除停用部门。**DB schema / migrations: 无变化**。
+
+### 变更
+
+- **fix(department)**: 统一员工管理与部门管理在同一 SWR 缓存键下的数据结构，部门页从响应对象的 `tree` 字段读取数组，避免将缓存对象当作数组调用 `.map()`。
+- **fix(api)**: 部门列表的 `tree`、`includeInactive` 改用字符串布尔解析，`"false"` 不再被误判为 `true`。
+- **test**: 新增员工管理 → 部门管理 → 切换启用筛选的三端真实浏览器回归，以及布尔查询参数单元测试。
+
+### 验证
+
+- `npm run typecheck`、`npm run lint`、`npm run build`: PASS。
+- 新增 Playwright 回归在 chromium / iPad / iPhone 三项目全部通过；新增 Vitest 参数解析用例通过。
+- 完整 `npm test` 为 1193 / 1195 通过；2 个失败仍为既有证书任务在本地缺少 `CertificateExpiryNotice` 表，本次未修改证书逻辑或数据库。
+
 ## v0.28.0(2026-12-07)年度业绩总结
 
 新增公司 / 个人年度业绩总结，集中呈现同比、月度趋势、团队 / 客户 / 区域 / 服务类型、续签与期末逾期应收；PDF 与 Excel 可直接用于年度汇报和逐类对账。**DB schema / migrations: 无变化**。
