@@ -9,6 +9,8 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
+    // 数据库 fixture 共享同一实例，测试文件必须串行执行。
+    fileParallelism: false,
     include: ["tests/**/*.test.ts"],
     exclude: ["node_modules", ".next", "tests/e2e/**"]
   },
