@@ -6,9 +6,9 @@
 //   3) createInvoice 传入附件后, getInvoice 返回的 attachments JSON 快照非空
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 import { createInvoice, updateInvoice, getInvoice } from "@/server/services/invoice";
 
 let dbReachable = false;

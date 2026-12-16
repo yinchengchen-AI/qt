@@ -8,11 +8,12 @@
 //
 // 写入路径:全自动发布 — scripts/release/publish.ts(deploy.sh 在镜像构建后执行)
 // 直接用 Prisma 写库,不经本服务;手工创建/编辑/删除入口已移除。
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { Prisma } from "@prisma/client";
 
 /** list 通用 where:已发布 + 未删;keyword 在 title/summary 上做大小写不敏感搜索 */

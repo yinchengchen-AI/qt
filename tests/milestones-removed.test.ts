@@ -63,7 +63,7 @@ describe("EmployeeProfile 重构 schema 回归", () => {
   // MessageType 必须有 CERTIFICATE_EXPIRING
   // Prisma 不把 PG enum 暴露为运行时对象,直接查 pg_enum + pg_type 验证
   it("MessageType enum 含 CERTIFICATE_EXPIRING", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const rows = await prisma.$queryRaw<Array<{ enumlabel: string }>>`
       SELECT e.enumlabel
       FROM pg_enum e

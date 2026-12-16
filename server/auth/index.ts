@@ -1,8 +1,8 @@
 // NextAuth v4 配置 (JWT + Credentials; 2026-07-11 安全加固版)
 //
 // 关键安全点:
-//   - 失败计数 + 临时锁定 (lib/login-rate-limit.ts)
-//   - 登录成功/失败审计日志 (lib/login-audit.ts)
+//   - 失败计数 + 临时锁定 (server/auth/login-rate-limit.ts)
+//   - 登录成功/失败审计日志 (server/auth/login-audit.ts)
 //   - JWT exp 兜底 (P1-5)
 //   - 工号归一化 (P2-1)
 //   - secret/env 校验 (P3-2)
@@ -12,18 +12,18 @@
 import type { AuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcrypt";
-import { prisma } from "./prisma";
+import { prisma } from "@/server/db/prisma";
 import { encode as defaultJwtEncode, decode as defaultJwtDecode } from "next-auth/jwt";
-import { ROLE_PERMISSIONS, setRuntimePermissions, type Action, type Permission, type Resource } from "./permissions";
-import type { RoleCode } from "@/types/enums";
-import { env } from "./env";
-import { envBool } from "./env-bool";
+import { ROLE_PERMISSIONS, setRuntimePermissions, type Action, type Permission, type Resource } from "@/lib/shared/permissions";
+import type { RoleCode } from "@/lib/types/enums";
+import { env } from "@/server/config/env";
+import { envBool } from "@/lib/env-bool";
 import {
   clearUserFails,
   getUserLockState,
   recordUserFail
-} from "./login-rate-limit";
-import { writeLoginAudit } from "./login-audit";
+} from "@/server/auth/login-rate-limit";
+import { writeLoginAudit } from "@/server/auth/login-audit";
 
 declare module "next-auth" {
   interface Session {
@@ -122,7 +122,7 @@ export function invalidateAuthCache(uid: string): void {
 
 // ---- 角色权限缓存 (DB 真源, 2s TTL) ----
 // 与 userCache 同寿命: session callback 每次请求把当前 DB Role.permissions 灌进
-// lib/permissions.ts 的 runtimeCache, service 层 requirePermission 优先查那里.
+// lib/shared/permissions.ts 的 runtimeCache, service 层 requirePermission 优先查那里.
 // service/role.ts#updateRole 写完新权限后, 本进程下个请求自然刷新 (DB → 缓存).
 type CachedRolePerms = { value: Permission[] };
 const ROLE_PERM_CACHE_TTL_MS = 2_000;

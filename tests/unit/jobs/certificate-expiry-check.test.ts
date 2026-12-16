@@ -7,7 +7,7 @@
 // DB 不可达时整组 skip
 
 import { describe, it, expect, beforeAll } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { runCertificateExpiryCheck } from "@/server/jobs/certificate-expiry-check";
 
 let dbReachable = false;

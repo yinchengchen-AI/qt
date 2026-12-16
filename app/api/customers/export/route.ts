@@ -5,13 +5,14 @@
 // - 上限 10000 行, 够用
 import { z } from "zod";
 import { exportFileTimestamp } from "@/lib/date-range";
-import { runWithRequestContext } from "@/lib/request-context";
-import { err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listCustomers } from "@/server/services/customer";
 import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary-categories";
 import { formatDateTime } from "@/lib/format";
 import { formatRegion } from "@/lib/region";

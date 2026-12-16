@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GENDER, EMPLOYMENT_TYPE } from "@/types/enums";
+import { GENDER, EMPLOYMENT_TYPE } from "@/lib/types/enums";
 
 export function optionalString(max: number) {
   return z.string().max(max).optional().or(z.literal("").transform(() => undefined));

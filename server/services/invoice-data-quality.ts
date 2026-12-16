@@ -1,8 +1,9 @@
 // 应收账龄/发票数据质量统计分析
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
-import { ownerViaContract } from "@/lib/ownership";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { ownerViaContract } from "@/server/auth/ownership";
 import type { Prisma } from "@prisma/client";
 
 export type InvoiceDataQualityQuery = {

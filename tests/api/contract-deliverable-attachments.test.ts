@@ -17,10 +17,10 @@
 // DB 不可达时整组 skip; 测试数据用唯一前缀, 跑完自己清理.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { presignUpload, softDeleteAttachment } from "@/server/storage/presign";
 import { getContractOverview } from "@/server/services/contract";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 let dbReachable = false;
 const TAG = `TEST-DELIV-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

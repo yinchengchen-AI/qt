@@ -4,11 +4,12 @@
 //
 // 提取到 service 是为了 (1) 跟 overview.ts 等其它 contract service 保持同样分层，
 // (2) tests/api/contract-operation-logs.test.ts 可直接 import 本函数跑单测。
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
-import { prisma } from "@/lib/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { prisma } from "@/server/db/prisma";
 import { SYSTEM_USER_ID, isSystemUser } from "@/lib/system";
 import { entityLabel, entityHref } from "@/lib/operation-log-format";
 import type { Prisma } from "@prisma/client";

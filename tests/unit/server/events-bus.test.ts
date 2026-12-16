@@ -11,7 +11,7 @@ const mockState = vi.hoisted(() => ({
   createManyCalls: [] as Array<{ data: Array<Record<string, unknown>>; skipDuplicates?: boolean }>
 }));
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     message: {
       createMany: vi.fn(async (args: { data: Array<Record<string, unknown>>; skipDuplicates?: boolean }) => {
@@ -26,7 +26,7 @@ vi.mock("@/lib/prisma", () => ({
   }
 }));
 
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { emit, type DomainEvent } from "@/server/events/bus";
 
 beforeEach(() => {

@@ -4,7 +4,7 @@
 //   - listArchivedMessages: ADMIN 通过,非 ADMIN 拒绝
 //   - runMessageArchive: 找 readAt < cutoff 的已读消息 → 搬到 MessageArchive + 从 Message 删
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 type Msg = {
   id: string;
@@ -24,7 +24,7 @@ const mockState = vi.hoisted(() => ({
   archives: [] as Array<Msg & { archivedAt?: Date }>
 }));
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     message: {
       findMany: vi.fn(async (args: { where?: { readAt?: { not?: null; lt?: Date } | null; receiverUserId?: string; id?: { in?: string[] } }; orderBy?: unknown; take?: number; select?: unknown }) => {
@@ -87,11 +87,11 @@ vi.mock("@/lib/prisma", () => ({
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
       return fn({
         message: {
-          findMany: (await import("@/lib/prisma")).prisma.message.findMany,
-          deleteMany: (await import("@/lib/prisma")).prisma.message.deleteMany
+          findMany: (await import("@/server/db/prisma")).prisma.message.findMany,
+          deleteMany: (await import("@/server/db/prisma")).prisma.message.deleteMany
         },
         messageArchive: {
-          createMany: (await import("@/lib/prisma")).prisma.messageArchive.createMany
+          createMany: (await import("@/server/db/prisma")).prisma.messageArchive.createMany
         }
       });
     })

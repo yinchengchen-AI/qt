@@ -1,4 +1,4 @@
-// lib/permissions.ts runtime cache 单测 — since v0.18.3
+// lib/shared/permissions.ts runtime cache 单测 — since v0.18.3
 //
 // 覆盖:
 //   - 默认行为: hasPermission(role, ...) 走 ROLE_PERMISSIONS (code matrix)
@@ -6,17 +6,17 @@
 //   - clearRuntimePermissions(code) 后: 回退到 ROLE_PERMISSIONS
 //   - 缓存覆盖原矩阵: ADMIN 删 ROLE.READ 后, hasPermission(ADMIN, ROLE, READ) = false
 //   - 缓存可独立于 ROLE_PERMISSIONS 存在 (DB-only 状态, 如新建的自定义角色)
+import { requirePermission } from "@/server/auth/permissions";
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   RESOURCE,
   ACTION,
   hasPermission,
-  requirePermission,
   setRuntimePermissions,
   clearRuntimePermissions,
   _resetRuntimePermissionsForTests,
   type Permission
-} from "../lib/permissions";
+} from "@/lib/shared/permissions";
 
 beforeEach(() => {
   _resetRuntimePermissionsForTests();

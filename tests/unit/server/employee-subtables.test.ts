@@ -3,9 +3,9 @@
 // DB 不可达时整组 skip（参考 employee-profile.test.ts 模式）。
 
 import { describe, it, expect, beforeAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
-import { ApiError } from "@/lib/api";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { ApiError } from "@/server/http/api";
 
 import { listEmployeeEducations, createEmployeeEducation } from "@/server/services/employee-education";
 import { listEmployeeWorkExperiences, createEmployeeWorkExperience } from "@/server/services/employee-work-experience";

@@ -1,9 +1,9 @@
 // 发票编辑按角色 (P1-2 / P1-3): SALES / FINANCE / ADMIN 都能改 DRAFT;
 // OPS 无权;非 admin 在非 DRAFT 状态被拒;admin 跨状态编辑允许.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 import { createInvoice, updateInvoice, listInvoices, getInvoice, invoiceAction } from "@/server/services/invoice";
 
 let dbReachable = false;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RESOURCE, ACTION } from "@/lib/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 
 const resourceEnum = z.enum(Object.values(RESOURCE) as [string, ...string[]]);
 const actionEnum = z.enum(Object.values(ACTION) as [string, ...string[]]);

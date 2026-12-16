@@ -12,7 +12,7 @@
  *   npx tsx scripts/data-quality/classify-invoice-dq.ts --dry-run
  *   npx tsx scripts/data-quality/classify-invoice-dq.ts --apply
  */
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 
 const APPLY = process.argv.includes("--apply");
 const DRY_RUN = process.argv.includes("--dry-run") || !APPLY;

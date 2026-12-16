@@ -18,7 +18,7 @@
 //
 // 去重: 按 (type + entityId + 今日) 维度, 已有相同消息则跳过, 避免每天刷屏。
 //   查询走 Message 表 (MessageType 复合索引已建)。
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { emit, listAdminUserIds } from "@/server/events/bus";
 import { MONEY_TOLERANCE } from "@/lib/money-tolerance";

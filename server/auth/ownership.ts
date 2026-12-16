@@ -4,9 +4,9 @@
 // 注意:Prisma 7 的 WhereInput 是 per-model 的,且对关系字段有 Without<...> 约束,
 // 泛型参数擦不掉这些签名。所以 helper 返回宽类型,由调用方在 spread 处 `as` 一下
 // 对应 model 的 WhereInput;helper 自身只做 SALES 判断 + 对象构造。
-import type { SessionUser } from "@/lib/session";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 /** SALES / EXPERT 均需行级数据隔离 (DESIGN-v3.md:183; init 迁移 RLS 策略同口径)。
  *  此前只判 SALES, 导致 EXPERT 零过滤可见/可改全公司数据, 已修复统一走此判断。

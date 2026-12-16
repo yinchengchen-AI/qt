@@ -1,9 +1,10 @@
 // 员工技能子表服务
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
 import type { EmployeeSkillCreateInput, EmployeeSkillUpdateInput } from "@/lib/validators/employee-skill";
 import type { EmployeeSkillDto } from "@/lib/types/employee-subtables";

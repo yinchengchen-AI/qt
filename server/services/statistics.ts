@@ -1,9 +1,10 @@
 // 统计服务：合同/开票/回款汇总 + 账龄 + Top10 + 业务人员业绩
-import { prisma } from "@/lib/prisma";
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { Prisma } from "@prisma/client";
-import { isRowRestricted, ownerEq, ownerViaContract } from "@/lib/ownership";
+import { isRowRestricted, ownerEq, ownerViaContract } from "@/server/auth/ownership";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
 import type { DateRange } from "@/lib/date-range";
 import { getOpenAgingExcludedIssues } from "@/lib/invoice-data-quality";

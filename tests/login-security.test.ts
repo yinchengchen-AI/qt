@@ -7,14 +7,14 @@ import {
   isIpRateLimited,
   recordIpFail,
   clearIpFails
-} from "@/lib/login-rate-limit";
-import { normalizeEmployeeNo } from "@/lib/auth";
+} from "@/server/auth/login-rate-limit";
+import { normalizeEmployeeNo } from "@/server/auth";
 import {
   hashResetToken,
   generateResetToken,
   buildResetUrl,
   RESET_TOKEN_TTL_MS
-} from "@/lib/password-reset";
+} from "@/server/auth/password-reset";
 
 describe("IP 限速 (lib/login-rate-limit)", () => {
   it("空 bucket 时不算限速", () => {

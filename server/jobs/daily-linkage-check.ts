@@ -7,7 +7,7 @@
 //
 // 去重: entityKey = {TYPE}:{contractId}:{yyyy-MM-dd} 按日去重;
 //       job 内先做"今日已发"第一道过滤 (与 stale-contract 同模式), createMany skipDuplicates 兜底。
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { emit } from "@/server/events/bus";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";

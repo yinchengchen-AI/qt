@@ -4,9 +4,9 @@
 // 历史 FollowUp 数据保留在 DB, 仅供运维查询, 不再开放读写.
 //
 // 行为: 任何方法 (GET / POST) 都返回 410 Gone + 明确原因, 避免客户端缓存或脚本静默失效.
-import { err, ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { runWithRequestContext } from "@/lib/request-context";
+import { err, ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { runWithRequestContext } from "@/server/http/request-context";
 
 export async function GET(): Promise<Response> {
   return runWithRequestContext(new Request("http://internal/"), async () => {

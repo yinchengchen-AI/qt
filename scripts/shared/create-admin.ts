@@ -8,7 +8,7 @@
  * Usage:
  *   pnpm create-admin --employeeNo admin --name "系统管理员" --email admin@example.com --password 's0me-Strong-Pwd!'
  */
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import bcrypt from "bcrypt";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";

@@ -1,6 +1,6 @@
-import { err, ok } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { err, ok } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { annualSummaryQuerySchema } from "@/lib/validators/annual-summary";
 import { getAnnualSummary } from "@/server/services/annual-summary";
 

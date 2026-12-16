@@ -9,10 +9,11 @@
 // DB 不可达时整组 skip. 全部数据用 unique TAG 前缀, 跑完自己清理.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { getSignerContractDetail } from "@/server/services/statistics";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
-import type { SessionUser } from "@/lib/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import type { SessionUser } from "@/lib/types/session";
 
 let dbReachable = false;
 const TAG = `TEST-SIGNER-DETAIL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

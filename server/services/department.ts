@@ -4,11 +4,12 @@
 //   - 不能删有子部门的部门（提示先迁移）
 //   - 不能删有成员的部门（提示先转走）
 //   - 不能把 active 部门改为 inactive 后再编辑（其实允许,业务查询会自动过滤）
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
 import type { Prisma } from "@prisma/client";
 

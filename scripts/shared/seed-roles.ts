@@ -10,8 +10,8 @@
  */
 import { randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
-import { prisma } from "@/lib/prisma";
-import { ROLE_PERMISSIONS } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ROLE_PERMISSIONS } from "@/lib/shared/permissions";
 
 const ROLE_DEFS = [
   { code: "ADMIN",   name: "管理员",   description: "系统管理员" },

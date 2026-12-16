@@ -7,8 +7,8 @@
 //   5) 权限控制（非财务不可操作）
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import {
   parseBankTransactionRow,
   importBankTransactions,

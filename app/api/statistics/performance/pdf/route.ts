@@ -3,10 +3,11 @@
 //   dimension (owner/signer/region) + preset/from/to, 走 resolveStatsRange
 // 结构: 排行表 (含总计行) + 业务明细 (按维度分组小计 + 总计, 超 MAX_ROWS 截断标注)
 import { z } from "zod";
-import { err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { resolveStatsRange } from "@/lib/date-range";
 import {
   getPerformanceRanking,

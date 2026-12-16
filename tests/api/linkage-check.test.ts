@@ -14,8 +14,8 @@
 // 并发隔离: 新建专属 SALES 用户. DB 不可达时整组 skip, TAG 前缀 + 自清理.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import {
   isNoInvoiceOverdue,
   isInvoicePaymentGap,

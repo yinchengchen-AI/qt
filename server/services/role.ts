@@ -10,20 +10,20 @@
 //       c) invalidateRolePermCache(roleCode) + setRuntimePermissions 让本进程立即生效
 //   - createRole 一律 403 (本次范围仅放权 "调整现有角色权限", 自定义角色另行单独做)
 //   - 系统角色不可删; 历史遗留自定义角色可删 (清理入口)
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
 import {
-  requirePermission,
   setRuntimePermissions,
   clearRuntimePermissions,
   RESOURCE,
   ACTION,
   ROLE_PERMISSIONS,
   type Permission
-} from "@/lib/permissions";
-import { invalidateAuthCache, invalidateRolePermCache } from "@/lib/auth";
+} from "@/lib/shared/permissions";
+import { invalidateAuthCache, invalidateRolePermCache } from "@/server/auth";
 import { audit } from "@/server/audit";
 import type { Prisma } from "@prisma/client";
 
@@ -81,7 +81,7 @@ export async function createRole(actor: SessionUser, _input: RoleCreateInput) {
   requirePermission(actor.roleCode, RESOURCE.ROLE, ACTION.CREATE);
   throw new ApiError(
     ERROR_CODES.FORBIDDEN,
-    "自定义角色已停用：内置角色权限由代码矩阵 (lib/permissions.ts) 起步, admin 可在 /admin/roles 直接调整现有角色; 如确需自定义角色请另起需求",
+    "自定义角色已停用：内置角色权限由代码矩阵 (lib/shared/permissions.ts) 起步, admin 可在 /admin/roles 直接调整现有角色; 如确需自定义角色请另起需求",
     403
   );
 }

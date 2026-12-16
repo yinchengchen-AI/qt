@@ -7,7 +7,7 @@
 //     但单实例足够阻挡 99% 暴力穷举;DB 层是兜底
 //   - 用户维度锁定走 DB, 多实例可见, 重新登录时拉 User 字段判断, 不依赖缓存
 //   - 失败计数有衰减: 距上次失败 > FAIL_DECAY_MIN 视为新一轮
-import { prisma } from "./prisma";
+import { prisma } from "@/server/db/prisma";
 
 export const LOGIN_POLICY = {
   // IP 维度: 5 分钟窗口内最多 20 次失败 (单 IP, 不区分账号)

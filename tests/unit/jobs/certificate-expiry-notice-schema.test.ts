@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 
 describe("CertificateExpiryNotice schema 回归", () => {
   it("建表字段与 Prisma 模型一致", async () => {

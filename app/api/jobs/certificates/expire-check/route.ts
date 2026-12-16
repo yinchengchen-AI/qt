@@ -1,6 +1,6 @@
 // POST /api/jobs/certificates/expire-check
 // CRON_SECRET 鉴权(从请求头 x-cron-secret 读取)
-import { ok, err } from "@/lib/api";
+import { ok, err } from "@/server/http/api";
 import { runCertificateExpiryCheck } from "@/server/jobs/certificate-expiry-check";
 
 export async function POST(req: Request) {

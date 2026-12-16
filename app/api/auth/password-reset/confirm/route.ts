@@ -1,12 +1,12 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import bcrypt from "bcrypt";
-import { prisma } from "@/lib/prisma";
-import { runWithRequestContext } from "@/lib/request-context";
-import { writeLoginAudit } from "@/lib/login-audit";
-import { consumeResetToken } from "@/lib/password-reset";
-import { ok, ApiError, err } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { prisma } from "@/server/db/prisma";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { writeLoginAudit } from "@/server/auth/login-audit";
+import { consumeResetToken } from "@/server/auth/password-reset";
+import { ok, ApiError, err } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 const MIN_PASSWORD_LENGTH = 8;
 const BCRYPT_COST = 12;

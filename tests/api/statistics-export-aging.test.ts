@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ExcelJS from "exceljs";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 import type { AgingResult } from "@/server/services/statistics";
 import { GET } from "@/app/api/statistics/export/route";
 
 const getInvoiceAgingMock = vi.hoisted(() => vi.fn());
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 
-vi.mock("@/lib/session", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/session")>();
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/auth/session")>();
   return {
     ...actual,
     requireSession: async (): Promise<SessionUser> => {

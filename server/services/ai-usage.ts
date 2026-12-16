@@ -6,9 +6,10 @@
 //                      同一次查询返回 summary 汇总 (总调用/缓存命中率/token 合计/估算成本/失败数/平均耗时),
 //                      汇总与列表用同一 where, 前端改过滤即得对应口径。
 //   - buildAiUsageWhere: 纯函数, 查询参数 -> Prisma where, 供单测直接断言。
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
-import { prisma } from "@/lib/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { prisma } from "@/server/db/prisma";
 import { SYSTEM_USER_ID, isSystemUser } from "@/lib/system";
 import type { Prisma } from "@prisma/client";
 

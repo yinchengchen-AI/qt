@@ -8,7 +8,7 @@ const mockState = vi.hoisted(() => ({
   countArgs: null as null | { where: Record<string, unknown> }
 }));
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     customer: {
       findMany: vi.fn(async (args: { where: Record<string, unknown> }) => {

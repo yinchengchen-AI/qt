@@ -1,5 +1,5 @@
 // 业务编号：QT-{类型简码}-YYYY-####，年内递增，Sequence 表 + 事务内 UPSERT
-import { prisma } from "./prisma";
+import { prisma } from "@/server/db/prisma";
 import type { Prisma } from "@prisma/client";
 
 const PREFIX_MAP = {

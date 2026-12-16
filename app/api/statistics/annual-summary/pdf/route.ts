@@ -1,10 +1,11 @@
-import { err } from "@/lib/api";
+import { err } from "@/server/http/api";
 import { formatDateTime } from "@/lib/format";
-import { requirePermission, ACTION, RESOURCE } from "@/lib/permissions";
+import { requirePermission } from "@/server/auth/permissions";
+import { ACTION, RESOURCE } from "@/lib/shared/permissions";
 import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
 import { pfAmount, pfDate } from "@/lib/print-format";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import type {
   AnnualCustomerRow,
   AnnualOwnerRow,

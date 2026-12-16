@@ -1,10 +1,11 @@
 import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import type { DateRange } from "@/lib/date-range";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
-import { ownerEq, ownerViaContract } from "@/lib/ownership";
-import { ACTION, requirePermission, RESOURCE } from "@/lib/permissions";
-import type { SessionUser } from "@/lib/session";
+import { ownerEq, ownerViaContract } from "@/server/auth/ownership";
+import { requirePermission } from "@/server/auth/permissions";
+import { ACTION, RESOURCE } from "@/lib/shared/permissions";
+import type { SessionUser } from "@/lib/types/session";
 
 export type AnnualDetailResult<T> = {
   rows: T[];

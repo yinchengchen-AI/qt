@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import NextAuth from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { authOptions } from "@/server/auth";
 import {
   isIpRateLimited,
   recordIpFail,
   clearIpFails
-} from "@/lib/login-rate-limit";
+} from "@/server/auth/login-rate-limit";
 
 // 包装 NextAuth handler: 在 signin POST 进入前先做 IP 限速
 // NextAuth v4 的 authorize() 拿不到请求, 所以 IP 限速只能在 route 这一层

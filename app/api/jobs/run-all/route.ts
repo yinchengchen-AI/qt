@@ -1,10 +1,10 @@
 // Vercel Cron 入口：POST /api/jobs/run-all
 // 生产环境用 CRON_SECRET header 鉴权；本地测试用 admin session
-import { ok, err, ApiError } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ERROR_CODES } from "@/types/errors";
+import { ok, err, ApiError } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { runAllJobs } from "@/server/jobs/runner";
-import { requireSession } from "@/lib/session";
+import { requireSession } from "@/server/auth/session";
 
 export async function POST(req: Request) {
   return runWithRequestContext(req, async () => {

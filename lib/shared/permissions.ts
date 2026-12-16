@@ -6,7 +6,7 @@
 //       1) 启动/bootstrap: scripts/shared/seed-roles.ts 把这份矩阵 upsert 到 DB
 //       2) 兜底: DB 不可用 / runtimeCache 未命中时回退到这里
 //       3) 类型安全: 给 RESOURCE / ACTION 提供穷尽的枚举与默认值
-//   - lib/auth.ts 的 session callback 每次请求把 DB 当前权限灌进下面的 runtimeCache,
+//   - server/auth/index.ts 的 session callback 每次请求把 DB 当前权限灌进下面的 runtimeCache,
 //     requirePermission(roleCode, ...) 先查 cache, 再兜底查 ROLE_PERMISSIONS.
 //   - 修改某个角色的权限后, server/services/role.ts#updateRole 会:
 //       a) bump 所有该角色用户的 User.roleVersion (让客户端感知 epoch 变化)
@@ -14,9 +14,7 @@
 //       c) setRuntimePermissions(roleCode, newPerms) 立即让本进程其他用户拿到新权限
 //     通常在下一个请求 (≤2s 内) 全员拿到新权限; 角色代码 / 名称 / 描述 改动不涉及权限,
 //     因此不需要失效.
-import { ERROR_CODES } from "@/types/errors";
-import type { RoleCode } from "@/types/enums";
-import { ApiError } from "./api";
+import type { RoleCode } from "@/lib/types/enums";
 
 export const RESOURCE = {
   USER: "USER",
@@ -129,10 +127,10 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
 //
 // 为什么不直接每次 DB read:
 //   - requirePermission 在每个 service 入口被调用, 高频, 不能每请求都打 DB
-//   - lib/auth.ts 的 userCache 已经把 user 身份做了 2s TTL, 权限缓存同寿命
+//   - server/auth/index.ts 的 userCache 已经把 user 身份做了 2s TTL, 权限缓存同寿命
 //
 // 写入时机:
-//   - lib/auth.ts session callback 每次请求把当前 DB Role.permissions 灌进来
+//   - server/auth/index.ts session callback 每次请求把当前 DB Role.permissions 灌进来
 //   - server/services/role.ts#updateRole 写入新权限时同步覆盖本进程缓存
 //
 // 失效策略:
@@ -140,7 +138,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
 //   - 即使 cache 短暂陈旧 (最多 2s), updateRole 自己 setRuntimePermissions 兜底
 const runtimePermissions = new Map<string, Permission[]>();
 
-/** 替换/写入 roleCode 对应的运行时权限; lib/auth.ts session callback + role#updateRole 都会调用 */
+/** 替换/写入 roleCode 对应的运行时权限; server/auth/index.ts session callback + role#updateRole 都会调用 */
 export function setRuntimePermissions(roleCode: string, perms: Permission[]): void {
   runtimePermissions.set(roleCode, perms);
 }
@@ -162,14 +160,4 @@ function resolvePermissions(role: RoleCode): Permission[] {
 
 export function hasPermission(role: RoleCode, resource: Resource, action: Action): boolean {
   return resolvePermissions(role).some((p) => p.resource === resource && p.actions.includes(action));
-}
-
-export function requirePermission(
-  role: RoleCode,
-  resource: Resource,
-  action: Action
-): void {
-  if (!hasPermission(role, resource, action)) {
-    throw new ApiError(ERROR_CODES.FORBIDDEN, `角色 ${role} 无权 ${action} ${resource}`, 403);
-  }
 }

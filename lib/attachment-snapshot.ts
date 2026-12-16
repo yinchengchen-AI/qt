@@ -8,8 +8,8 @@
 //   - 已绑当前 entity: 放过
 //   - 已绑其它 entity: 拒绝 (防越权)
 //   - legacy- 前缀: 原样保留 (历史迁移数据, 不走 DB 校验)
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import type { Prisma } from "@prisma/client";
 
 const LEGACY_PREFIX = "legacy-";

@@ -6,7 +6,7 @@
 
 import type { ReactNode } from "react";
 import { useSession } from "next-auth/react";
-import { hasPermission, RESOURCE, ACTION, type Resource, type Action } from "@/lib/permissions";
+import { hasPermission, RESOURCE, ACTION, type Resource, type Action } from "@/lib/shared/permissions";
 
 type Props = {
   children: ReactNode;

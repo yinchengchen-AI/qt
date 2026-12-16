@@ -9,14 +9,14 @@
 //   - POST /api/messages/batch action: "restore" | "purge"
 //   - 非 owner 操作 404/403
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
-  const { ApiError } = await import("@/lib/api");
-  const { ERROR_CODES } = await import("@/types/errors");
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
+  const { ApiError } = await import("@/server/http/api");
+  const { ERROR_CODES } = await import("@/lib/types/errors");
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {
@@ -56,7 +56,7 @@ function seedMessage(id: string, receiverUserId: string, opts: Partial<{ deleted
   });
 }
 
-vi.mock("@/lib/prisma", () => {
+vi.mock("@/server/db/prisma", () => {
   const prismaMock = {
     message: {
       findFirst: vi.fn(async (args: { where: { id?: string; receiverUserId?: string; deletedAt?: Date | null | { not: null } } }) => {
@@ -184,8 +184,8 @@ import { GET as recycleGET } from "@/app/api/messages/recycle/route";
 import { GET as archiveGET } from "@/app/api/messages/archive/route";
 import { POST as batchPOST } from "@/app/api/messages/batch/route";
 import { POST as archiveRestorePOST } from "@/app/api/messages/archive/[id]/restore/route";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 const OWNER: SessionUser = { id: "u-owner", employeeNo: "owner", name: "Owner", email: "o@t.local", roleCode: "SALES", permissions: [] };
 const OTHER: SessionUser = { id: "u-other", employeeNo: "other", name: "Other", email: "x@t.local", roleCode: "SALES", permissions: [] };

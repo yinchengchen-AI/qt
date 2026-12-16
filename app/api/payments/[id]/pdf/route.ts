@@ -1,12 +1,13 @@
 
 // 回款详情 → 打印页 HTML
-import { err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { METHOD_MAP, PAYMENT_STATUS_MAP } from "@/lib/enum-maps";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { getPayment } from "@/server/services/payment";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
 import {
   pfAmount,

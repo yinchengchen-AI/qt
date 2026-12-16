@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ROLE_CODES } from "@/types/enums";
+import { ROLE_CODES } from "@/lib/types/enums";
 
 const isoDate = z.iso.datetime();
 

@@ -106,7 +106,7 @@ export default function RolesPage() {
     <Page>
       <PageHeader
         title="角色权限"
-        subtitle="系统内置 5 个角色 · 运行时真源 = DB (lib/permissions.ts 仅作 seed bootstrap + DB 不可用兜底)"
+        subtitle="系统内置 5 个角色 · 运行时真源 = DB (lib/shared/permissions.ts 仅作 seed bootstrap + DB 不可用兜底)"
       />
       <Alert
         type="info"
@@ -115,7 +115,7 @@ export default function RolesPage() {
         title="权限的运行时真源是数据库"
         description={
           <span>
-            lib/permissions.ts 的 ROLE_PERMISSIONS 仅作为 seed bootstrap (scripts/shared/seed-roles.ts)
+            lib/shared/permissions.ts 的 ROLE_PERMISSIONS 仅作为 seed bootstrap (scripts/shared/seed-roles.ts)
             与 DB 不可用时的兜底。运行时所有 requirePermission 都从 DB Role.perpermissions 读取,
             admin 可直接点 <strong>编辑权限</strong> 调整,保存后 ≤2s 内全员生效。
             新建自定义角色仍未开放 (调整现有角色权限覆盖大部分诉求)。

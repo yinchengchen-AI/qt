@@ -6,7 +6,7 @@
  * 用法:
  *   pnpm seed-dicts
  */
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { DICT_DEFS } from "./dict-defs";
 
 async function main(): Promise<void> {

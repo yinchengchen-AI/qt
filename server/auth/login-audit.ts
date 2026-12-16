@@ -10,9 +10,9 @@
 //
 // 设计: 失败/锁定也走 OperationLog 而不是新建一张 LoginAudit 表, 是为了
 // 不增加 schema 迁移面 (P0 优先用已有结构, 待真有合规需求再拆分)
-import { prisma } from "./prisma";
-import { SYSTEM_USER_ID } from "./system";
-import { getRequestContext } from "./request-context";
+import { prisma } from "@/server/db/prisma";
+import { SYSTEM_USER_ID } from "@/lib/system";
+import { getRequestContext } from "@/server/http/request-context";
 
 export type LoginAuditAction =
   | "LOGIN_SUCCESS"

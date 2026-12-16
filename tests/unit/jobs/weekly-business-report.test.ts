@@ -26,7 +26,7 @@ const mockState = vi.hoisted(() => ({
   overviewCalls: 0
 }));
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     user: {
       findMany: vi.fn(async (args?: { where?: { role?: { code?: string } } }) => {
@@ -138,8 +138,8 @@ vi.mock("@/server/services/statistics", () => ({
 }));
 
 // 测试环境不连 MinIO: 附件路径整体跳过, 站内信降级纯文本
-vi.mock("@/lib/env", async (importOriginal) => {
-  const orig = await importOriginal<typeof import("@/lib/env")>();
+vi.mock("@/server/config/env", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("@/server/config/env")>();
   return { ...orig, isMinioEnabled: () => false };
 });
 

@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { err, ok } from "@/lib/api";
+import { err, ok } from "@/server/http/api";
 import { resolveStatsRange } from "@/lib/date-range";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { annualSummaryQuerySchema, assertAnnualYear } from "@/lib/validators/annual-summary";
 import { generateBusinessReport } from "@/server/services/ai-report-generation";
 import {

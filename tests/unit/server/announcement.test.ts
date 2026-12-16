@@ -5,7 +5,7 @@
 //   - getAnnouncement 按 id + 可见性过滤（SALES 不可读 admin-only 公告）
 //   - createAnnouncement / updateAnnouncement / softDeleteAnnouncement 权限与审计
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 import type { Announcement } from "@prisma/client";
 
 const now = new Date();
@@ -58,7 +58,7 @@ function matchesWhere(a: Announcement, where?: Record<string, unknown>): boolean
   return true;
 }
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     announcement: {
       findMany: vi.fn(async (args: { where?: Record<string, unknown>; orderBy?: unknown; skip?: number; take?: number }) => {

@@ -2,7 +2,7 @@
 // 经营周报定时推送入口 (每周一 09:00, 见 ops/qt-jobs.cron)
 // CRON_SECRET 鉴权(从请求头 x-cron-secret 读取)
 // ?force=1 跳过"仅周一执行"判断, 用于手动补跑 (entityKey 周幂等兜底, 不会重复发)
-import { ok, err } from "@/lib/api";
+import { ok, err } from "@/server/http/api";
 import { runWeeklyBusinessReport } from "@/server/jobs/weekly-business-report";
 
 export async function POST(req: Request) {

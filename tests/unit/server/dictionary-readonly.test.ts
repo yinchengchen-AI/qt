@@ -4,7 +4,7 @@
 // 不连真实 DB, 用 vi.mock 拦截 prisma (pattern 同 tests/unit/server/contract-create-owner.test.ts)
 import { describe, it, expect, vi } from "vitest";
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     dictionary: {
       findUnique: vi.fn(async () => ({
@@ -25,7 +25,7 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/server/audit", () => ({ audit: vi.fn(async () => ({})) }));
 
 import { createDict, updateDict, softDisableDict, reorder } from "@/server/services/dictionary";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const ADMIN = { id: "u-admin", roleCode: "ADMIN" } as unknown as SessionUser;
 

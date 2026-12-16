@@ -8,8 +8,8 @@
 //   - listAnnouncements 返回当前用户 readAt
 // DB 不可达时整组 skip.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import {
   createAnnouncement,
   softDeleteAnnouncement,

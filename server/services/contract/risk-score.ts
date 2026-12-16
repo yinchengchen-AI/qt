@@ -6,7 +6,7 @@
 //
 // 批量入口 computeContractRisks 必须预聚合 (payment/invoice/客户历史各一次查询),
 // 禁止循环内单查 (N+1)。纯函数部分 (computeRiskScore 等) 不触库, 供单测与实时计算复用。
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
 

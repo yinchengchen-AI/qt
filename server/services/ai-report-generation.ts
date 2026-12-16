@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { ApiError } from "@/lib/api";
-import { env } from "@/lib/env";
+import { ApiError } from "@/server/http/api";
+import { env } from "@/server/config/env";
 import type { AnalysisReport } from "@/lib/types/business-report";
-import { ERROR_CODES } from "@/types/errors";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { AI_FEATURE, callAiChat } from "@/server/services/ai-client";
 import type { BusinessReportData } from "@/server/services/business-report-data";
 

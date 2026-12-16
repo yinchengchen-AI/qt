@@ -8,13 +8,14 @@
 //   - PUT  /api/messages/preferences → updatePreferences（用户操作）
 //   - bus.emit → getDisabledMap (过滤 receivers)
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
 import { isSubscribable } from "@/lib/message-categories";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 type TxOrClient = Prisma.TransactionClient | PrismaClient;
 

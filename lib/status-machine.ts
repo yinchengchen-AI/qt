@@ -8,12 +8,12 @@
 // Prisma 7 不支持嵌套事务, 两种模式二选一; caller 自己包 $transaction 时只能调 InTx 版本。
 import { Prisma } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { audit } from "@/server/audit";
 import { emit, type DomainEventType } from "@/server/events/bus";
 import { flushPendingKicks } from "@/server/notifications/hub";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 const SERIALIZABLE_RETRY = 3;
 const TX_TIMEOUT_MS = 10_000;

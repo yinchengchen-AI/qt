@@ -34,7 +34,7 @@ import { AiReportCard } from "@/components/statistics/ai-report-card";
 import { downloadExcel } from "@/lib/excel-client";
 import { fetchApiData } from "@/lib/fetch-api";
 import { formatCompact, formatCurrency, formatDate, formatDateTime } from "@/lib/format";
-import { ACTION, RESOURCE } from "@/lib/permissions";
+import { ACTION, RESOURCE } from "@/lib/shared/permissions";
 import { openPrintWindow } from "@/lib/print-client";
 import { useResponsive } from "@/lib/use-breakpoint";
 import type {

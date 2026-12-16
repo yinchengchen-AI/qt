@@ -8,7 +8,7 @@
 // 增减规则：
 //   - 加新 MessageType 必须显式落入某个 category；落到 "unknown" 视为遗漏
 //   - DEPRECATED_TYPES 用于 v0.5.0 已下线的 CUSTOMER_STATUS_*，保留渲染但不让用户开关
-import { MESSAGE_TYPE } from "@/types/enums";
+import { MESSAGE_TYPE } from "@/lib/types/enums";
 
 export const MESSAGE_CATEGORY = {
   CONTRACT: "contract",

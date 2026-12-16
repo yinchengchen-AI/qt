@@ -7,8 +7,8 @@
 //
 // DB 不可达时整组 skip, 数据用 TAG 前缀隔离, afterAll 自清理。
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import {
   getInvoiceAging,
   getInvoiceAgingBuckets,

@@ -1,8 +1,8 @@
-import { ok, err, ApiError } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { ok, err, ApiError } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { getContractRisk } from "@/server/services/contract/workbench";
-import { ERROR_CODES } from "@/types/errors";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 export async function GET(
   req: Request,

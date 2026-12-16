@@ -4,15 +4,15 @@
 // DB 不可达时明确 skip。数据使用唯一 TAG_TOWN,跑完按 FK 反向顺序严格清理。
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { GET as getDashboardSummary } from "@/app/api/dashboard/summary/route";
 
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {

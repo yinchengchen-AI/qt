@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONTRACT_PAYMENT_METHOD } from "@/types/enums";
+import { CONTRACT_PAYMENT_METHOD } from "@/lib/types/enums";
 import { attachmentUrlSchema, taxRateSchema } from "@/lib/validators/_shared";
 
 const isoDate = z.iso.datetime();

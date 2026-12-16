@@ -9,14 +9,15 @@
 //   - from/to 走 createdAt 范围
 //   - 批量操作：listMessages / markAllRead / clearReadMessages / batchMutate 全部
 //     复用同一 where 构造器（buildMessageWhere）
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
 import { categoryOf, type MessageCategory } from "@/lib/message-categories";
-import { MESSAGE_TYPE } from "@/types/enums";
+import { MESSAGE_TYPE } from "@/lib/types/enums";
 import { Prisma as PrismaNS, type Prisma, type MessageType } from "@prisma/client";
 
 export const DEFAULT_PAGE_SIZE = 20;

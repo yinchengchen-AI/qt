@@ -1,11 +1,12 @@
 // 银行流水导入 / 自动对账 Service
 // 设计文档: docs/architecture/DESIGN-v3.md §对账中心
 
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION, type Action } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION, type Action } from "@/lib/shared/permissions";
 import { Prisma } from "@prisma/client";
 import { audit } from "@/server/audit";
 import { emit } from "@/server/events/bus";

@@ -11,7 +11,7 @@
 // 登录态走 _auth.ts 进程内共享 (proxy.ts 限流 5 次/分钟/IP).
 // 桌面交互用例在移动端 project 跳过 (移动端由 16.5/17.4 专项覆盖).
 import { test, expect } from "@playwright/test";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { loginCookiesOnce } from "./_auth";
 
 const TAG = `E2E-REN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;

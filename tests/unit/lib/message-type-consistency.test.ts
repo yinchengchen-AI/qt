@@ -1,6 +1,6 @@
 // MESSAGE_TYPE 与 Prisma MessageType enum 一致性测试
 //
-// 背景:server/events/bus.ts 的 DomainEventType 从 types/enums.ts 的 MESSAGE_TYPE 派生;
+// 背景:server/events/bus.ts 的 DomainEventType 从 lib/types/enums.ts 的 MESSAGE_TYPE 派生;
 //       Prisma schema 又有自己的 MessageType enum。三者必须保持一一对应,否则:
 //         - 加新事件到 MESSAGE_TYPE 但忘改 Prisma enum → bus.emit 写入失败
 //         - 加新事件到 Prisma enum 但忘改 MESSAGE_TYPE → TS 编译期通过,运行时没事件
@@ -8,8 +8,8 @@
 // 由于已下线的事件类型 (CUSTOMER_STATUS_*) 会保留在 PG enum 中以兼容历史消息,
 // 应用层 MESSAGE_TYPE 应是 DB enum 的子集;本测试同时校验没有未知的新类型遗漏。
 import { describe, it, expect } from "vitest";
-import { MESSAGE_TYPE } from "@/types/enums";
-import { prisma } from "@/lib/prisma";
+import { MESSAGE_TYPE } from "@/lib/types/enums";
+import { prisma } from "@/server/db/prisma";
 
 // v0.5.0 起客户状态机下线,以下类型不再 emit,但保留在 PG enum 供历史消息可读
 // 注: v0.20.0 曾把 4 个 RECONCILIATION_* 留在应用层枚举不扩 PG enum,

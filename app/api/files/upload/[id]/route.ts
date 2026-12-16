@@ -8,12 +8,12 @@
 //   - Content-Length 必须 <= MAX_FILE_SIZE 且匹配 size 字段
 //   - Content-Type 必须匹配 mimeType 字段
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err, ApiError } from "@/lib/api";
-import { requireSession } from "@/lib/session";
-import { isMinioEnabled } from "@/lib/env";
-import { ERROR_CODES } from "@/types/errors";
-import { prisma } from "@/lib/prisma";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err, ApiError } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
+import { isMinioEnabled } from "@/server/config/env";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { prisma } from "@/server/db/prisma";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import {
   ensureBucketAndCors,

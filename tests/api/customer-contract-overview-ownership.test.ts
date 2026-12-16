@@ -7,7 +7,7 @@
 // 已随读放开消除 — 改为守卫:
 //   1) customer/contract overview 的 invoice/payment 查询不再携带任何 owner 过滤;
 //   2) 统计口径 statistics.ts 仍走 ownerEq/ownerViaContract (本人口径不回退);
-//   3) lib/ownership.ts 四个 helper 形态不变。
+//   3) server/auth/ownership.ts 四个 helper 形态不变。
 //
 // 注:server/services/{customer,contract}.ts 已拆为子目录(2026-06 refactor),
 // 本测试用 readAll(...) 合并读子文件。函数位置:
@@ -112,8 +112,8 @@ it("客户/合同主表读查询 (list/get) 不再 spread ownerEq", () => {
     expect(src).toMatch(/ownerViaContract\(user\)/);
   });
 
-  it("lib/ownership.ts 的四个 helper 形态不变 (统计口径与写守门继续消费)", () => {
-    const src = read("lib/ownership.ts");
+  it("server/auth/ownership.ts 的四个 helper 形态不变 (统计口径与写守门继续消费)", () => {
+    const src = read("server/auth/ownership.ts");
     expect(src).toMatch(/export\s+function\s+isRowRestricted\s*\(\s*user\s*:\s*SessionUser\s*\)/);
     expect(src).toMatch(/export\s+function\s+ownerEq\s*\(\s*user\s*:\s*SessionUser\s*\)/);
     expect(src).toMatch(

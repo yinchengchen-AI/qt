@@ -2,7 +2,7 @@
 // 用于存储身份证、银行卡、社保/公积金账号等敏感信息。
 // 注意：加密后无法按原文做 SQL 查询/索引；仅用于安全落库与解密读取。
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "crypto";
-import { env } from "./env";
+import { env } from "@/server/config/env";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;

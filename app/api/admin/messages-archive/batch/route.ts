@@ -2,9 +2,9 @@
 // v0.24.0: 管理员批量恢复/硬删
 //   body: { ids: string[], mode: "archive" | "recycle", action: "restore" | "purge" }
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
 import {
   restoreArchivedToInbox,
   adminRestoreRecycled,

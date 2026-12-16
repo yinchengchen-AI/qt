@@ -39,8 +39,8 @@ import {
   AccountBookOutlined,
   IdcardOutlined,
 } from "@ant-design/icons";
-import type { RoleCode } from "@/types/enums";
-import { ACTION, RESOURCE, type Action, type Resource } from "@/lib/permissions";
+import type { RoleCode } from "@/lib/types/enums";
+import { ACTION, RESOURCE, type Action, type Resource } from "@/lib/shared/permissions";
 import { useResponsive } from "@/lib/use-breakpoint";
 import { ROLE_LABEL } from "@/lib/status";
 import { useT } from "@/lib/i18n";

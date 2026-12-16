@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import { getAnnualDimensions } from "@/server/services/annual-dimensions";
 import {
   getAnnualContractDetails,
   getAnnualInvoiceDetails,
   getAnnualPaymentDetails
 } from "@/server/services/annual-summary-details";
-import { ROLE_PERMISSIONS, setRuntimePermissions, _resetRuntimePermissionsForTests } from "@/lib/permissions";
+import { ROLE_PERMISSIONS, setRuntimePermissions, _resetRuntimePermissionsForTests } from "@/lib/shared/permissions";
 
 const TAG = `TEST-ANNUAL-DIM-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const YEAR = new Date().getFullYear();

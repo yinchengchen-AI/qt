@@ -1,9 +1,9 @@
 // 合同维度的操作日志
 // 业务逻辑全部在 server/services/contract/operation-logs.ts;本文件只做 HTTP 装配.
 import { z } from "zod";
-import { ok, err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { ok, err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { getContractOperationLogs } from "@/server/services/contract";
 
 const query = z.object({

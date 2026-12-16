@@ -12,9 +12,9 @@
 //   6) SALES 编辑 REJECTED 发票成功 (以前被拒)
 //   7) 无权限角色 (OPS) 撤回 -> FORBIDDEN
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 import { createInvoice, updateInvoice, invoiceAction } from "@/server/services/invoice";
 
 let dbReachable = false;

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import { getAnnualAgingAt } from "@/server/services/statistics";
 
 const TAG = `TEST-ANNUAL-AGING-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

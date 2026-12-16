@@ -4,7 +4,7 @@
 //   - payments: CONFIRMED/RECONCILED, receivedAt <= endOfDay(asOf)
 //   - remaining = invoice.amount - paid, > MONEY_TOLERANCE 才计入
 // 被 runner.ts 的 runAllJobs 调度;失败抛错由 runner 的 Promise.allSettled 捕获。
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
 import { getOpenAgingExcludedIssues } from "@/lib/invoice-data-quality";

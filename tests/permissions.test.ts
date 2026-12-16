@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ROLE_PERMISSIONS, RESOURCE, ACTION, hasPermission } from "../lib/permissions";
+import { ROLE_PERMISSIONS, RESOURCE, ACTION, hasPermission } from "@/lib/shared/permissions";
 
 describe("Role permissions", () => {
   it("ADMIN has CRUD on every resource", () => {

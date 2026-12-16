@@ -1,15 +1,16 @@
 
 // 合同列表导出 XLSX — 入参与 GET /api/contracts 对齐
 import { exportFileTimestamp } from "@/lib/date-range";
-import { runWithRequestContext } from "@/lib/request-context";
-import { err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listContracts } from "@/server/services/contract";
 import { contractListQuerySchema } from "@/lib/validators/contract";
 import { formatRegion } from "@/lib/region";
 import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import {
   serviceTypeLabel,
   PAYMENT_METHOD_MAP,

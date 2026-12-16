@@ -1,6 +1,6 @@
-import { ok, err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { ok, err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { getRelease } from "@/server/services/app-release";
 
 // 只读详情;编辑/删除已随手工发布功能一并移除(更新日志全自动发布)。

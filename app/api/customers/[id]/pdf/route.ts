@@ -1,15 +1,16 @@
 
 // 客户详情 → 打印页 HTML(浏览器"另存为 PDF"使用)
 // 字段来源 = lib/types/entities.ts 的 Customer + 关联合同/项目/开票/回款
-import { err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import {
   getCustomer,
   getCustomerOverview,
 } from "@/server/services/customer";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
 import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary-categories";
 import { CONTRACT_STATUS_MAP, INVOICE_STATUS_MAP, PAYMENT_STATUS_MAP } from "@/lib/enum-maps";

@@ -5,7 +5,7 @@
 // 频率: entityKey 带 ISO 周 (yyyy-Www) → 同一合同同一周自然去重, 跨周可再发;
 //       job 内部按"本周已发"第一道过滤 (与 stale-contract 同模式), skipDuplicates 兜底。
 // 接收人: owner + admin (与现有合同类 job 一致)。
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { emit, listAdminUserIds } from "@/server/events/bus";
 import type { JobResult } from "./runner";

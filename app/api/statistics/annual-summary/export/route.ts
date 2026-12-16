@@ -1,10 +1,11 @@
 import ExcelJS from "exceljs";
-import { err } from "@/lib/api";
+import { err } from "@/server/http/api";
 import { exportFileTimestamp } from "@/lib/date-range";
 import { attachmentHeader, exportMaxRows } from "@/lib/excel";
-import { requirePermission, ACTION, RESOURCE } from "@/lib/permissions";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { ACTION, RESOURCE } from "@/lib/shared/permissions";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import type {
   AnnualCustomerRow,
   AnnualOwnerRow,

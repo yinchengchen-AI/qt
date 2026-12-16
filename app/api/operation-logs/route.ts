@@ -3,9 +3,9 @@
 // 返回：基础字段 + 审计字段（userAgent / requestId / method / path / status / errorMessage）
 //     + actor 名字 / 是否系统用户 + entityLabel / entityHref / entityDisplay
 import { z } from "zod";
-import { ok, err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { ok, err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { listOperationLogs } from "@/server/services/operation-log";
 
 const query = z.object({

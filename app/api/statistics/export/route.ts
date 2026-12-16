@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { err, ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { err, ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import {
   getTopCustomers,
   getOverview,

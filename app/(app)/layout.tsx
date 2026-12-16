@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { authOptions } from "@/server/auth";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { PwaRegister } from "@/components/pwa-register";
 

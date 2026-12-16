@@ -85,7 +85,7 @@ export const DICT_DEFS: readonly DictDef[] = [
   { category: "PERSONNEL_CERT_TYPE", code: "TRAINING_INSTRUCTOR", label: "培训师资", sort: 40 },
   { category: "PERSONNEL_CERT_TYPE", code: "SPECIAL_OPERATION", label: "特种作业操作证", sort: 50 },
   { category: "PERSONNEL_CERT_TYPE", code: "OTHER", label: "其他", sort: 999 },
-  // === 以下状态机/枚举约束类目: 展示数据, 约束真源是 types/enums.ts + 状态机代码 ===
+  // === 以下状态机/枚举约束类目: 展示数据, 约束真源是 lib/types/enums.ts + 状态机代码 ===
   // 合同状态机
   { category: "CONTRACT_STATUS", code: "DRAFT", label: "草稿", sort: 1 },
   { category: "CONTRACT_STATUS", code: "ACTIVE", label: "生效中", sort: 2 },

@@ -2,7 +2,7 @@
 //
 // 设计:把 bus.ts 中 20+ case 的 switch 拆成独立映射
 //   - 业务模块 (server/services/contract) 想要 emit 新类型时:
-//       1) 在 types/enums.ts 的 MESSAGE_TYPE 加常量
+//       1) 在 lib/types/enums.ts 的 MESSAGE_TYPE 加常量
 //       2) 在 prisma schema 的 MessageType enum 加值 (并写迁移)
 //       3) 在本文件 register 一个 builder
 //   - bus.emit 严格按 DomainEventType 查找,缺 builder 视为配置错误(显式抛错)

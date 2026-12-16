@@ -40,8 +40,8 @@ export type DictDomain = (typeof DICT_DOMAINS)[number];
 /** 所有类目详细元数据 (16 类业务 + 1 类系统) */
 export const DICT_META: Record<string, DictDomainMeta> = {
   // 客户域
-  CUSTOMER_TYPE: { category: "CUSTOMER_TYPE", label: "客户类型", shape: "table", readonly: true, description: "code 由 types/enums.ts CUSTOMER_TYPE 枚举 + 客户校验 (zod) 约束, 仅供查看" },
-  CUSTOMER_SCALE: { category: "CUSTOMER_SCALE", label: "客户规模", shape: "table", readonly: true, description: "code 由 types/enums.ts CUSTOMER_SCALE 枚举 + 客户校验 (zod) 约束, 仅供查看" },
+  CUSTOMER_TYPE: { category: "CUSTOMER_TYPE", label: "客户类型", shape: "table", readonly: true, description: "code 由 lib/types/enums.ts CUSTOMER_TYPE 枚举 + 客户校验 (zod) 约束, 仅供查看" },
+  CUSTOMER_SCALE: { category: "CUSTOMER_SCALE", label: "客户规模", shape: "table", readonly: true, description: "code 由 lib/types/enums.ts CUSTOMER_SCALE 枚举 + 客户校验 (zod) 约束, 仅供查看" },
   CUSTOMER_INDUSTRY: { category: "CUSTOMER_INDUSTRY", label: "客户行业", shape: "table", readonly: false, description: "客户所属行业, 用于行业分析和销售跟进" },
   CUSTOMER_SOURCE: { category: "CUSTOMER_SOURCE", label: "客户来源", shape: "table", readonly: false, description: "客户获取渠道, 用于营销 ROI 分析" },
   // 业务域
@@ -49,7 +49,7 @@ export const DICT_META: Record<string, DictDomainMeta> = {
   FOLLOW_METHOD: { category: "FOLLOW_METHOD", label: "跟进方式", shape: "table", readonly: false, description: "客户跟进时使用的沟通方式" },
   FOLLOW_RESULT: { category: "FOLLOW_RESULT", label: "跟进结果", shape: "table", readonly: false, description: "跟进结果分类, 推进销售漏斗" },
   // 财务域
-  CONTRACT_PAYMENT_METHOD: { category: "CONTRACT_PAYMENT_METHOD", label: "合同付款方式", shape: "table", readonly: true, description: "code 由 types/enums.ts + 合同校验 (zod) 约束, 仅供查看" },
+  CONTRACT_PAYMENT_METHOD: { category: "CONTRACT_PAYMENT_METHOD", label: "合同付款方式", shape: "table", readonly: true, description: "code 由 lib/types/enums.ts + 合同校验 (zod) 约束, 仅供查看" },
   INVOICE_TYPE: { category: "INVOICE_TYPE", label: "发票类型", shape: "table", readonly: true, description: "code 由发票校验 (zod) + INVOICE_TYPE_MAP 约束, 仅供查看" },
   PAYMENT_RECEIVE_METHOD: { category: "PAYMENT_RECEIVE_METHOD", label: "收款方式", shape: "table", readonly: true, description: "code 由回款校验 (zod) 约束, 仅供查看" },
   REVIEW_ACTION: { category: "REVIEW_ACTION", label: "审批动作", shape: "table", readonly: true, description: "审批动作由代码状态机约束 (REVIEW_ACTION_MAP), 仅供查看" },

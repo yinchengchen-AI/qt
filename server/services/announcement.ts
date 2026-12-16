@@ -1,9 +1,10 @@
 // 公告服务
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
 import type { Prisma } from "@prisma/client";
 
@@ -14,7 +15,7 @@ import type { Prisma } from "@prisma/client";
  *  一个 SALES 可以直接 GET /api/announcements/<admin-only-id> 读到非自己角色的公告）。
  *
  * update / softDelete 不复用本过滤——这两条路径已通过 requirePermission
- * 把角色限定在 ADMIN/OPS（见 lib/permissions.ts:60, 87）；行为不变，
+ * 把角色限定在 ADMIN/OPS（见 lib/shared/permissions.ts:60, 87）；行为不变，
  * 避免误将"操作可见范围"与"列表可见范围"绑死（如 OPS 想清理过期公告）。
  */
 export function visibilityWhere(user: SessionUser): Prisma.AnnouncementWhereInput {

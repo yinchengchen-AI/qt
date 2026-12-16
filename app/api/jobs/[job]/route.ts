@@ -3,10 +3,10 @@
 // - job=contract-expiring / invoice-overdue：单跑
 // 鉴权：仅 ADMIN 可调；生产环境建议用 CRON_SECRET header
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err, ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err, ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { requireSession } from "@/server/auth/session";
 import {
   runAllJobs,
   contractExpiringJob,

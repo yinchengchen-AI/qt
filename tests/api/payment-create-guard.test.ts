@@ -6,9 +6,9 @@
 //   3) createPayment 登记阶段即校验 R-11 / R-12 超额
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 import { createPayment } from "@/server/services/payment";
 import { createInvoice, invoiceAction } from "@/server/services/invoice";
 import { getContractOverview } from "@/server/services/contract";

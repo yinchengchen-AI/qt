@@ -7,10 +7,10 @@
 // DB 不可达时整组 skip。数据带唯一 TAG 前缀, 跑完自清理。
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import {
   createCustomer,
   updateCustomer,

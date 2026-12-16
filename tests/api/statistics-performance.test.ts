@@ -14,10 +14,10 @@
 // 避免与并行测试共享 admin 聚合基线, 跑完自己清理.
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { GET as getPerformance } from "@/app/api/statistics/performance/route";
 import { GET as getPerformancePdf } from "@/app/api/statistics/performance/pdf/route";
 import { getPerformanceContractDetail } from "@/server/services/statistics";
@@ -26,8 +26,8 @@ import { createPayment, paymentAction } from "@/server/services/payment";
 
 // 路由测试用: mock requireSession 返回当前 actor (per-case 注入)
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {

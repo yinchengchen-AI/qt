@@ -7,8 +7,8 @@
 // DB 不可达时整组 skip。
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import { getEmployeeProfile, updateEmployeeProfile } from "@/server/services/employee-profile";
 
 let dbReachable = false;
@@ -143,7 +143,7 @@ describe("EmployeeProfile service", () => {
 // DB 不可达时整组 skip
 
 import { getUserFullProfile, updateUserFullProfile } from "@/server/services/employee-profile";
-import { ERROR_CODES } from "@/types/errors";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 describe("getUserFullProfile (PR3)", () => {
   itDb("ADMIN: 看到敏感字段 (salary / bankAccount) + 5 张子表 + avatar", async () => {

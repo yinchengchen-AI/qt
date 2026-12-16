@@ -10,7 +10,7 @@
 // 数据: prisma 直造 fixture (详情页用 ACTIVE 合同), TAG 前缀自清理.
 // 登录态走 _auth.ts 进程内共享. 移动端用例在非移动 project 跳过.
 import { test, expect } from "@playwright/test";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { loginCookiesOnce } from "./_auth";
 
 const TAG = `E2E-MOB-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;

@@ -10,15 +10,15 @@
 // DB 不可达时整组 skip. 数据带唯一 TAG 前缀,跑完自清理.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import {
   ACTION,
   RESOURCE,
   ROLE_PERMISSIONS,
   _resetRuntimePermissionsForTests,
   setRuntimePermissions
-} from "@/lib/permissions";
+} from "@/lib/shared/permissions";
 import { searchAll } from "@/server/services/search";
 
 let dbReachable = false;

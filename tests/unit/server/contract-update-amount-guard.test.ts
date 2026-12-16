@@ -4,9 +4,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
 import { updateContract } from "@/server/services/contract";
 import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice-amounts";
-import { ERROR_CODES } from "@/types/errors";
+import { ERROR_CODES } from "@/lib/types/errors";
 import type { ContractUpdateInput } from "@/lib/validators/contract";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const ADMIN: SessionUser = {
   id: "u-admin",
@@ -59,7 +59,7 @@ function makeMockTx(
   } as unknown as Prisma.TransactionClient;
 }
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(makeMockTx())),
     contract: {
@@ -98,7 +98,7 @@ function baseInput(): ContractUpdateInput {
 
 describe("updateContract - totalAmount 调小不变式", () => {
   it("totalAmount 不变时不校验聚合", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
@@ -111,7 +111,7 @@ describe("updateContract - totalAmount 调小不变式", () => {
   });
 
   it("totalAmount 调大时不校验聚合", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
@@ -122,7 +122,7 @@ describe("updateContract - totalAmount 调小不变式", () => {
   });
 
   it("totalAmount 调小且已开票未超新总额 → 允许", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx({ invoicedSum: 5000, paidSum: 0 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
@@ -135,7 +135,7 @@ describe("updateContract - totalAmount 调小不变式", () => {
   });
 
   it("totalAmount 调小但已开票超过新总额 → 抛 INVOICE_OVER_LIMIT", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx({ invoicedSum: 8000, paidSum: 0 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
@@ -146,7 +146,7 @@ describe("updateContract - totalAmount 调小不变式", () => {
   });
 
   it("totalAmount 调小但已回款超过新总额 → 抛 PAYMENT_OVER_CONTRACT", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx({ invoicedSum: 0, paidSum: 8000 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
@@ -157,7 +157,7 @@ describe("updateContract - totalAmount 调小不变式", () => {
   });
 
   it("容差内(新总额 + 0.01)不拦截", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     // 新总额 6000, 已开票 6000.01 → 在 0.01 容差内, 不应拦截
     const txMock = makeMockTx({ invoicedSum: "6000.01", paidSum: 0 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -168,7 +168,7 @@ describe("updateContract - totalAmount 调小不变式", () => {
   });
 
   it("容差外(新总额 + 0.02)拦截", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx({ invoicedSum: "6000.02", paidSum: 0 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));

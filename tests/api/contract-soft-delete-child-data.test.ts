@@ -8,9 +8,9 @@
 // DB 不可达时整组 skip. 数据带唯一 TAG 前缀,跑完自清理.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 import { createContract, softDeleteContract } from "@/server/services/contract";
 
 let dbReachable = false;

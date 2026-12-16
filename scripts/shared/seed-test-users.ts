@@ -18,7 +18,7 @@
  *   pnpm seed:dev-users
  *   DEV_QUICK_FILL_PASSWORD='xxx' pnpm seed:dev-users   # 显式指定密码
  */
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import bcrypt from "bcrypt";
 
 type TestUserDef = {

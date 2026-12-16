@@ -1,9 +1,9 @@
 #!/usr/bin/env tsx
 /**
- * 字典同步器: 把 types/enums.ts 里的状态机 enum 同步到 Dictionary 表
+ * 字典同步器: 把 lib/types/enums.ts 里的状态机 enum 同步到 Dictionary 表
  *
  * 用途: 避免 enum 改了之后手工同步多份 (prisma/seed.ts / scripts/shared/seed-dicts.ts / Dictionary)
- * 单点真理 = types/enums.ts (编译期常量) + lib/status.ts (label 翻译)
+ * 单点真理 = lib/types/enums.ts (编译期常量) + lib/status.ts (label 翻译)
  *
  * 规则:
  *   - enum 数组里有 + Dictionary 缺 → insert (isActive=true)

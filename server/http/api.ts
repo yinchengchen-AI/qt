@@ -1,7 +1,7 @@
 // 统一 API 响应封装
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
-import { ERROR_CODES, type ErrorCode } from "@/types/errors";
+import { ERROR_CODES, type ErrorCode } from "@/lib/types/errors";
 
 export type ApiOk<T> = { code: 0; data: T; message?: string };
 export type ApiErr = { code: number; errorCode: ErrorCode; message: string; details?: unknown };

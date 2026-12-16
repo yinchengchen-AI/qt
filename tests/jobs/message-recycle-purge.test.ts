@@ -20,7 +20,7 @@ function seedMessage(id: string, opts: { deletedAt: Date | null; type?: string; 
   });
 }
 
-vi.mock("@/lib/prisma", () => {
+vi.mock("@/server/db/prisma", () => {
   const txClient = {
     message: {
       deleteMany: vi.fn(async (args: { where: { id: { in: string[] } } }) => {

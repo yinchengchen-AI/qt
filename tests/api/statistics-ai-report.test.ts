@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "@/lib/api";
-import type { SessionUser } from "@/lib/session";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import type { SessionUser } from "@/lib/types/session";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { GET } from "@/app/api/statistics/ai-report/route";
 import { collectAnnualBusinessReportData, collectBusinessReportData } from "@/server/services/business-report-data";
 import { generateBusinessReport } from "@/server/services/ai-report-generation";
@@ -18,8 +18,8 @@ const salesUser: SessionUser = {
 
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {

@@ -1,7 +1,7 @@
 // 领域事件总线：emit 时直接传 receivers 与模板 payload，写入 Message 表
 // 状态机迁移时在事务内 emit → 原子性
 //
-// 事件类型派生自 types/enums.ts 的 MESSAGE_TYPE,确保:
+// 事件类型派生自 lib/types/enums.ts 的 MESSAGE_TYPE,确保:
 //   - 编译期 DomainEventType 与常量数组一致
 //   - DB 层(prisma enum MessageType)与这里一致
 //   - 加新事件时只改 MESSAGE_TYPE + prisma enum + builder-registry
@@ -12,7 +12,7 @@
 //   - 写入成功后非事务路径立即 broadcastNew (message:new 事件) + broadcastKick 兜底
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
-import { MESSAGE_TYPE } from "@/types/enums";
+import { MESSAGE_TYPE } from "@/lib/types/enums";
 import { broadcastKick, broadcastNew, queueKickKick } from "@/server/notifications/hub";
 import { getDisabledMap } from "@/server/services/message-preference";
 import { getBuilder } from "@/server/events/builder-registry";

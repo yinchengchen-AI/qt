@@ -27,10 +27,10 @@
  *   npx tsx scripts/data-quality/confirm-force-backfill-payments.ts --dry-run   # 预览
  *   npx tsx scripts/data-quality/confirm-force-backfill-payments.ts --apply     # 执行
  */
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { paymentAction } from "@/server/services/payment";
 import { SYSTEM_USER_ID } from "@/lib/system";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const APPLY = process.argv.includes("--apply");
 const DRY_RUN = process.argv.includes("--dry-run") || !APPLY;

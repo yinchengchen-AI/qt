@@ -1,13 +1,14 @@
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
 import { isNoInvoiceOverdue, isInvoicePaymentGap } from "@/server/services/contract/linkage-checks";
 import { getBillingStatus, getPaymentStatus } from "@/lib/contract-billing";
-import type { BillingStatus, PaymentProgressStatus } from "@/types/enums";
+import type { BillingStatus, PaymentProgressStatus } from "@/lib/types/enums";
 import { Prisma } from "@prisma/client";
 
 export type ContractOverview = {

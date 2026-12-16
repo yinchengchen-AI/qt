@@ -8,7 +8,7 @@
  *
  * 适用: 用户忘记密码 / 密码重置 modal 复制失败等场景 (不依赖 web UI, 救火用)。
  */
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import bcrypt from "bcrypt";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";

@@ -5,10 +5,10 @@
 //   写他人/无 owner 的记录一律 403; 非受限角色 (ADMIN/FINANCE/OPS) 放行。
 
 import { describe, it, expect } from "vitest";
-import type { SessionUser } from "@/lib/session";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { assertRecordWritable } from "@/lib/ownership";
+import type { SessionUser } from "@/lib/types/session";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { assertRecordWritable } from "@/server/auth/ownership";
 
 function mkUser(roleCode: SessionUser["roleCode"], id = `user-${roleCode.toLowerCase()}`): SessionUser {
   return { id, employeeNo: id, name: id, email: `${id}@t.local`, roleCode, permissions: [] };

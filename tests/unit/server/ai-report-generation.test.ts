@@ -4,7 +4,7 @@ vi.hoisted(() => {
   process.env.DEEPSEEK_API_KEY = "test-key";
 });
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     aiResponseCache: {
       findUnique: async () => null,

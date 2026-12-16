@@ -6,14 +6,14 @@
 //   - POST /api/admin/messages-archive/batch body { ids, mode, action }
 //   - GET /api/admin/messages-archive/users (admin only)
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
-  const { ApiError } = await import("@/lib/api");
-  const { ERROR_CODES } = await import("@/types/errors");
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
+  const { ApiError } = await import("@/server/http/api");
+  const { ERROR_CODES } = await import("@/lib/types/errors");
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {
@@ -60,7 +60,7 @@ function seedArchive(id: string, receiverUserId: string) {
   });
 }
 
-vi.mock("@/lib/prisma", () => {
+vi.mock("@/server/db/prisma", () => {
   const prismaMock = {
     message: {
       findFirst: vi.fn(async (args: { where: { id?: string; receiverUserId?: string; deletedAt?: Date | null | { not: null } } }) => {

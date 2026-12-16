@@ -1,7 +1,7 @@
-﻿import { ok, err, ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+﻿import { ok, err, ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { paymentAction } from "@/server/services/payment";
 import {
   paymentActionSchema,

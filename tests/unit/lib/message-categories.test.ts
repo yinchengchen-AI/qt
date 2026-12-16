@@ -14,7 +14,7 @@ import {
   isSubscribable,
   isMessageCategory
 } from "@/lib/message-categories";
-import { MESSAGE_TYPE } from "@/types/enums";
+import { MESSAGE_TYPE } from "@/lib/types/enums";
 
 describe("categoryOf", () => {
   it("合同域类型归类正确", () => {

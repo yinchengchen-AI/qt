@@ -10,7 +10,7 @@
 //
 // runner 调度:03:00 hourly tick 内, 挂在 runMessageArchive 之后(同一 tick, 顺序最末)
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 
 const DEFAULT_AFTER_DAYS = Number(process.env.MESSAGE_RECYCLE_PURGE_DAYS ?? 30);
 const BATCH_SIZE = 1000;

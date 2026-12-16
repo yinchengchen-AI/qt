@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import { getAnnualSummary } from "@/server/services/annual-summary";
 import { getAnnualAgingAt, getOverview, getTimeSeries } from "@/server/services/statistics";
 import { getAnnualDimensions } from "@/server/services/annual-dimensions";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 
 vi.mock("@/server/services/statistics", () => ({
   getOverview: vi.fn(),
@@ -12,7 +12,7 @@ vi.mock("@/server/services/statistics", () => ({
   getAnnualAgingAt: vi.fn()
 }));
 vi.mock("@/server/services/annual-dimensions", () => ({ getAnnualDimensions: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     contract: { aggregate: vi.fn() },
     customer: { count: vi.fn() },

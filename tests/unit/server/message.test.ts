@@ -6,7 +6,7 @@
 //   - markAllRead 只更新未读
 //   - deleteMessage 校验权限与所有权，并写审计日志
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const mockState = vi.hoisted(() => ({
   messages: [] as Array<{
@@ -22,7 +22,7 @@ const mockState = vi.hoisted(() => ({
   audits: [] as Array<Record<string, unknown>>
 }));
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     message: {
       findMany: vi.fn(async (args: { where?: { receiverUserId?: string; readAt?: null | { not: null }; deletedAt?: Date | null | { not: null }; skip?: number; take?: number } & Record<string, unknown>; skip?: number; take?: number }) => {

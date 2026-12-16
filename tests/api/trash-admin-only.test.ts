@@ -7,8 +7,8 @@
 // 此前 trash 入口只检 CUSTOMER.READ, 服务层无角色守门, 非 admin 可绕过菜单直接命中;
 // v0.x.x 之后 getTrashList / restoreRecord 入口加 roleCode === "ADMIN" 强校验.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import { getTrashList, restoreRecord } from "@/server/services/trash";
 
 let dbReachable = false;

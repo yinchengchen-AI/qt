@@ -8,11 +8,11 @@
 // 薄壳路由: mock session + workbench.getContractRisk + contract-ai.analyzeContractRisk,
 // 只验证路由的组装与错误透传 (业务逻辑在 service 单测覆盖).
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {
@@ -49,8 +49,8 @@ vi.mock("@/server/services/contract-ai", async (importOriginal) => {
 });
 
 import { GET } from "@/app/api/contracts/[id]/ai-analysis/route";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 const ACTOR: SessionUser = { id: "u1", employeeNo: "u1", name: "u1", email: "u1@t.local", roleCode: "SALES", permissions: [] };
 

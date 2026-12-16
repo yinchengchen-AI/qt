@@ -1,13 +1,13 @@
 // POST /api/files/presign-upload
 // body: { filename, mimeType, size, contractId?, invoiceId?, isDeliverable? }
 // 鉴权 + 校验 + 创建 Attachment 记录 + 返回 PUT 预签名 URL
-import { ok, err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
-import { isMinioEnabled } from "@/lib/env";
+import { ok, err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
+import { isMinioEnabled } from "@/server/config/env";
 import { presignUpload } from "@/server/storage/presign";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { presignUploadBodySchema } from "@/lib/validators/upload";
 
 export async function POST(req: Request) {

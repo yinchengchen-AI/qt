@@ -8,14 +8,14 @@
 //   - 用量日志: 每次调用 (成功 / 失败 / 缓存命中) 写一行 AiUsageLog,
 //     成本按下方刊例单价常量估算; requestId 从 AsyncLocalStorage 请求上下文取。
 //
-// 安全 (spec §10): API key 只在服务端经 lib/env.ts 读取, 错误信息永不携带 key;
+// 安全 (spec §10): API key 只在服务端经 server/config/env.ts 读取, 错误信息永不携带 key;
 //   缓存与日志写库失败只 warn 不阻塞主流程。
 import { createHash } from "node:crypto";
-import { ApiError } from "@/lib/api";
-import { env } from "@/lib/env";
-import { ERROR_CODES } from "@/types/errors";
-import { prisma } from "@/lib/prisma";
-import { getRequestContext } from "@/lib/request-context";
+import { ApiError } from "@/server/http/api";
+import { env } from "@/server/config/env";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { prisma } from "@/server/db/prisma";
+import { getRequestContext } from "@/server/http/request-context";
 
 // feature / status 是 String 列 (项目约定不建 PG enum), 应用层 union 约束
 export const AI_FEATURE = {

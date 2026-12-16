@@ -3,11 +3,11 @@
 // 统一 Serializable + 3 次重试 + 统一 ENTITY_IMMUTABLE 错误码。
 import { Prisma } from "@prisma/client";
 import type { Prisma as PrismaNS } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { audit } from "@/server/audit";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 
 const SERIALIZABLE_RETRY = 3;
 const TX_TIMEOUT_MS = 10_000;

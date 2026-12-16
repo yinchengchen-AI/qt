@@ -1,11 +1,12 @@
 // P13: 回收站 — 查看/恢复已软删除的记录
-import { prisma } from "@/lib/prisma";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { prisma } from "@/server/db/prisma";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { audit } from "@/server/audit";
-import { SessionUser } from "@/lib/session";
-import { ownerEq, ownerViaContract } from "@/lib/ownership";
+import type { SessionUser } from "@/lib/types/session";
+import { ownerEq, ownerViaContract } from "@/server/auth/ownership";
 
 type TrashRecord = {
   id: string;

@@ -36,7 +36,7 @@ const mockState = vi.hoisted(() => ({
   emitted: [] as Array<{ type: string; payload: Record<string, unknown>; receivers: string[] }>
 }));
 
-vi.mock("@/lib/prisma", () => {
+vi.mock("@/server/db/prisma", () => {
   return {
     prisma: {
       contract: {

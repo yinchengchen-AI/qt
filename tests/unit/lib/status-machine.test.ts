@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
 import { runTransitionInTx, SkipTransition } from "@/lib/status-machine";
-import { ERROR_CODES } from "@/types/errors";
+import { ERROR_CODES } from "@/lib/types/errors";
 import type { Prisma as PrismaNS } from "@prisma/client";
 
 type FakePayment = { id: string; status: string };

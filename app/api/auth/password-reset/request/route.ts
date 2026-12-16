@@ -1,11 +1,11 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
-import { runWithRequestContext } from "@/lib/request-context";
-import { writeLoginAudit } from "@/lib/login-audit";
-import { issueResetToken } from "@/lib/password-reset";
-import { ok, ApiError, err } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { prisma } from "@/server/db/prisma";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { writeLoginAudit } from "@/server/auth/login-audit";
+import { issueResetToken } from "@/server/auth/password-reset";
+import { ok, ApiError, err } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 // 速率限制: 同 IP 5 分钟最多 5 次 (远低于 login 阈值, 避免重置 token 洪水)
 const WINDOW_MS = 5 * 60 * 1000;

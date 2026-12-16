@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { prisma } from "@/server/db/prisma";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listAll, createDict } from "@/server/services/dictionary";
 import {
   dictCreateSchema,

@@ -4,8 +4,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
 import { updateInvoice } from "@/server/services/invoice";
 import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 
 const ADMIN: SessionUser = {
   id: "u-admin",
@@ -54,7 +54,7 @@ function makeMockTx(opts: { paymentSum?: number | string; updatedCount?: number 
 }
 
 // 模块级 mock: prisma.invoice.findFirst 在事务外读 invoice 快照
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(undefined)),
     invoice: {
@@ -80,7 +80,7 @@ beforeEach(() => {
 
 describe("updateInvoice - 降额 R-11 守卫", () => {
   it("改大金额: 不应触发 R-11 复检", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
@@ -92,7 +92,7 @@ describe("updateInvoice - 降额 R-11 守卫", () => {
   });
 
   it("降额且已回款超过新金额 → 抛 PAYMENT_OVER_INVOICE", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx({ paymentSum: 800 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
@@ -111,7 +111,7 @@ describe("updateInvoice - 降额 R-11 守卫", () => {
   });
 
   it("降额但已回款在容差内 → 允许", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     // 新金额 500, 已回款 500.01 (= 500 + TOL) → 不应拦截
     const within = (500 + Number(MONEY_TOLERANCE.toString())).toString();
     const txMock = makeMockTx({ paymentSum: within });
@@ -123,7 +123,7 @@ describe("updateInvoice - 降额 R-11 守卫", () => {
   });
 
   it("降额但已回款超容差 → 拦截", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     // 新金额 500, 已回款 500.02 (> 500 + TOL) → 拦截
     const txMock = makeMockTx({ paymentSum: "500.02" });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -135,7 +135,7 @@ describe("updateInvoice - 降额 R-11 守卫", () => {
   });
 
   it("不变金额: 不应触发 R-11 复检", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));

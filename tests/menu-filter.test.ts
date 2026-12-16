@@ -9,8 +9,8 @@
 // 由于 filterMenu 是组件文件内私有函数, 不能直接 import, 这里复制其纯函数逻辑
 // 作为契约测试: 任何对 filterMenu 的行为变更必须同步更新这条测试。
 import { describe, it, expect } from "vitest";
-import { RESOURCE, ACTION, ROLE_PERMISSIONS } from "../lib/permissions";
-import type { Action, Resource } from "../lib/permissions";
+import { RESOURCE, ACTION, ROLE_PERMISSIONS } from "@/lib/shared/permissions";
+import type { Action, Resource } from "@/lib/shared/permissions";
 
 type MenuItem = {
   path: string;

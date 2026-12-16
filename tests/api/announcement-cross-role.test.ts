@@ -5,8 +5,8 @@
 //   - SALES 可见 targetRoles 包含 SALES 的公告
 //   - 软删后 SALES 看不到
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import {
   createAnnouncement,
   getAnnouncement,

@@ -1,6 +1,6 @@
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
 import { getMyStats } from "@/server/services/contract/workbench";
 
 export async function GET(req: Request) {

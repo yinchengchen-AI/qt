@@ -11,8 +11,8 @@
 //   - 25s 心跳 :keepalive (nginx 默认 proxy_read_timeout 60s,无心跳会切断)
 //   - 关闭时 controller.close() → hub unsubscribe
 import { NextResponse } from "next/server";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { subscribe, heartbeatFrame } from "@/server/notifications/hub";
 import "@/server/notifications/scheduler"; // 启动 5s kick 调度器
 import { logger } from "@/lib/logger";

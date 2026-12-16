@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 import { collectAnnualBusinessReportData, collectBusinessReportData } from "@/server/services/business-report-data";
 import { buildBusinessReportPayload } from "@/server/services/ai-report-generation";
 import { getAnnualSummary } from "@/server/services/annual-summary";

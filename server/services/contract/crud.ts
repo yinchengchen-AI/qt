@@ -1,11 +1,12 @@
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { ContractCreateInput, ContractUpdateInput } from "@/lib/validators/contract";
 
-import {assertRecordWritable, parseStatusList} from "@/lib/ownership";
+import {assertRecordWritable, parseStatusList} from "@/server/auth/ownership";
 import { buildRegionWhere } from "@/lib/region";
 import { getBillingStatus } from "@/lib/contract-billing";
 import { Prisma } from "@prisma/client";

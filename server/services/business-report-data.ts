@@ -1,5 +1,5 @@
 import type { DateRange } from "@/lib/date-range";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 import type {
   AnnualOverview,
   AnnualSummaryData,

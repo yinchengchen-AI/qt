@@ -10,13 +10,13 @@
 //     FINANCE 的全员放行不再覆盖档案附件 (PII, 含身份证照)。
 //
 // DB 不可达时整组 skip (与 tests/api/ownership-isolation.test.ts 同模式)。
-// 路由用例通过 vi.mock("@/lib/session") 注入 actor, 断言行进 HTTP status。
+// 路由用例通过 vi.mock("@/server/auth/session") 注入 actor, 断言行进 HTTP status。
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 import { getEmployeeProfile, getUserFullProfile, updateEmployeeProfile } from "@/server/services/employee-profile";
 import { listEmployeeEducations } from "@/server/services/employee-education";
@@ -30,8 +30,8 @@ function mkUser(roleCode: SessionUser["roleCode"], id: string): SessionUser {
 
 // 路由测试用: mock requireSession 返回当前 actor (per-case 注入)
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {

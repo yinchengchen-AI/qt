@@ -1,10 +1,11 @@
 // 员工教育经历子表服务
 // 沿用现有 employee-profile.ts 的 requirePermission / $transaction / audit 模式
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
 import type { EmployeeEducationCreateInput, EmployeeEducationUpdateInput } from "@/lib/validators/employee-education";
 import type { EmployeeEducationDto } from "@/lib/types/employee-subtables";

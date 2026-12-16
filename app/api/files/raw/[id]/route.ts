@@ -5,11 +5,11 @@
 //   - 预览 (image/pdf/office/csv/text):fetch(url).then(blob)
 //   - 下载:a.href = url; a.click()
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
-import { ApiError, err } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { requireSession } from "@/lib/session";
-import { isMinioEnabled } from "@/lib/env";
+import { prisma } from "@/server/db/prisma";
+import { ApiError, err } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { requireSession } from "@/server/auth/session";
+import { isMinioEnabled } from "@/server/config/env";
 import {
   canReadAttachment,
   getAttachmentForRead,
@@ -18,7 +18,7 @@ import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { ensureBucketAndCors, getS3Client } from "@/server/storage/minio";
 import { Readable } from "node:stream";
 import { attachmentHeader } from "@/lib/excel";
-import { runWithRequestContext } from "@/lib/request-context";
+import { runWithRequestContext } from "@/server/http/request-context";
 import { audit } from "@/server/audit";
 
 export const runtime = "nodejs";

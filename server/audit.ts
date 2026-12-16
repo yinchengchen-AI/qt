@@ -9,7 +9,7 @@
 //   - 拿不到 ctx 时（脚本 / 单元测试 / 后台 job） 新字段为 null，不影响主流程。
 import type { Prisma } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
-import { getRequestContext } from "@/lib/request-context";
+import { getRequestContext } from "@/server/http/request-context";
 
 type AuditInput = {
   actorId: string;

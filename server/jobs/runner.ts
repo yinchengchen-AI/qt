@@ -1,7 +1,7 @@
 // 定时任务统一入口：被 /api/jobs/run 路由调用
 // 每个 job 接受 prisma + now，返回统计
 import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { emit } from "@/server/events/bus";
 import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
 

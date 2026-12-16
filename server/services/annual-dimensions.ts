@@ -1,9 +1,14 @@
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { requirePermission } from "@/server/auth/permissions";
+import {
+  Prisma } from "@prisma/client";
+import { prisma } from "@/server/db/prisma";
 import type { DateRange } from "@/lib/date-range";
-import { ownerEq, ownerViaContract } from "@/lib/ownership";
-import { ACTION, requirePermission, RESOURCE } from "@/lib/permissions";
-import type { SessionUser } from "@/lib/session";
+import { ownerEq,
+  ownerViaContract } from "@/server/auth/ownership";
+import { ACTION,
+  RESOURCE
+} from "@/lib/shared/permissions";
+import type { SessionUser } from "@/lib/types/session";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
 import type {
   AnnualCustomerRow,

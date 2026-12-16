@@ -13,7 +13,7 @@
 // 测试用唯一前缀的 contractNo, 不会污染真实数据; 跑完自己清理.
 // fresh DB (CI) 上库里可能一个客户都没有, 客户 fixture 必须自建, 不能 findFirstOrThrow 依赖环境数据.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 
 let dbReachable = false;
 const TAG = `TEST-PARTIAL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

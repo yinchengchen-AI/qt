@@ -81,7 +81,7 @@ const TARGET_ROLE_OPTIONS = Object.entries(ROLE_LABEL).map(([value, label]) => (
   label
 }));
 
-/** 公告管理权限: ADMIN / OPS (与 lib/permissions.ts ROLE_PERMISSIONS 对齐) */
+/** 公告管理权限: ADMIN / OPS (与 lib/shared/permissions.ts ROLE_PERMISSIONS 对齐) */
 const CAN_MANAGE = new Set(["ADMIN", "OPS"]);
 
 export function AnnouncementTab() {

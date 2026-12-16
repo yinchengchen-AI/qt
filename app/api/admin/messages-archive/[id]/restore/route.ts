@@ -2,9 +2,9 @@
 // v0.24.0: 管理员从归档/回收站恢复一条
 //   body: { mode: "archive" | "recycle" }
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
 import {
   restoreArchivedToInbox,
   adminRestoreRecycled

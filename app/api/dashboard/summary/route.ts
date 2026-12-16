@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { ok, err } from "@/lib/api";
+import { ok, err } from "@/server/http/api";
 import { resolveStatsRange } from "@/lib/date-range";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { getDashboardSummary } from "@/server/services/dashboard";
 
 const query = z.object({

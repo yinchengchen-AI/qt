@@ -9,10 +9,10 @@
 // DB 不可达时整组 skip. 测试数据用 unique 前缀, 跑完自己清理, 不污染生产.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { softDeleteContract } from "@/server/services/contract";
-import { ApiError } from "@/lib/api";
-import type { SessionUser } from "@/lib/session";
+import { ApiError } from "@/server/http/api";
+import type { SessionUser } from "@/lib/types/session";
 
 let dbReachable = false;
 const TAG = `TEST-SOFTDEL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

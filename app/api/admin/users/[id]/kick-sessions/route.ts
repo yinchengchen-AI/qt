@@ -1,9 +1,10 @@
 import { NextRequest } from "next/server";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
-import { ok, err } from "@/lib/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
+import { ok, err } from "@/server/http/api";
 import { kickUserSessions } from "@/server/services/user";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 
 export async function POST(
   req: NextRequest,

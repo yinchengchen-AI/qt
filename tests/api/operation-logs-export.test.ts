@@ -1,14 +1,14 @@
 import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/operation-logs/export/route";
-import { _resetRuntimePermissionsForTests } from "@/lib/permissions";
-import type { SessionUser } from "@/lib/session";
+import { _resetRuntimePermissionsForTests } from "@/lib/shared/permissions";
+import type { SessionUser } from "@/lib/types/session";
 import type { OperationLogPage } from "@/server/services/operation-log";
 
 const listOperationLogsMock = vi.hoisted(() => vi.fn());
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 
-vi.mock("@/lib/session", () => ({
+vi.mock("@/server/auth/session", () => ({
   requireSession: async (): Promise<SessionUser> => sessionHolder.actor!,
 }));
 

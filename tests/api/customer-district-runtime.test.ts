@@ -12,7 +12,7 @@
 // 整组 skip。
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 
 let dbReachable = false;
 

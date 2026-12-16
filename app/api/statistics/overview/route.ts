@@ -1,14 +1,14 @@
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
 import {
   getOverview,
   getTimeSeries,
   getCustomerDistribution,
 } from "@/server/services/statistics";
-import { prisma } from "@/lib/prisma";
-import { ownerEq } from "@/lib/ownership";
+import { prisma } from "@/server/db/prisma";
+import { ownerEq } from "@/server/auth/ownership";
 import { parseDateRangeQuery } from "@/lib/date-range";
 import { lookup, CUSTOMER_TYPE_MAP, CUSTOMER_SCALE_MAP } from "@/lib/enum-maps";
 import type { Prisma } from "@prisma/client";

@@ -5,8 +5,8 @@
 //   2) issueCode / status / keyword 过滤。
 //   3) 分页字段透传。
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import {
   getInvoiceDataQualityIssues,
 } from "@/server/services/invoice-data-quality";

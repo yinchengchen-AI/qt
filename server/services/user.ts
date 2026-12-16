@@ -4,13 +4,14 @@
 //   - 不能改/禁/删最后一位 ACTIVE 的 ADMIN
 //   - 软删：仅设 deletedAt；保留 audit 引用
 import bcrypt from "bcrypt";
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
-import { invalidateAuthCache } from "@/lib/auth";
+import { invalidateAuthCache } from "@/server/auth";
 import type { Prisma } from "@prisma/client";
 import type { EmployeeProfileUpdateInput } from "@/lib/validators/employee-profile";
 import { buildProfileUpdateData, decryptProfile, redactForAudit, linkAttachmentsToProfile, auditSafeValue } from "@/server/services/employee-profile";

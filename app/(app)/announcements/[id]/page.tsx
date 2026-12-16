@@ -4,7 +4,7 @@ import { Button, Space, Tag, Typography } from "antd";
 import { ArrowLeftOutlined } from "@ant-design/icons";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
-import { requireSession } from "@/lib/session";
+import { requireSession } from "@/server/auth/session";
 import { getAnnouncement } from "@/server/services/announcement";
 import { ROLE_LABEL } from "@/lib/status";
 import { DateTimeCell } from "@/components/table-cells";

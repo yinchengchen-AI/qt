@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/navigation";
 import type { Contract as ContractEntity } from "@/lib/types/entities";
-import type { BillingStatus, PaymentProgressStatus } from "@/types/enums";
+import type { BillingStatus, PaymentProgressStatus } from "@/lib/types/enums";
 import useSWR from "swr";
 import { useSession } from "next-auth/react";
 import { useState } from "react";

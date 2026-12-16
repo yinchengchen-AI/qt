@@ -12,12 +12,12 @@ import {
   ROLE_PERMISSIONS,
   _resetRuntimePermissionsForTests,
   setRuntimePermissions
-} from "@/lib/permissions";
-import type { SessionUser } from "@/lib/session";
+} from "@/lib/shared/permissions";
+import type { SessionUser } from "@/lib/types/session";
 import { annualSummaryFixture } from "@/tests/fixtures/annual-summary";
 
 const holder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
-vi.mock("@/lib/session", () => ({ requireSession: async () => holder.actor! }));
+vi.mock("@/server/auth/session", () => ({ requireSession: async () => holder.actor! }));
 vi.mock("@/server/services/annual-summary", () => ({ getAnnualSummary: vi.fn() }));
 vi.mock("@/server/services/annual-summary-details", () => ({
   getAnnualContractDetails: vi.fn(),

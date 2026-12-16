@@ -12,7 +12,7 @@
 // NOT_STARTED 用 < TOLERANCE (非 <=): 0.01 元 = TOLERANCE = DB 最小精度,
 // 视为已开(走 IN_PROGRESS); 0、负数、0.005 等 < TOLERANCE 的均视为未开,
 // 避免 decimal→number 残留(如 0.00499999)被误判为 IN_PROGRESS。
-import type { BillingStatus, PaymentProgressStatus } from "@/types/enums";
+import type { BillingStatus, PaymentProgressStatus } from "@/lib/types/enums";
 import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
 
 const TOLERANCE = MONEY_TOLERANCE.toNumber();

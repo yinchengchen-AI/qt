@@ -11,7 +11,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 import { updateContract } from "@/server/services/contract";
 import { calcTaxBreakdown } from "@/lib/money";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 import type { ContractUpdateInput } from "@/lib/validators/contract";
 
 const ADMIN: SessionUser = {
@@ -85,7 +85,7 @@ function makeMockTx() {
   } as unknown as Prisma.TransactionClient;
 }
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(makeMockTx())),
     contract: {
@@ -117,7 +117,7 @@ vi.mock("@/lib/prisma", () => ({
 
 describe("updateContract - 税额重算以事务内 locked 行为基准", () => {
   it("只改税率时, taxAmount 按 locked.totalAmount (20000) 重算, 不是事务外快照 (10000)", async () => {
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/server/db/prisma");
     const txMock = makeMockTx();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));

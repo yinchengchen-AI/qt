@@ -11,11 +11,12 @@
 //                         行内补 actor 信息 + 关联实体可读名（entityDisplay）+ 详情跳转（entityHref）
 //   - getOperationLogMeta: 过滤下拉元数据（日志里真实出现过的 entity / action / actor）
 //   - getOperationLogDetail: 单条详情（含关联实体可读名 best-effort 查找）
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { type SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
-import { prisma } from "@/lib/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { prisma } from "@/server/db/prisma";
 import { SYSTEM_USER_ID, isSystemUser } from "@/lib/system";
 import { entityLabel, entityHref } from "@/lib/operation-log-format";
 import type { Prisma } from "@prisma/client";

@@ -11,7 +11,7 @@ import {
 // 注意:MinIO RELEASE.2025-09-07+ 把 S3 PutBucketCors API 标为 NotImplemented (501)。
 // 但 MinIO 2025+ 默认开启 CORS(响应 Access-Control-Allow-Origin 反射 Origin),
 // 浏览器预检/上传/下载都正常,所以下面这行只是 best-effort 兜底,失败就 log。
-import { env, isMinioEnabled } from "@/lib/env";
+import { env, isMinioEnabled } from "@/server/config/env";
 
 // 单例(避免每次请求都新建 client)
 let _client: S3Client | null = null;

@@ -14,14 +14,14 @@
 //   - mock requireSession + service
 //   - 不打 DB
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
-  const { ApiError } = await import("@/lib/api");
-  const { ERROR_CODES } = await import("@/types/errors");
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
+  const { ApiError } = await import("@/server/http/api");
+  const { ERROR_CODES } = await import("@/lib/types/errors");
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {
@@ -69,8 +69,8 @@ vi.mock("@/server/services/message-preference", async (importOriginal) => {
 import { GET as unreadSummaryGET } from "@/app/api/messages/unread-summary/route";
 import { POST as batchPOST } from "@/app/api/messages/batch/route";
 import { GET as prefsGET, PUT as prefsPUT } from "@/app/api/messages/preferences/route";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 const ACTOR: SessionUser = {
   id: "u-1",

@@ -1,6 +1,6 @@
-import { ok, err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { ok, err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { listUsers, createUser } from "@/server/services/user";
 import { userCreateSchema, userListQuerySchema } from "@/lib/validators/user";
 

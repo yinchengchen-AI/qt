@@ -29,7 +29,7 @@ const db = vi.hoisted(() => ({
   logs: [] as Array<Record<string, unknown>>
 }));
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     aiResponseCache: {
       findUnique: async () => {

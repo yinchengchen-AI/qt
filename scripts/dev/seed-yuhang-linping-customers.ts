@@ -23,7 +23,7 @@
  *   # 加 --reset 清掉所有 DEV-YHLP-* 后重建 (慎用, 仅 dev)
  *   pnpm seed:dev-customers --reset
  */
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import "dotenv/config";
 
 // 5 个 dev 测试用户的 employeeNo, ownerUserId 轮转

@@ -8,8 +8,8 @@
 //   - audit 字段: before 透传, after 固定 { deleted: true }
 //   - 行级隔离: findInTx 注入 ownershipWhere 找不到时 NOT_FOUND
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { Prisma } from "@prisma/client";
 
 const mockState = vi.hoisted(() => ({
@@ -20,7 +20,7 @@ const mockState = vi.hoisted(() => ({
   p2034Count: 0,
 }));
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>, _opts?: unknown) => {
       if (mockState.p2034Count > 0) {

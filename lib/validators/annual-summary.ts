@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 export function createAnnualSummaryQuerySchema(now: () => Date = () => new Date()) {
   return z.object({

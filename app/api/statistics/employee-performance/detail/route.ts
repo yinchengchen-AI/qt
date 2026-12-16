@@ -1,10 +1,11 @@
 // 单员工业绩明细：按签约人维度返回该员工的合同明细 + 汇总指标
 // 用途：员工业绩页面抽屉查看个人合同明细（默认只看自己作为签约人的合同；行级隔离由 service 强制）。
 import { z } from "zod";
-import { ok, err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { ok, err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { resolveDateRangeQuery } from "@/lib/date-range";
 import { getSignerContractDetail } from "@/server/services/statistics";
 

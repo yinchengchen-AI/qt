@@ -7,11 +7,11 @@
 import { HeadObjectCommand } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { hasPermission, RESOURCE, ACTION } from "@/lib/permissions";
-import type { RoleCode } from "@/types/enums";
+import { prisma } from "@/server/db/prisma";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { hasPermission, RESOURCE, ACTION } from "@/lib/shared/permissions";
+import type { RoleCode } from "@/lib/types/enums";
 import {
   ALLOWED_MIME_TYPES,
   MAX_FILE_SIZE,

@@ -3,9 +3,9 @@
 //   - 新增 query 参数 basis / customerId / ownerUserId / contractId / buckets / minAmount / page / pageSize / sort
 //   - 新增响应字段 summary / byCustomer / byOwner / pagination / basisUsed
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
 import { getInvoiceAging } from "@/server/services/statistics";
 
 const BUCKET_VALUES = ["0-30", "31-60", "61-90", "90+"] as const;

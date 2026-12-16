@@ -1,8 +1,8 @@
 // 账龄趋势(近 N 天,in-memory 重算)
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
 import { getAgingTrend } from "@/server/services/statistics";
 
 const query = z.object({

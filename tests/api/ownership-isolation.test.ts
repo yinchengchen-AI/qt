@@ -8,9 +8,9 @@
 // DB 不可达时账龄用例 skip; ownership 助手的纯函数用例不依赖 DB 始终可跑。
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
-import { ownerEq, ownerViaContract, isRowRestricted } from "@/lib/ownership";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
+import { ownerEq, ownerViaContract, isRowRestricted } from "@/server/auth/ownership";
 import { getInvoiceAging, getInvoiceAgingBuckets } from "@/server/services/statistics";
 
 function mkUser(roleCode: SessionUser["roleCode"], id = `user-${roleCode.toLowerCase()}`): SessionUser {

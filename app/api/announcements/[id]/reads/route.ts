@@ -1,7 +1,7 @@
 // 已读名单 + 阅读统计: 仅发布人本人或 ADMIN/OPS 可查 (service 内做归属校验)。
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
 import { listAnnouncementReads } from "@/server/services/announcement";
 
 export async function GET(

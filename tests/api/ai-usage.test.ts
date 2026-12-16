@@ -8,8 +8,8 @@
 //   - buildAiUsageWhere 纯函数
 // 数据隔离: fixture 全部打 feature=TEST_AI_USAGE 标记, afterAll 按标记清理。
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import { buildAiUsageWhere, listAiUsageLogs } from "@/server/services/ai-usage";
 
 const FEATURE = "TEST_AI_USAGE";

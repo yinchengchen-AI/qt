@@ -9,7 +9,7 @@
 // 包含特殊字符的 id/role 也不会被解释为 SQL。
 
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { SessionUser } from "./session";
+import type { SessionUser } from "@/lib/types/session";
 
 type TxOrClient = Prisma.TransactionClient | PrismaClient;
 

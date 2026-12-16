@@ -14,9 +14,9 @@
 // 降级: xlsx 生成或 MinIO 上传失败只 console.warn, 站内信降级为纯文本摘要, 不阻断。
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import ExcelJS from "exceljs";
-import { prisma } from "@/lib/prisma";
-import { isMinioEnabled } from "@/lib/env";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { isMinioEnabled } from "@/server/config/env";
+import type { SessionUser } from "@/lib/types/session";
 import type { DateRange } from "@/lib/date-range";
 import { SYSTEM_USER_ID } from "@/lib/system";
 import { emit } from "@/server/events/bus";

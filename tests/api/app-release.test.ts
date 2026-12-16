@@ -7,8 +7,8 @@
 //   - getLatestUnreadRelease: 跨已读/未读的状态机
 // DB 不可达时整组 skip.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import type { SessionUser } from "@/lib/types/session";
 import {
   getRelease,
   listReleases,

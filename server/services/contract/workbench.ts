@@ -9,9 +9,10 @@
 //   - 风险预警     = 我的 ACTIVE 合同中风险等级 HIGH/CRITICAL 的数量 (Phase 2 实时计算)
 //
 // 安全: 所有查询的 ownerUserId 一律从 session 取, 不接受客户端传入; 只读操作不写审计日志.
-import { prisma } from "@/lib/prisma";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import type { SessionUser } from "@/lib/types/session";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
 import { computeContractRisks, RISK_LEVEL_ORDER, type ContractRisk } from "@/server/services/contract/risk-score";
 import { buildRiskReport } from "@/server/services/contract/risk-report";

@@ -5,7 +5,7 @@
 //   - 其它过期超过 1 年:不补
 // 去重:CertificateExpiryNotice 表(certificateId, threshold) 联合唯一
 // P0-12: emit + create notice 放进同事务,emit 失败就整批回滚,不会"notice 占位但没发"
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { emit, listAdminUserIds } from "@/server/events/bus";
 
 const THRESHOLDS = [30, 15, 7] as const;

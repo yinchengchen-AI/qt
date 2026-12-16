@@ -6,7 +6,7 @@
 //
 // 本文件是 characterization / lock 测试:
 //   - 静态 import 两个路由 (route 文件被删 = 编译失败)
-//   - mock @/lib/session.requireSession: 有 actor → 返回; 无 actor → 抛 ApiError(UNAUTHORIZED, 401)
+//   - mock @/server/auth/session.requireSession: 有 actor → 返回; 无 actor → 抛 ApiError(UNAUTHORIZED, 401)
 //   - mock @/server/services/message.clearReadMessages → { deleted: 3 }
 //   - mock @/server/services/message.markAllRead → { updated: 5 }
 //   - 不打 DB / prisma, 不改 route.ts / service.ts
@@ -15,18 +15,18 @@
 // 的提交,都会让本套测试变红。
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 // hoisted state: per-test 注入的 actor; null = 未登录
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 
-vi.mock("@/lib/session", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/session")>();
+vi.mock("@/server/auth/session", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/auth/session")>();
   // ApiError + ERROR_CODES 必须在 factory 内部 await 进来:
   // vi.hoisted + vi.mock 工厂先于静态 import 解析,
   // 顶层静态 import 此时未完成初始化,直接使用会拿到 undefined。
-  const { ApiError } = await import("@/lib/api");
-  const { ERROR_CODES } = await import("@/types/errors");
+  const { ApiError } = await import("@/server/http/api");
+  const { ERROR_CODES } = await import("@/lib/types/errors");
   return {
     ...mod,
     requireSession: async (): Promise<SessionUser> => {
@@ -52,8 +52,8 @@ vi.mock("@/server/services/message", async (importOriginal) => {
 // route.ts 被删除 / 改名 / 改坏 export 都会让 import 解析失败, CI 直接红。
 import { POST as clearReadPOST } from "@/app/api/messages/read/clear/route";
 import { POST as markAllReadPOST } from "@/app/api/messages/mark-all-read/route";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 const ACTOR: SessionUser = {
   id: "u1",

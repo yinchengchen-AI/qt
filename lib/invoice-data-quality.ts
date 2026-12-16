@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 
 /**
  * 应收账龄口径需要隔离的数据质量问题。

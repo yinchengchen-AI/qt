@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CUSTOMER_SCALE, CUSTOMER_TYPE } from "@/types/enums";
+import { CUSTOMER_SCALE, CUSTOMER_TYPE } from "@/lib/types/enums";
 import { isValidCreditCode } from "@/lib/credit-code";
 
 export const customerCreateSchema = z.object({

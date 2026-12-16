@@ -1,9 +1,9 @@
-import { ok, err } from "@/lib/api";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
-import { prisma } from "@/lib/prisma";
+import { ok, err } from "@/server/http/api";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
+import { prisma } from "@/server/db/prisma";
 
 export async function GET(req: Request) {
   return runWithRequestContext(req, async () => {

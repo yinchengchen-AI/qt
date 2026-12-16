@@ -9,7 +9,7 @@
 //
 // runner 调度:凌晨 03:00 UTC 后某次 hourly 触发(避开 02:00 备份、01:00 Vercel Cron)
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 
 const DEFAULT_AFTER_DAYS = Number(process.env.MESSAGE_ARCHIVE_AFTER_DAYS ?? 90);
 const BATCH_SIZE = 1000;

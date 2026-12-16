@@ -16,7 +16,7 @@ const mockState = vi.hoisted(() => ({
   customerReturned: null as null | { id: string; ownerUserId: string }
 }));
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     dictionary: {
       findUnique: vi.fn(async () => ({ id: "dict-1" })) // serviceType 校验通过

@@ -8,11 +8,11 @@
 //   4) SALES return -> FORBIDDEN (return 是财务动作, 需 UPDATE + requireFinance)
 //   5) 退回后可再次 confirm (confirm 支持覆盖流水号) 成功
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 import { paymentAction } from "@/server/services/payment";
-import { nextBusinessNo } from "@/lib/sequence";
+import { nextBusinessNo } from "@/server/db/sequence";
 
 let dbReachable = false;
 const TAG = `TEST-PAY-RT-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

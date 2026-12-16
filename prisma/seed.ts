@@ -9,7 +9,7 @@ import bcrypt from "bcrypt";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import "dotenv/config";
-import { ROLE_PERMISSIONS } from "../lib/permissions";
+import { ROLE_PERMISSIONS } from "@/lib/shared/permissions";
 import { DICT_DEFS } from "@/scripts/shared/dict-defs";
 
 const prisma = new PrismaClient({

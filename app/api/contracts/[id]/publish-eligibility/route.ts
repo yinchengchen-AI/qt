@@ -6,13 +6,14 @@
 //
 // 复用 server/services/contract/status.ts:checkPublishable, 跟 tryAutoPublish 的判定完全一致,
 // 不会出现"前端说可发、自动说不发"的不一致。
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err, ApiError } from "@/lib/api";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
-import { prisma } from "@/lib/prisma";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err, ApiError } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { prisma } from "@/server/db/prisma";
 import { checkPublishable } from "@/server/services/contract";
-import { ERROR_CODES } from "@/types/errors";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 export async function GET(
   req: Request,

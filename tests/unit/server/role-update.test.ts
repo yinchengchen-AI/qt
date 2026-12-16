@@ -1,6 +1,6 @@
 // role#updateRole 单测 — 覆盖 v0.18.3 的安全护栏 + 缓存失效策略
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/types/session";
 
 const mockState = vi.hoisted(() => ({
   roles: new Map<string, {
@@ -46,7 +46,7 @@ function seedRoles() {
   });
 }
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/server/db/prisma", () => ({
   prisma: {
     role: {
       findUnique: vi.fn(async (args: { where: { id?: string; code?: string } }) => {
@@ -92,7 +92,7 @@ vi.mock("@/lib/prisma", () => ({
   }
 }));
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@/server/auth", () => ({
   invalidateAuthCache: vi.fn((uid: string) => {
     mockState.cacheInvalidations.push(uid);
   }),
@@ -101,7 +101,7 @@ vi.mock("@/lib/auth", () => ({
   })
 }));
 
-vi.mock("@/lib/permissions", () => {
+vi.mock("@/lib/shared/permissions", () => {
   const ROLE_PERMISSIONS = {
     ADMIN: ADMIN_FULL_PERMS,
     SALES: SALES_PERMS,

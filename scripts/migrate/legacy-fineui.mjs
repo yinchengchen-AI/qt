@@ -703,7 +703,7 @@ async function main() {
   await pg.$disconnect();
 }
 
-/** 复制 lib/sequence.ts 的 nextBusinessNo 逻辑（避免引 TS 文件） */
+/** 复制 server/db/sequence.ts 的 nextBusinessNo 逻辑（避免引 TS 文件） */
 async function nextBusinessNo(pg, type, opts) {
   const PREFIX_MAP = {
     CUSTOMER: "QT-C",

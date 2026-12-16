@@ -3,7 +3,7 @@ import { ProCard, ProDescriptions } from "@ant-design/pro-components";
 import { Button, Space, Modal, Input, App as AntdApp } from "antd";
 import { useParams, useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/navigation";
-import { hasPermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { hasPermission, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { AttachmentSnapshot, Invoice as InvoiceEntity } from "@/lib/types/entities";
 import useSWR from "swr";
 import { useSession } from "next-auth/react";
@@ -57,7 +57,7 @@ export default function InvoiceDetailPage() {
   const me = (session?.user as { id?: string } | undefined)?.id;
   const isFinance = roleCode === "FINANCE" || roleCode === "ADMIN";
   const isAdmin = roleCode === "ADMIN";
-  // 行级隔离同口径 (lib/ownership.ts isRowRestricted): SALES/EXPERT 仅能操作自己合同下的发票
+  // 行级隔离同口径 (server/auth/ownership.ts isRowRestricted): SALES/EXPERT 仅能操作自己合同下的发票
   const isRestricted = roleCode === "SALES" || roleCode === "EXPERT";
   // 与 server/services/invoice/crud.ts:130 的状态机门控保持一致: 非 admin 仅 DRAFT 可改, admin 任意态
   const canUpdate = hasPermission(roleCode, RESOURCE.INVOICE, ACTION.UPDATE);

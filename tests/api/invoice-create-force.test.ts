@@ -10,9 +10,9 @@
 //   7) force 不绕过 R-08 累计开票上限 (INVOICE_OVER_LIMIT)
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
+import { prisma } from "@/server/db/prisma";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
 import { createInvoice } from "@/server/services/invoice";
 
 let dbReachable = false;

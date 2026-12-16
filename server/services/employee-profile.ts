@@ -2,16 +2,17 @@
 // - 与 User 一对一；不存在时自动创建
 // - 敏感字段（身份证、银行卡、社保/公积金账号）写入前加密，读取时解密
 // - 非 ADMIN 角色读取时过滤掉敏感字段
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
-import type { SessionUser } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
+import type { SessionUser } from "@/lib/types/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { assertNotSelfAndNotLastAdmin } from "@/server/services/user";
-import { invalidateAuthCache } from "@/lib/auth";
+import { invalidateAuthCache } from "@/server/auth";
 import { audit } from "@/server/audit";
-import { encrypt, decrypt } from "@/lib/encryption";
+import { encrypt, decrypt } from "@/server/auth/encryption";
 import type { EmployeeProfileUpdateInput } from "@/lib/validators/employee-profile";
 import type { EmployeeProfileDto } from "@/lib/types/employee-profile";
 

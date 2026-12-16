@@ -1,8 +1,8 @@
 // 操作日志过滤元数据（仅 ADMIN）：日志里真实出现过的 entity / action / actor
 // 供列表页搜索区动态生成下拉选项，避免前端硬编码候选值
-import { ok, err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
+import { ok, err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
 import { getOperationLogMeta } from "@/server/services/operation-log";
 
 export async function GET(req: Request) {

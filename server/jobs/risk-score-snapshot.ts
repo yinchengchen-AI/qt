@@ -9,7 +9,7 @@
 //   4) 完成后给全部 admin 发一条当日汇总 (HIGH/CRITICAL 计数), entityKey 带 SUMMARY 按日去重
 //
 // 挂入 runAllJobs, cron 每日跑。实时查询以现算为准, 快照只供趋势与升档 (spec §5.4)。
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { emit, listAdminUserIds } from "@/server/events/bus";
 import { computeContractRisks, RISK_LEVEL_ORDER, type RiskLevel } from "@/server/services/contract/risk-score";

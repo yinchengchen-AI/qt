@@ -13,15 +13,15 @@
 // DB 不可达时整组 skip；数据用唯一 TAG 前缀，跑完自清理。
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import {
   listOperationLogs,
   getOperationLogMeta,
   getOperationLogDetail,
 } from "@/server/services/operation-log";
 import { SYSTEM_USER_ID } from "@/lib/system";
-import { ApiError } from "@/lib/api";
-import type { SessionUser } from "@/lib/session";
+import { ApiError } from "@/server/http/api";
+import type { SessionUser } from "@/lib/types/session";
 
 let dbReachable = false;
 const TAG = `TEST-OPLOG2-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

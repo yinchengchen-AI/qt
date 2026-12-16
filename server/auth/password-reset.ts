@@ -17,8 +17,8 @@
 // 安全原则: 原始 token 仅在 issue() 返回, 不落地、不日志、不返回给前端。
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { prisma } from "./prisma";
-import { env } from "./env";
+import { prisma } from "@/server/db/prisma";
+import { env } from "@/server/config/env";
 
 export const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 分钟
 

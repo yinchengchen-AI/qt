@@ -1,12 +1,12 @@
 ﻿// POST /api/files/[id]/presign-download
 // 鉴权(本人/ADMIN/FINANCE/合同 owner)+ 校验对象存在 + 返回 GET 预签名 URL
-import { ok, err } from "@/lib/api";
-import { runWithRequestContext } from "@/lib/request-context";
-import { requireSession } from "@/lib/session";
-import { isMinioEnabled } from "@/lib/env";
+import { ok, err } from "@/server/http/api";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { requireSession } from "@/server/auth/session";
+import { isMinioEnabled } from "@/server/config/env";
 import { presignDownload } from "@/server/storage/presign";
-import { ApiError } from "@/lib/api";
-import { ERROR_CODES } from "@/types/errors";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 export async function POST(
   req: Request,

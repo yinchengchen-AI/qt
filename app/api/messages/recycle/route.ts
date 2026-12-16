@@ -1,9 +1,9 @@
 // GET /api/messages/recycle
 // v0.24.0 用户侧回收站: 列出当前用户 receiverUserId = self 的软删消息 (deletedAt != null)
 import { z } from "zod";
-import { runWithRequestContext } from "@/lib/request-context";
-import { ok, err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { ok, err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
 import { listRecycleBin } from "@/server/services/message";
 import { isMessageCategory } from "@/lib/message-categories";
 

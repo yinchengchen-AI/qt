@@ -1,4 +1,4 @@
-// lib/auth.ts 关键不变量测试:
+// server/auth/index.ts 关键不变量测试:
 //   1) loadActiveUser: 用户被禁用/软删/系统用户 → return null
 //   2) invalidateAuthCache: 清缓存
 //   3) normalizeEmployeeNo: trim + toLowerCase
@@ -6,8 +6,8 @@
 // 注: 完整的 NextAuth jwt callback 校验在 e2e/集成测试覆盖 (tests/api/auth-*.test.ts),
 // 这里只覆盖"如果 user 不存在 / sessionVersion 不等 → jwt 返 null"的核心不变量。
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { normalizeEmployeeNo, invalidateAuthCache } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { normalizeEmployeeNo, invalidateAuthCache } from "@/server/auth";
+import { prisma } from "@/server/db/prisma";
 
 describe("normalizeEmployeeNo", () => {
   it("trim + toLowerCase", () => {
@@ -29,7 +29,7 @@ describe("invalidateAuthCache", () => {
 });
 
 describe("sessionVersion 单点登录 不变量(单元测核心场景)", () => {
-  // 由于 lib/auth.ts 大量依赖 next-auth / prisma 全局状态,
+  // 由于 server/auth/index.ts 大量依赖 next-auth / prisma 全局状态,
   // 这里只测"prisma.user.update 用 +1 sessionVersion" 的 SQL 语义预期。
   // jwt callback 校验(sessionVersion !== user.sessionVersion → null) 在 e2e 覆盖。
 

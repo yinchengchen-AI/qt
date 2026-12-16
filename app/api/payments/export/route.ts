@@ -2,10 +2,11 @@
 // 回款列表导出 XLSX
 import { z } from "zod";
 import { exportFileTimestamp } from "@/lib/date-range";
-import { runWithRequestContext } from "@/lib/request-context";
-import { err } from "@/lib/api";
-import { requireSession } from "@/lib/session";
-import { requirePermission, RESOURCE, ACTION } from "@/lib/permissions";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { err } from "@/server/http/api";
+import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/permissions";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listPayments } from "@/server/services/payment";
 import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
 import { METHOD_MAP, PAYMENT_STATUS_MAP } from "@/lib/enum-maps";

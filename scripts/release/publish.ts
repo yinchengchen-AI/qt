@@ -18,7 +18,7 @@
  *
  * 失败策略:任一硬错误 exit 1;deploy.sh 对该步只告警不阻断部署。
  */
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/server/db/prisma";
 import {
   getCommitsInRange,
   getHeadSha,
