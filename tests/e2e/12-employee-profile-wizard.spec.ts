@@ -20,8 +20,12 @@ test.describe("场景 12: 员工档案向导与详情", () => {
     await expect(page).toHaveURL(/dashboard/);
 
     // 2. 新建用户
+    const rolesResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/roles" && response.request().method() === "GET" && response.ok()
+    );
     await page.goto("/admin/users/new");
-    await page.waitForLoadState("networkidle");
+    await rolesResponse;
+    await expect(page.getByLabel("工号")).toBeVisible();
 
     // 监听控制台,便于调试提交失败原因
     page.on("console", (msg) => {
@@ -59,8 +63,8 @@ test.describe("场景 12: 员工档案向导与详情", () => {
 
     await page.getByRole("button", { name: /保\s*存/ }).click();
 
-    // 等待提交完成:要么成功弹窗,要么错误提示
-    await page.waitForLoadState("networkidle");
+    // 等待提交完成后的成功引导
+    await expect(page.getByRole("button", { name: "知道了" })).toBeVisible();
 
     // 3. 两段式补档案引导
     await page.getByRole("button", { name: "知道了" }).click();
@@ -170,8 +174,6 @@ test.describe("场景 12: 员工档案向导与详情", () => {
     await expect(page).toHaveURL(new RegExp(`/admin/users/[^/]+/?$`), { timeout: 15000 });
 
     // 5. 详情页 Anchor 与分组
-    await page.waitForLoadState("networkidle");
-
     await expect(page.locator("#basic")).toContainText("基础");
     await expect(page.locator("#position")).toContainText("岗位与合同");
     await expect(page.locator("#sensitive")).toContainText("敏感信息");

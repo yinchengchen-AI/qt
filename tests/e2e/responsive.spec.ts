@@ -1,4 +1,4 @@
-// 响应式 smoke:验证 DashboardShell 与 5 个核心业务页在桌面 / Pad / Phone 三套视口下
+// 响应式 smoke:验证 DashboardShell、4 个现有核心业务页与 /projects 退役路由在桌面 / Pad / Phone 三套视口下
 // 1. 渲染完成不报错
 // 2. 关键交互可用(汉堡 Drawer、列表滚动、表单填得开)
 // 3. 没有页面级横向滚动条
@@ -6,6 +6,12 @@ import { test, expect, type Page, type ViewportSize } from "@playwright/test";
 import { DEV_PASSWORD } from "./_dev-credentials";
 
 const ADMIN = { employeeNo: "admin", password: DEV_PASSWORD };
+const PAGE_TITLES: Record<string, string> = {
+  "/customers": "客户管理",
+  "/contracts": "合同管理",
+  "/invoices": "开票管理",
+  "/payments": "回款管理"
+};
 
 function isPhoneViewport(viewport: ViewportSize | null): boolean {
   return !!viewport && viewport.width < 768;
@@ -36,7 +42,6 @@ test.describe("Shell", () => {
     test.skip(!isPhoneViewport(info.project.use.viewport ?? null), "仅在移动端视口下检查");
     await login(page);
     await page.goto("/dashboard");
-    await page.waitForLoadState("networkidle");
     const burger = page.getByRole("button", { name: "打开导航" });
     await expect(burger).toBeVisible();
     await burger.click();
@@ -46,11 +51,11 @@ test.describe("Shell", () => {
 });
 
 test.describe("业务列表", () => {
-  for (const path of ["/customers", "/contracts", "/projects", "/invoices", "/payments"]) {
+  for (const path of ["/customers", "/contracts", "/invoices", "/payments"]) {
     test(`${path} 在当前视口下无页面级水平滚动`, async ({ page }) => {
       await login(page);
       await page.goto(path);
-      await page.waitForLoadState("networkidle");
+      await expect(page.getByRole("heading", { name: PAGE_TITLES[path]!, exact: true })).toBeVisible();
       const overflow = await page.evaluate(() => ({
         scroll: document.documentElement.scrollWidth,
         client: document.documentElement.clientWidth
@@ -64,11 +69,18 @@ test.describe("业务列表", () => {
       test.skip(!isPhoneViewport(info.project.use.viewport ?? null), "仅在移动端视口下检查");
       await login(page);
       await page.goto(path);
-      await page.waitForLoadState("networkidle");
       const addBtn = page.getByRole("button", { name: /新建|登记/ }).first();
       await expect(addBtn).toBeVisible();
     });
   }
+});
+
+test.describe("退役路由", () => {
+  test("/projects 返回明确的 404 页面", async ({ page }) => {
+    const response = await page.goto("/projects");
+    expect(response?.status()).toBe(404);
+    await expect(page.getByText("抱歉，您访问的页面不存在或已被移动。", { exact: true })).toBeVisible();
+  });
 });
 
 test.describe("详情与表单", () => {
@@ -76,7 +88,6 @@ test.describe("详情与表单", () => {
     test.skip(!isPhoneViewport(info.project.use.viewport ?? null), "仅在移动端视口下检查");
     await login(page);
     await page.goto("/customers/new");
-    await page.waitForLoadState("networkidle");
     await expect(page.getByLabel(/客户全称/)).toBeVisible();
     const overflow = await page.evaluate(() => ({
       scroll: document.documentElement.scrollWidth,

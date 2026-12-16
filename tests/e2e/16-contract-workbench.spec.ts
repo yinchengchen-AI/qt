@@ -49,7 +49,7 @@ test.describe.serial("场景 16: 合同工作台 E2E", () => {
     await loginAsSales(page);
     await gotoWorkbench(page);
     // PageHeader
-    await expect(page.getByText("合同工作台")).toBeVisible({ timeout: 30000 });
+    await expect(page.getByRole("heading", { name: "合同工作台", exact: true })).toBeVisible({ timeout: 30000 });
     // StatGrid KPI 标签
     await expect(page.getByText("我的活跃合同")).toBeVisible();
     await expect(page.getByText("即将到期")).toBeVisible();

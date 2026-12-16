@@ -171,8 +171,8 @@ test.describe.serial("场景 18: 续签 + 联动补盲 E2E", () => {
     await loginAsSales(page);
     await page.goto(`/contracts/${expiringContractId}`);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText("开票状态")).toBeVisible({ timeout: 30000 });
-    await expect(page.getByText("回款状态")).toBeVisible();
+    await expect(page.getByText("已开票", { exact: true })).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("已回款", { exact: true })).toBeVisible();
     // 开票/回款 ProCard 各一条 Progress
     await expect(page.locator(".ant-progress")).toHaveCount(2);
   });
