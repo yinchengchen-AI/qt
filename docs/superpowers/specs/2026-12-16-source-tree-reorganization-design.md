@@ -1,7 +1,7 @@
 # qt-biz 源码目录重构与过期文件清理设计
 
 > 日期：2026-12-16
-> 状态：已确认设计，待实施计划
+> 状态：复核修订完成，待用户最终确认
 > 基线版本：v0.28.2 (`db63833`)
 
 ## 1. 背景与目标
@@ -26,7 +26,8 @@
 - 删除已经失效或仅适用于已完成一次性切换的入口。
 - 保留仍能服务当前数据模型的幂等数据质量工具。
 - 历史事故报告继续保留，但明确其历史属性，不再作为当前操作手册。
-- 保留现有未跟踪项：`.workbuddy/`、`docs/90plus-ar-aging-report-20261126.md`、`docs/superpowers/plans/2026-11-26-prod-to-local-sanitized-restore.md`、`docs/superpowers/specs/2026-11-26-prod-to-local-sanitized-restore-design.md`。
+- 4 个现有未跟踪项全部保留内容但退出源码区：`.workbuddy/` 作为本地工具状态加入 `.gitignore`；90+ 经营报告移到已被忽略的 `backups/reports/`；已执行的脱敏恢复设计和计划移到已被忽略的 `backups/runbooks/2026-11-26-prod-to-local-sanitized-restore/`。
+- 本地归档只改变存放位置，不把真实客户、负责人、金额或一次性生产环境操作细节纳入 Git。
 - 不修改 Prisma schema、既有 migration 或生产数据。
 
 静态分析仅用于候选发现。动态入口、CLI、public 静态资源和测试引用必须人工核实后才能决定删除。
@@ -113,10 +114,11 @@ tests/
 | `scripts/migrate/contract-fake-close-recovery.sql` | 与上述一次性修复配套，引用已删除的 CSV 和旧文档路径 |
 | `scripts/prod/switch-to-native.sh` | 一次性 native 切换已结束，项目规范明确禁止重跑 |
 | `Dockerfile` | 已废弃的 qt-app 容器构建入口 |
+| `.dockerignore` | 仅服务于已删除的 Docker 应用构建，不再存在使用方 |
 | `docker-compose.prod.yml` 的 `app:` 块 | 当前生产只使用 Postgres 与 MinIO，移除废弃应用服务 |
 | `.debug-journal.md` | 2026-09 调试会话遗留的本地文件 |
 
-将 `.debug-journal.md` 加入 `.gitignore`，防止后续调试产物再次混入根目录。
+将 `.debug-journal.md` 和 `.workbuddy/` 加入 `.gitignore`，防止调试产物和本地工具状态再次混入源码状态。
 
 以下内容经引用核实后保留：
 
@@ -130,20 +132,25 @@ tests/
 - `docs/DESIGN-messages-v2.md` → `docs/superpowers/specs/2026-10-27-messages-v2-design.md`。
 - `docs/DESIGN-messages-archive-recycle.md` → `docs/superpowers/specs/2026-10-27-messages-archive-recycle-design.md`。
 - `docs/encoding.md` → `docs/reference/encoding.md`。
-- 更新上述文档内部链接、`CHANGELOG.md` 中仍可修正的入口链接及 `docs/README.md`。
+- `docs/90plus-ar-aging-report-20261126.md` → `backups/reports/2026-11-26-90plus-ar-aging.md`，仅保留在本地。
+- `docs/superpowers/plans/2026-11-26-prod-to-local-sanitized-restore.md` → `backups/runbooks/2026-11-26-prod-to-local-sanitized-restore/plan.md`，仅保留在本地。
+- `docs/superpowers/specs/2026-11-26-prod-to-local-sanitized-restore-design.md` → `backups/runbooks/2026-11-26-prod-to-local-sanitized-restore/design.md`，仅保留在本地。
+- 更新上述已跟踪文档的内部链接、`CHANGELOG.md` 中仍可修正的入口链接及 `docs/README.md`。
 - 更新 `README.md`、`AGENTS.md`、`CLAUDE.md` 的项目结构、脚本目录和 native 部署说明。
 - 重写 `scripts/README.md` 的目录清单，统一使用 npm，并覆盖 data-quality、ops、release 等现有目录。
 - 用户手册删除已退役修复命令，当前合同恢复操作指向正式重开流程。
 - 事故复盘正文保留历史事实，在文首和可执行命令所在章节标明脚本已退役，避免被当作当前 runbook。
-- 更新源码注释中指向已删除脚本或旧文件路径的有效说明；CHANGELOG 的历史版本叙述保持其时代语义。
+- 当前部署文档删除首次 native 切换、Docker 应用应急和已删除文件的操作说明；历史部署记录继续保留。
+- 更新源码与配置注释中指向已删除脚本、Docker 构建或旧文件路径的有效说明；CHANGELOG 的历史版本叙述保持其时代语义。
 
 ## 7. 实施顺序与错误处理
 
 1. 记录 typecheck、lint、Vitest 基线，生成逐文件迁移映射。
-2. 删除失效入口并处理 Docker 配置，同步对应说明。
-3. 按 types → shared/client lib → server 基础模块 → domain services 的顺序迁移，每批立即更新 import。
-4. 迁移路由组件和共享组件，再统一测试目录。
-5. 搜索旧路径和字符串路径，更新文档，执行完整验证。
+2. 将 3 份未跟踪文档移动到本地 `backups/` 归档并更新 `.gitignore`，确认 Git 状态不再显示这 4 项。
+3. 删除失效入口并处理 Docker 配置，同步对应说明。
+4. 按 types → shared/client lib → server 基础模块 → domain services 的顺序迁移，每批立即更新 import。
+5. 迁移路由组件和共享组件，再统一测试目录。
+6. 搜索旧路径和字符串路径，更新文档，执行完整验证。
 
 每批只包含移动、删除、import 更新和必要文档调整，不夹带业务逻辑重构。出现类型、lint 或测试回归时停止后续批次并修复当前迁移；无法定位时仅回退当前批次。不得通过放宽 TypeScript、ESLint 或测试断言掩盖迁移错误。
 
