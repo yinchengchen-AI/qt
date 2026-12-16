@@ -62,6 +62,10 @@ prisma/migrations/dev
 .playwright-cli/
 .serena/
 
+# local debugging and workbuddy state
+.debug-journal.md
+.workbuddy/
+
 # local runtime artifacts
 .next-pid.txt
 .qt-screenshots/
