@@ -4,7 +4,7 @@
 > 目标版本: v0.25.15
 > 状态: 已实施
 
-本文档是 [DESIGN-messages-v2.md](./DESIGN-messages-v2.md) 的补充, 描述 v0.24.0 引入的"消息归档与回收站统一重做"。
+本文档是 [2026-10-27-messages-v2-design.md](./2026-10-27-messages-v2-design.md) 的补充, 描述 v0.24.0 引入的"消息归档与回收站统一重做"。
 
 ## 0. 设计动机
 

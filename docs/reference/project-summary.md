@@ -99,7 +99,7 @@ P3 完善（通知三通道 + 公告 + RLS 兜底 + 备份 / 审计 + 压测 + i
 DB 层兜底：PG RLS policy  // 即使 service 漏写，DB 也会拦截
 ```
 
-- **应用层**（`lib/permissions.ts`、`server/services/*.ts`）注入 `where: { ownerUserId: user.id }`，SALES 自动只看自己负责的客户
+- **应用层**（`lib/shared/permissions.ts`、`server/services/*.ts`）注入 `where: { ownerUserId: user.id }`，SALES 自动只看自己负责的客户
 - **DB 层**（`prisma/migrations/20260614_init/migration.sql`）对 5 张核心表建 RLS policy，事务内 `set_config('app.user_id', ..., true)` 设 GUC
 - **bypass_rls=on** 显式开关：cron / 内部任务用，避免误伤
 
@@ -136,7 +136,7 @@ v0.4.0(2026-06)上线了 5 态状态机 + 4 条自动规则 + 7 天可撤销横�
 ### 3.4 错误码体系：让前后端对话有共同语言
 
 ```ts
-// types/errors.ts
+// lib/types/errors.ts
 export const ERROR_CODES = {
   CUSTOMER_CREDIT_CODE_INVALID: "CUSTOMER_CREDIT_CODE_INVALID",
   INVOICE_OVER_LIMIT: "INVOICE_OVER_LIMIT",
@@ -230,27 +230,27 @@ dev 模式无：
 | 类别 | 文件 | 说明 |
 |---|---|---|
 | 入口 | `app/layout.tsx` | AntdRegistry + ConfigProvider + ProLayout |
-| 认证 | `lib/auth.ts`、`app/api/auth/[...nextauth]/route.ts` | NextAuth v4 + JWT + Credentials |
-| 权限 | `lib/permissions.ts` | 资源 × 操作 × 角色矩阵 |
-| ORM | `prisma/schema.prisma` | 13 张核心表 + 软删 + Decimal/Timestamptz |
-| 业务服务 | `server/services/{customer,contract,project,invoice,payment}.ts` | 5 大主链路 |
-| 校验 | `lib/validators/*.ts` | 7 个 Zod schema |
-| 事件总线 | `server/events/{bus,channels,dispatcher}.ts` | inbox + 外部通道 |
+| 认证 | `server/auth/index.ts`、`app/api/auth/[...nextauth]/route.ts` | NextAuth v4 + JWT + Credentials |
+| 权限 | `lib/shared/permissions.ts` | 资源 × 操作 × 角色矩阵 |
+| ORM | `prisma/schema.prisma` | 核心表 + 软删 + Decimal/Timestamptz |
+| 业务服务 | `server/services/{customer,contract,invoice,payment}/` | 主链路领域服务 |
+| 校验 | `lib/validators/*.ts` | Zod schemas |
+| 事件总线 | `server/events/{bus,crud,builder-registry}.ts` | inbox 事件写入与分发 |
 | 状态机 | 各 service 的 `submit/approve/issue/confirm` 函数 | switch 强制迁移 |
-| 状态机通用抽象 | `lib/status-machine.ts` (`runTransition` / `runTransitionInTx`) | 4 实体 (Contract/Invoice/Payment/Review) 共用, Serializable + 行锁 |
-| 统计 | `server/services/statistics.ts` | 总览 / 账龄 / Top / 业绩 |
-| 导出 | `lib/excel.ts` | exceljs 流式生成 |
-| RLS | `lib/rls.ts`、`prisma/migrations/20260614_init/migration.sql` | DB 层兜底 |
+| 状态机通用抽象 | `server/services/status-machine.ts` (`runTransition` / `runTransitionInTx`) | 4 实体 (Contract/Invoice/Payment/Review) 共用, Serializable + 行锁 |
+| 统计 | `server/services/statistics/index.ts` | 总览 / 账龄 / Top / 业绩 |
+| 导出 | `server/services/export/excel.ts` | exceljs 流式生成 |
+| RLS | `server/db/rls.ts`、`prisma/migrations/20260614_init/migration.sql` | DB 层兜底 |
 | 通知 | `server/events/bus.ts` | 站内信唯一写入入口；外部通道（email / 企微 webhook）已下线 |
 
 ### 4.2 测试与文档
 
 | 类别 | 文件 |
 |---|---|
-| 单元 | `tests/permissions.test.ts` |
+| 单元 | `tests/unit/lib/permissions.test.ts` |
 | 压测 | `scripts/dev/loadtest.mjs` |
 | 运维 | `scripts/prod/backup.sh`、`scripts/prod/audit-cleanup.sh` |
-| 文档 | `docs/{CODE_REVIEW,P2_REVIEW,P3_REVIEW,RLS,PROJECT_SUMMARY,USER_MANUAL}.md` + `docs/superpowers/specs/{2026-06-24-qt-biz-service-refactor-design,2026-06-25-employee-profile-redesign-design,2026-06-29-customer-status-deprecation}.md` |
+| 文档 | `docs/architecture/{DESIGN-v3,RLS}.md`、`docs/user/USER_MANUAL.md`、`docs/history/code-review/` + `docs/superpowers/specs/{2026-06-24-qt-biz-service-refactor-design,2026-06-25-employee-profile-redesign-design,2026-06-29-customer-status-deprecation}.md` |
 
 ---
 
@@ -319,7 +319,7 @@ dev 模式无：
 | 项 | 优化 |
 |---|---|
 | **领域模型 review** | 5 状态机 + 16 校验规则每季度 review 一次 |
-| **错误码字典** | 维护 `types/errors.ts` 文档化（含义 / 触发 / 解决方案） |
+| **错误码字典** | 维护 `lib/types/errors.ts` 文档化（含义 / 触发 / 解决方案） |
 | **运维 Runbook** | 备份恢复 / 故障切换 / 性能瓶颈排查 |
 | **权限审计** | 每季度 review 一次角色 × 资源矩阵 |
 
@@ -332,8 +332,8 @@ dev 模式无：
 
 | 模块 | 入口 | 现状 |
 |---|---|---|
-| 合同风险 AI 分析 | `server/services/contract-ai.ts` | **已接 DeepSeek**(v0.20.8);未配置 `DEEPSEEK_API_KEY` 时显式 503,不伪装本地生成 |
-| AI 报表 | `server/services/ai-report-generation.ts:180` | 规则实现;即使配了 key 也返回本地规则结果(TODO 未实现) |
+| 合同风险 AI 分析 | `server/services/ai/contract-ai.ts` | **已接 DeepSeek**(v0.20.8);未配置 `DEEPSEEK_API_KEY` 时显式 503,不伪装本地生成 |
+| AI 报表 | `server/services/ai/report-generation.ts` | 规则实现;即使配了 key 也返回本地规则结果(TODO 未实现) |
 
 > 对外介绍 / 用户手册涉及「AI 报表」时,措辞应为「基于规则的智能分析」,避免与真正接 LLM 的合同风险分析混为一谈。
 
@@ -345,14 +345,14 @@ dev 模式无：
 
 1. **读 `docs/` 4 份 review** + 设计文档 v3
 2. **看 `prisma/schema.prisma`** 理解 13 张表关系
-3. **看 `server/services/customer.ts`** 作为 service 范例（含 RLS 包装）
+3. **看 `server/services/customer/index.ts`** 作为 service 范例（含 RLS 包装）
 4. **跑 `tests/e2e/*.spec.ts` 或 `npm test`** 体验业务流程
 5. **写一个新模块**：先 schema → validator → service → route → page → e2e
 
 ### 6.2 改代码前必看
 
-- `types/errors.ts` 错误码字典
-- `lib/permissions.ts` 权限矩阵
+- `lib/types/errors.ts` 错误码字典
+- `lib/shared/permissions.ts` 权限矩阵
 - `server/events/bus.ts` 事件清单
 - `prisma/migrations/` 历史迁移（避免重复或冲突）
 
@@ -475,7 +475,7 @@ dev 模式无：
 | §1.2 技术栈 | 无变化（v0.5.x 未引入新依赖） |
 | §3.3 状态机 | §3.3.2 客户状态机整章作废（v0.5.0 硬删）；其余合同 7→3 / 发票 5 态 / 回款 4 态 / 消息 7 态 仍生效 |
 | §4 实体模型 | `Customer` 表少 3 列（status / lastAutoAppliedAt / lastAutoRule）；`@@index([status])` 移除 |
-| §6 跨模块校验 | R-02 / R-03 / R-13 删除；R-16 仍指向 `lib/status-machine.ts`（4 实体通用抽象） |
+| §6 跨模块校验 | R-02 / R-03 / R-13 删除；R-16 仍指向 `server/services/status-machine.ts`（4 实体通用抽象） |
 | §5.1 错误码 | `CUSTOMER_STATUS_TRANSITION_INVALID` / `CUSTOMER_AUTO_*` 4 个错误码回收 |
 | §3.2 角色权限 | SALES 现在不会被客户 status 状态过滤（v0.4.0 时的 status 过滤逻辑一并移除） |
 

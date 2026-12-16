@@ -126,7 +126,7 @@ const customer = await createCustomer({ ...data, ownerUserId: user.id }, user);
 
 ### 合同管理
 
-- **状态机** — DRAFT → ACTIVE → CLOSED,合法迁移路径见 [DESIGN-v3](docs/architecture/DESIGN-v3.md §5):
+- **状态机** — DRAFT → ACTIVE → CLOSED,合法迁移路径见 [DESIGN-v3](docs/architecture/DESIGN-v3.md):
   ```
   DRAFT ────(auto: 字段完整 + 附件)──▶ ACTIVE ────(auto: 到期 + 开票回款双 100% 足额)──▶ CLOSED
     │                                       │
@@ -178,8 +178,8 @@ if (sumAmt > newAmount + TOL.toNumber()) {
 **代码示例** — 导出 xlsx:
 ```ts
 // 统计页面导出
-import { exportStatistics } from '@/lib/excel';
-const buffer = await exportStatistics(stats, range);
+import { attachmentHeader, exportToXlsx } from '@/server/services/export/excel';
+const buffer = await exportToXlsx(rows, columns);
 res.setHeader('Content-Disposition', attachmentHeader('统计.xlsx'));
 res.send(buffer);
 ```
@@ -238,18 +238,17 @@ qt-biz/
 │  │  └─ announcements/       公告
 │  ├─ api/                    Route Handlers
 │  └─ login/                  登录页(限速 + 失败锁定)
-├─ components/                共享 UI(admin / customers / file / form / ...)
-├─ lib/                       客户端逻辑(auth / permissions / validators / i18n / ...)
-├─ server/                    后端服务层(services / events / jobs / storage / audit)
+├─ components/                共享 UI(layout / form / file / ui / operation-log / 领域组件)
+├─ lib/                       client / shared / types / validators + 跨端领域纯函数
+├─ server/                    auth / config / db / http + services / events / jobs / storage / audit
 ├─ prisma/                    schema.prisma + seed + migrations/
-├─ tests/                     Vitest(unit + api)+ Playwright(e2e)
+├─ tests/                     Vitest(unit / api)+ Playwright(e2e)+ fixtures
 ├─ docs/                      设计 / 评审 / 手册 / 部署(地图见 docs/README.md)
-├─ ops/                       运维脚本(nginx / 备份 / cron 健康检查)
-├─ scripts/                   dev / prod / migrate / shared CLI
+├─ ops/                       运维配置(nginx / systemd / cron)
+├─ scripts/                   data-quality / dev / migrate / ops / prod / release / shared
 ├─ public/                    静态资源(502 兜底页 / 品牌 logo)
 ├─ docker-compose.postgres.yml
-├─ docker-compose.minio.yml
-└─ Dockerfile                 多阶段构建 — **DEPRECATED(v0.17+)**:现网走 native systemd,此文件仅留作应急回退参考
+└─ docker-compose.minio.yml
 ```
 
 ## 脚本速查
@@ -313,7 +312,7 @@ qt-biz/
 
 ### 环境变量
 
-复制 [.env.example](.env.example) 为 `.env`,生产前**逐条**轮换 dev 默认值。
+复制 [.env.example](.env.example) 为 `.env`,生产前**逐条**轮换 dev 默认值。环境变量由 `server/config/env.ts` 统一校验并在配置无效时快速失败。
 
 | 变量 | 必填 | 说明 |
 |---|---|---|
@@ -325,7 +324,7 @@ qt-biz/
 | `CRON_SECRET` | 否 | 仅 Vercel Cron 需要,自动注入 `Authorization: Bearer` |
 | `APP_LOCALE` | 否 | 默认 `zh-CN` |
 | `FORCE_HTTPS` | 否 | 生产设 `true`,启用 Secure Cookie |
-| `SKIP_ENV_VALIDATION` | 否 | 仅构建期(CI 生产构建冒烟用;历史由 `Dockerfile` 设置,该文件已 DEPRECATED) |
+| `SKIP_ENV_VALIDATION` | 否 | 仅构建期(CI 生产构建冒烟用) |
 | `MINIO_*` | 否 | 端点 / 端口 / 凭证 / bucket / 公开 base URL,见 `.env.example` |
 | `DEV_QUICK_FILL_PASSWORD` | 否 | `seed:dev-users` 测试账号密码,**生产不要设置** |
 

@@ -46,7 +46,7 @@
 | R-02 | 客户非 CLOSED 不能重复签合同 | v0.5.0 删除（客户无 status） |
 | R-03 | 客户 status 联动合同生成 | v0.5.0 删除 |
 | R-13 | 客户 status 联动回款 | v0.5.0 删除 |
-| R-16 | 跨模块状态机抽象 | 仍生效，指向 `lib/status-machine.ts`（合同 3 态 / 发票 5 态 / 回款 4 态 / 消息 7 态 通用） |
+| R-16 | 跨模块状态机抽象 | 仍生效，指向 `server/services/status-machine.ts`（合同 3 态 / 发票 5 态 / 回款 4 态 / 消息 7 态 通用） |
 | R-04 | 合同 → ACTIVE 必须 1 个附件 | 仍生效 |
 | R-08 | 开票累计 ≤ 合同总额 | 仍生效；DRAFT 计入 |
 
@@ -383,7 +383,7 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 
 ## 6. 跨模块校验规则（核心规则清单）
 
-所有规则集中在 `src/server/domain/<entity>/rules.ts`，由 Service 在同一 Prisma 事务（`isolationLevel: 'Serializable'`）中执行；DB 唯一索引兜底关键唯一性。
+规则由 `server/services/<domain>/` 中的 Service 在同一 Prisma 事务（`isolationLevel: 'Serializable'`）中执行；DB 唯一索引兜底关键唯一性。
 
 | 编号 | 触发 | 规则 | 错误码 |
 |---|---|---|---|
@@ -399,7 +399,7 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 | R-12 | 回款 `→ CONFIRMED` | 合同级累计回款 ≤ 合同总额 | `PAYMENT_OVER_CONTRACT` |
 | R-14 | 删除 | 终态记录禁止物理删除 | `ENTITY_IMMUTABLE` |
 | R-15 | 用户 `DISABLED` | 名下 ACTIVE 合同需先转移 owner | `USER_HAS_ACTIVE_OWNERSHIP` |
-| R-16 | 状态机迁移 | 强制走 Service；事务内 `Serializable` + 行锁；通用抽象集中在 `lib/status-machine.ts` | (entity-specific) |
+| R-16 | 状态机迁移 | 强制走 Service；事务内 `Serializable` + 行锁；通用抽象集中在 `server/services/status-machine.ts` | (entity-specific) |
 
 > **错误码约定**：`{ENTITY}_{REASON}` 大写下划线；前端 ProForm `onFinish` 失败时按 `errorCode` 映射到 `errorCodeMessageMap` 文案 + 字段级错误从 `details.fieldErrors` 注入 ProForm `error`。
 
@@ -415,7 +415,7 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 | `PAYMENT_RECEIVED` | 回款 `→ CONFIRMED` | 合同负责人 | 「客户 {customerName} 回款 ¥{amount} 已确认」 |
 | `PROJECT_DUE` | 定时任务：项目 `endDate − 7` 天 | 项目负责人 + 合同负责人 | 「项目 `{projectNo}` 将于 {n} 天后计划完成」 |
 
-**实现**：领域事件总线（`src/server/events/bus.ts`）→ 写 `Message` 表 → 站内信（顶栏铃铛 + `/messages`）。邮件 / 企业微信通道已下线，运维侧不再持有任何凭据。
+**实现**：领域事件总线（`server/events/bus.ts`）→ 写 `Message` 表 → 站内信（顶栏铃铛 + `/messages`）。邮件 / 企业微信通道已下线，运维侧不再持有任何凭据。
 
 ---
 
@@ -451,7 +451,7 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 - 管理员/财务：合同/开票/回款总览、账龄、客户 Top10、员工 Top10。
 - 业务人员 / 技术专家: 本人业绩 + 我的客户 / 合同 / 回款进度。
 - 行政人员：基础信息统计（金额字段隐藏）。
-- 导出：`exceljs@4.4.0` 流式生成；权限跟随 `EXPORT`；文件名按 type 区分（总览/Top 客户/区域统计/员工业绩/合同列表/客户列表/回款列表/开票列表）+ 时间戳后缀（如 `区域统计_2026-06-28.xlsx`）；中文文件名通过 `lib/excel.ts` `attachmentHeader()` 走 RFC 5987 双形式（`filename=ASCII_fallback; filename*=UTF-8''<percent-encoded>`），避免 Node `Headers` 拒绝非 ASCII 抛 500。
+- 导出：`exceljs@4.4.0` 流式生成；权限跟随 `EXPORT`；文件名按 type 区分（总览/Top 客户/区域统计/员工业绩/合同列表/客户列表/回款列表/开票列表）+ 时间戳后缀（如 `区域统计_2026-06-28.xlsx`）；中文文件名通过 `server/services/export/excel.ts` `attachmentHeader()` 走 RFC 5987 双形式（`filename=ASCII_fallback; filename*=UTF-8''<percent-encoded>`），避免 Node `Headers` 拒绝非 ASCII 抛 500。
 - **导出行数兜底**:路由统一调用 `exportMaxRows()`(env `EXPORT_MAX_ROWS`,默认 5000,硬上限 10000)切到 `rows.slice(0, MAX_ROWS)`,防止员工/客户全量导出 OOM。
 - **总览「新增客户」字段**:响应里叫 `customers.newInRange`,在已选时间区间内 `createdAt ∈ [from, to]` 计数;无区间时退化为全量(并非"本月")——文案/字段名一致标注区间语义。
 

@@ -61,17 +61,17 @@
 # 1) 数据库迁移
 npx prisma migrate deploy
 
-# 2) 角色 (5 角色,与 lib/permissions.ts 同源)
-pnpm seed-roles
+# 2) 角色 (5 角色,与 lib/shared/permissions.ts 同源)
+npm run seed-roles
 
 # 3) 字典 (17 类白名单,与 scripts/shared/dict-defs.ts 同源)
-pnpm seed-dicts
+npm run seed-dicts
 
 # 4) system actor + 部门 + 字典 (一站式,幂等;工作流模板随 v0.3.0 下线已移除)
-pnpm seed
+npm run seed
 
 # 5) 创建管理员
-pnpm create-admin -- --employeeNo admin --name "系统管理员" --email admin@example.com --password '<强密码>'
+npm run create-admin -- --employeeNo admin --name "系统管理员" --email admin@example.com --password '<强密码>'
 ```
 
 ## 六、状态机硬编码迁移 TODO(已知限制)
@@ -88,4 +88,4 @@ pnpm create-admin -- --employeeNo admin --name "系统管理员" --email admin@e
 - `useDict(category)` 模块级 SWR 缓存(key=`dict-{category}`),初始为空数组,首次 mount 后 `mutate` 从 `/api/dictionaries?category=...` 拉取
 - admin 字典页新增/编辑/启停/批量后调用 `refreshDict(category)` → `mutate(...)` 通知**同标签页**所有挂载 `useDict` 的组件重新拉取,即刻生效
 - **跨标签页不广播**:其他已打开的标签页需手动刷新(已知限制)
-- 后端字典表 `Dictionary.upsert` 在 `prisma/seed.ts` 与 `seed-dicts.ts` 同步;`cacheVersion` 在 seed 时递增,运维手动改 DB 后用 `pnpm dict-bump-cache` 强制失效所有客户端缓存
+- 后端字典表 `Dictionary.upsert` 在 `prisma/seed.ts` 与 `scripts/shared/seed-dicts.ts` 同步；常规变更通过 admin 字典页完成，手动改 DB 后需刷新已打开页面重新拉取

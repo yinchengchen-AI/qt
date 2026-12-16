@@ -27,10 +27,13 @@
 - [architecture/RLS.md](architecture/RLS.md) — 行级安全策略
 - [reference/design-system-alignment.md](reference/design-system-alignment.md) — 设计系统对齐
 - [reference/project-summary.md](reference/project-summary.md) — 项目摘要
+- [reference/encoding.md](reference/encoding.md) — 中文编码与乱码排障
 
 ## 规范 (specs/)
 
 - [specs/dict-redesign.md](specs/dict-redesign.md) — 字典重设计
+- [superpowers/specs/2026-10-27-messages-v2-design.md](superpowers/specs/2026-10-27-messages-v2-design.md) — 消息中心 v2 设计
+- [superpowers/specs/2026-10-27-messages-archive-recycle-design.md](superpowers/specs/2026-10-27-messages-archive-recycle-design.md) — 消息归档与回收站设计
 
 ## 计划 (superpowers/plans/)
 

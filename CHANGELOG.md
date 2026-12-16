@@ -543,7 +543,7 @@ v0.22.0 上线后收到一个紧急反馈:消息中心「全部」选项卡和 D
 
 消息中心 v2 重构：把 20+ `MessageType` 拆到 6 个业务分类（合同/财务/对账/证书/系统/历史），列表支持类型/关键词/日期多维筛选 + 批量操作 + 游标分页，新增用户订阅偏好 + 实时 `message:new` 推送 + 后台按类未读汇总。**DB schema 有变化：新增 `MessagePreference` 表。**
 
-详见 [docs/DESIGN-messages-v2.md](docs/DESIGN-messages-v2.md)。
+详见 [docs/superpowers/specs/2026-10-27-messages-v2-design.md](docs/superpowers/specs/2026-10-27-messages-v2-design.md)。
 
 ### 新增
 
@@ -2161,7 +2161,7 @@ sudo systemctl restart crond
 
 ### v0.5.1(2026-06-28)Excel 导出文件名国际化 + 合同选择器增强
 
-小版本集中修 8 个 xlsx 导出端点(统计 4 / 合同 / 客户 / 回款 / 开票)的 `Content-Disposition` 中文文件名 + 客户端 `downloadExcel` 解析。涉及 [lib/excel.ts](lib/excel.ts) 新增 `attachmentHeader()`,[app/api/statistics/export/route.ts](app/api/statistics/export/route.ts) 等 8 个导出路由 + [app/api/files/raw/[id]/route.ts](app/api/files/raw/%5Bid%5D/route.ts) 文件下载。
+小版本集中修 8 个 xlsx 导出端点(统计 4 / 合同 / 客户 / 回款 / 开票)的 `Content-Disposition` 中文文件名 + 客户端 `downloadExcel` 解析。涉及 [lib/excel.ts](server/services/export/excel.ts) 新增 `attachmentHeader()`,[app/api/statistics/export/route.ts](app/api/statistics/export/route.ts) 等 8 个导出路由 + [app/api/files/raw/[id]/route.ts](app/api/files/raw/%5Bid%5D/route.ts) 文件下载。
 
 - **fix(statistics)**:`区域统计` 等中文 xlsx 文件名在 Node `Headers` API 抛 `TypeError: Cannot convert argument to a ByteString`(byte 22, value 21306)→ 500。统一改 `attachmentHeader()` 走 `filename=ASCII_fallback; filename*=UTF-8''<percent-encoded>` 双形式,老 IE 拿 ASCII、现代浏览器拿 UTF-8。同步覆盖 `/api/files/raw/[id]` 文件下载(`originalName` 也是中文,同一根因)
 - **feat(form)**:新建开票 / 登记回款的合同 `ProFormSelect` option label 拼接 `合同号 · 合同标题 · 合同总额`,下拉搜索时可一眼看到合同金额;`Contract` 类型补 `totalAmount: string` 字段

@@ -15,7 +15,7 @@
 - 根目录 `types/` 与 `lib/types/` 并存，测试文件分散在 `tests/` 根目录、`tests/lib/`、`tests/jobs/` 和 `tests/unit/`。
 - 已退役的数据库修复、native 切换和 Docker 应用部署入口仍可执行，文档中的部分命令和路径已经失效。
 
-本次目标是让目录能直接表达运行环境和业务边界，删除已确认失效的入口，同时保持现有页面 URL、API、数据库 schema 和业务行为不变。
+本次目标是让目录能直接表达运行环境和业务边界，删除已确认失效的入口，同时保持现有页面 URL、API 和业务行为不变。经用户授权的基线修复仅新增一个 migration，为已在 `schema.prisma` 建模的 `CertificateExpiryNotice` 建表并授予 `qt_app` 权限。
 
 ## 2. 已确认的范围与保留策略
 
@@ -28,7 +28,7 @@
 - 历史事故报告继续保留，但明确其历史属性，不再作为当前操作手册。
 - 4 个现有未跟踪项全部保留内容但退出源码区：`.workbuddy/` 作为本地工具状态加入 `.gitignore`；90+ 经营报告移到已被忽略的 `backups/reports/`；已执行的脱敏恢复设计和计划移到已被忽略的 `backups/runbooks/2026-11-26-prod-to-local-sanitized-restore/`。
 - 本地归档只改变存放位置，不把真实客户、负责人、金额或一次性生产环境操作细节纳入 Git。
-- 不修改 Prisma schema、既有 migration 或生产数据。
+- 保持 `prisma/schema.prisma`、全部既有 migration 和生产数据不变；唯一允许的 Prisma 新增项是 `prisma/migrations/20261216_certificate_expiry_notice/migration.sql`，用于创建已建模的 `CertificateExpiryNotice` 表并包含 `GRANT ALL ON TABLE "CertificateExpiryNotice" TO qt_app;`。
 
 静态分析仅用于候选发现。动态入口、CLI、public 静态资源和测试引用必须人工核实后才能决定删除。
 
@@ -172,7 +172,7 @@ npm run test:e2e
 - 搜索旧 import、旧文档路径和已删除脚本的有效引用。
 - 执行 `git diff --check`，检查最终 `git status`，清除本次验证产生且无需提交的产物。
 - 验证登录、工作台、客户、合同、开票、回款和管理页面在三端 Playwright 项目中的关键流程。
-- 确认无 Prisma schema 或 migration 变更。
+- 确认 `prisma/schema.prisma` 与全部历史 migration 未变，migration 变更仅为新增的 `20261216_certificate_expiry_notice/migration.sql`；核对其只创建已建模的 `CertificateExpiryNotice` 表、索引及所需 `qt_app` GRANT。
 
 验证通过后更新 `CHANGELOG.md` 和 README 最近更新，使用 `npm version patch` 创建补丁版本，按仓库规范提交、推送并运行部署与 smoke 验证。
 

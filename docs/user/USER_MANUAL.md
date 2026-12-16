@@ -103,7 +103,7 @@
 
 系统内置 5 种角色,对应不同工作场景。权限边界在 **客户端 + 服务端 双重校验**,前端看不到的菜单 / 按钮同时后端也会拒绝。
 
-> 角色定义在 `prisma/seed.ts`(`seedRoles()`)和 `scripts/shared/seed-roles.ts` 中,以 `ADMIN / SALES / FINANCE / OPS / EXPERT` 为准。本节不再列举具体账号 — 账号由管理员通过 **系统管理 / 用户管理** 创建并分配角色,初始管理员用 `pnpm create-admin` 创建。
+> 角色定义在 `prisma/seed.ts`(`seedRoles()`)和 `scripts/shared/seed-roles.ts` 中,以 `ADMIN / SALES / FINANCE / OPS / EXPERT` 为准。本节不再列举具体账号 — 账号由管理员通过 **系统管理 / 用户管理** 创建并分配角色,初始管理员用 `npm run create-admin` 创建。
 
 ### 3.1 角色一览
 
@@ -647,7 +647,7 @@ PLANNED ─confirm─▶ CONFIRMED ─reconcile─▶ RECONCILED
 - 列表:工号、姓名、邮箱、电话、角色、部门、状态(ACTIVE / DISABLED)、最后登录时间
 - **新建用户**:工号(全大写,唯一)、姓名、邮箱、密码(由创建者设定,**无默认密码**;≥ 8 字符,建议密码管理器生成的随机串)、角色、部门
 - **状态切换**:`ACTIVE ↔ DISABLED`,禁用后该用户 **30 秒内** 无法登录 / 自动失效
-- **重置密码**:管理员在弹窗里手动输入新密码(8 ~ 72 字符)后确认,旧密码立即失效且清零失败计数/锁定;命令行救火方式仍是 `pnpm reset-password --employeeNo <id> --password <newPwd>`(不传 `--password` 时脚本会生成 20 字符强密码). 重置后自动标记 `mustChangePassword=true`, 用户首次登录会被强制改密
+- **重置密码**:管理员在弹窗里手动输入新密码(8 ~ 72 字符)后确认,旧密码立即失效且清零失败计数/锁定;命令行救火方式仍是 `npm run reset-password -- --employeeNo <id> --password <newPwd>`(不传 `--password` 时脚本会生成 20 字符强密码). 重置后自动标记 `mustChangePassword=true`, 用户首次登录会被强制改密
 - **角色调整**:改角色后,前端菜单 2s 内重新计算,服务端 2s TTL 缓存 + JWT `roleVersion` 双保险同步失效
 - **解锁**:若用户被自动锁定(5 次密码错),管理员在用户列表点「重置密码」即可清掉 `lockedUntil` / `failedLoginCount`. 也可等 15/60 分钟自动解锁
 
@@ -656,7 +656,7 @@ PLANNED ─confirm─▶ CONFIRMED ─reconcile─▶ RECONCILED
 - 5 个 **系统角色**(`ADMIN / SALES / FINANCE / OPS / EXPERT`)不可删除
 - **v0.18.3 起**: admin 可在 `/admin/roles` 直接调整任意角色的权限 / 名称 / 说明(含系统角色),保存后 ≤2s 全员生效, **不再需要改代码 + 发版 + 跑 seed**。
 - 权限粒度:`{ resource, actions: ["READ", "CREATE", ...] }`
-- **运行时真源是 DB `Role.permissions`**:`lib/permissions.ts` 的 `ROLE_PERMISSIONS` 仅作为 seed bootstrap(`pnpm seed-roles` 写入 DB)与 DB 不可用时的兜底
+- **运行时真源是 DB `Role.permissions`**:`lib/shared/permissions.ts` 的 `ROLE_PERMISSIONS` 仅作为 seed bootstrap(`npm run seed-roles` 写入 DB)与 DB 不可用时的兜底
 - **缓存失效链路**:`updateRole` 改权限 → `User.roleVersion + 1`(全员)→ `invalidateAuthCache(uid)` 清 2s `userCache` → `setRuntimePermissions` 立即让本进程生效
 - **ADMIN 锁死护栏**:ADMIN 角色 permissions 必须保留 `[角色] 资源的 读 + 改`,否则 `403 FORBIDDEN 锁死护栏` — 否则后续无人能调回 (含你自己)
 - **其他护栏**:空 permissions → 400;code 改名冲突 → 409;系统角色 code 改名超 RoleCode 联合 → 400
@@ -836,7 +836,7 @@ v0.10.0 起, 重置流程是 **用户申请 + 管理员送达** 的内部闭环:
   - 客户列表:导出全部或按筛选条件
   - 合同 / 项目 / 发票 / 回款:同上
 - **统计页「导出 Excel」**:总览 / 账龄 / Top 客户 / 业绩(SALES 无权限)
-- 导出文件格式:`.xlsx`,文件名按「类型 + 时间戳」命名(如 `区域统计_2026-06-28.xlsx`、`合同列表_2026-06-28.xlsx`),中文文件名在所有现代浏览器都能正确显示(走 RFC 5987 编码,服务端 `lib/excel.ts` `attachmentHeader()` 统一处理)
+- 导出文件格式:`.xlsx`,文件名按「类型 + 时间戳」命名(如 `区域统计_2026-06-28.xlsx`、`合同列表_2026-06-28.xlsx`),中文文件名在所有现代浏览器都能正确显示(走 RFC 5987 编码,服务端 `server/services/export/excel.ts` `attachmentHeader()` 统一处理)
 
 ### Q8. 审批中合同能不能改字段?
 
@@ -944,7 +944,7 @@ v0.10.0 起, 重置流程是 **用户申请 + 管理员送达** 的内部闭环:
 ## 16. 运维小贴士(cron 健康与强关预警)
 
 > 本节面向**运维 / 技术接手者**。业务用户可跳过。
-> 历史教训:2025-09 ~ 2026-06 期间 cron 静默失败 9 个月无人察觉(详见 `docs/cron-silent-failure-postmortem.md`)。本节是该事故的产物。
+> 历史教训:2025-09 ~ 2026-06 期间 cron 静默失败 9 个月无人察觉(详见 `docs/history/postmortem/cron-silent-failure-postmortem.md`)。本节是该事故的产物。
 
 ### 16.1 快速自检:cron 是否在跑
 
@@ -1006,25 +1006,14 @@ curl -X POST -H "Authorization: Bearer ${CRON_SECRET}" \
 
 ### 16.5 "假完结合同"应急处理
 
-如果发现合同状态 = CLOSED 但实际还有应收未结清(典型场景:cron 长期未跑后批量强关):
-
-1. **批量数据修复** (SQL 脚本, 242 个合同 269 万应收案例可参考):
-   ```bash
-   pnpm tsx scripts/migrate/contract-fake-close-recovery.ts --execute
-   ```
-2. **代码层修复** (P2-3 已加):
-   - `POST /api/contracts/[id]/reopen` — admin 重开已完结合同
-   - `POST /api/payments` body 加 `force: true` + `forceReason: string` — admin/财务 在 CLOSED 合同上强制录回款(自动加 `[FORCE_BACKFILL]` 审计标记)
-   - `POST /api/invoices` body 加 `force: true` + `forceReason: string` — admin/财务 在 CLOSED 合同上补开发票(同样加 `[FORCE_BACKFILL]` 审计标记, R-08 上限仍生效)
-
-3. **完整流程文档**:`docs/contract-fake-close-recovery.md`
+合同需要补录回款或纠正错误完结时，由有权限的用户在合同详情使用“重新打开”，填写原因后按正常开票、回款流程补录。历史批量事故背景见 docs/history/postmortem/contract-fake-close-recovery.md；该文档中的退役脚本不再提供。
 
 ### 16.6 关键运维文档
 
 | 文档 | 内容 |
 |---|---|
-| `docs/cron-silent-failure-postmortem.md` | 9 个月 cron 静默失败事故复盘报告 |
-| `docs/contract-fake-close-recovery.md` | "假完结合同"修复方案 + 长期方案 |
+| `docs/history/postmortem/cron-silent-failure-postmortem.md` | 9 个月 cron 静默失败事故复盘报告 |
+| `docs/history/postmortem/contract-fake-close-recovery.md` | "假完结合同"历史事故复盘(非当前操作手册) |
 | `scripts/ops/cron-healthcheck.sh --help` | cron 自检脚本用法 |
 | `scripts/prod/deploy.sh` | 部署脚本(已集成 cron 健康检查) |
 | `ops/qt-jobs.cron` | cron 任务模板(已含 cron-healthcheck 条目) |

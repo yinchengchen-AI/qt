@@ -14,7 +14,7 @@
 
 | 你看到的 | 实际原因 | 修哪里 |
 |---|---|---|
-| PowerShell 里 `git log` / `Get-Content xxx.ts` / `pnpm dev` 输出 `璁＄畻...` 这种方块 | Windows console codepage 是 936 (GB2312),把 UTF-8 字节按 GB2312 解码 | 终端 codepage (本文档 §2) |
+| PowerShell 里 `git log` / `Get-Content xxx.ts` / `npm run dev` 输出 `璁＄畻...` 这种方块 | Windows console codepage 是 936 (GB2312),把 UTF-8 字节按 GB2312 解码 | 终端 codepage (本文档 §2) |
 | VS Code 集成终端里中文乱码 | VS Code 默认跟随系统 codepage,需显式设 `terminal.integrated.env.windows` | VS Code 设置 (本文档 §3) |
 | Git-Bash (mintty) 里中文乱码 | mintty 默认不是 UTF-8,需在 options 里把 locale 改成 zh_CN.UTF-8 或 en_US.UTF-8 | mintty 设置 (本文档 §4) |
 | macOS / Linux 终端中文乱码 | 终端 app (iTerm2 / Terminal.app) 的字符编码不是 UTF-8 | 终端 app 设置 (本文档 §5) |
@@ -133,7 +133,7 @@ WSL (Ubuntu) 用户:在 `/etc/default/locale` 里设 `LANG=en_US.UTF-8`,然后 `
 
 **本仓库已确认正确的点 (无需改动):**
 
-- `lib/excel.ts` `attachmentHeader()` 已经用 RFC 5987 的 `filename*=UTF-8''<percent-encoded>`
+- `server/services/export/excel.ts` `attachmentHeader()` 已经用 RFC 5987 的 `filename*=UTF-8''<percent-encoded>`
   发送中文 .xlsx 文件名,Chrome / Edge / Firefox / Safari 都看 `filename*`。
 - `lib/client/upload-client.ts` 走 Next.js proxy → `/api/files/upload/[id]`,MinIO
   PutObjectCommand 的 ContentType / Metadata 全程 UTF-8。

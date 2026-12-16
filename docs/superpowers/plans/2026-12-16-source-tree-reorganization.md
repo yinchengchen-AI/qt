@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在不改变页面 URL、API、数据库 schema 和业务行为的前提下，按运行环境与业务领域重组源码、测试和文档，删除失效入口并妥善处理 4 个未跟踪项。
+**Goal:** 在不改变页面 URL、API 和业务行为的前提下，按运行环境与业务领域重组源码、测试和文档，删除失效入口并妥善处理 4 个未跟踪项。迁移方面仅包含用户授权的 `CertificateExpiryNotice` 基线修复 migration，`schema.prisma` 与历史 migrations 保持不变。
 
 **Architecture:** 保留 Next.js App Router 路由，单功能组件向路由 `_components/` 聚合，共享组件按 layout/form/file/ui 分层。共享纯函数放入 `lib/`，Next.js 服务端基础设施进入 `server/auth|config|db|http/`，领域服务进入 `server/services/<domain>/`；每批只移动文件、拆分运行边界并更新引用，随后独立验证。
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 保持现有页面 URL、API 路径、数据库 schema、migration 和业务行为不变。
+- 保持现有页面 URL、API 路径和业务行为不变。`prisma/schema.prisma` 与全部历史 migration 保持不变；仅允许新增 `prisma/migrations/20261216_certificate_expiry_notice/migration.sql`，创建已建模的 `CertificateExpiryNotice` 表并显式 GRANT 给 `qt_app`。
 - 使用 npm；不得新增运行时或开发依赖。Knip 只通过 `npx --yes knip@6.56.0` 临时执行。
 - 保留 `public/sw.js`、三份 `scripts/data-quality/` 工具和有历史价值的事故复盘。
 - 真实经营报告、一次性脱敏恢复文档只放入已被 `.gitignore` 忽略的 `backups/`，不得纳入 Git。
@@ -735,9 +735,13 @@ git mv tests/unit/lib/status-machine.test.ts tests/unit/server/status-machine.te
 
 将 `../lib/permissions`、`../server/storage/minio` 等依赖原测试位置的相对 import 改为 `@/lib/shared/permissions`、`@/server/storage/minio` 等 alias。将测试标题和注释中的当前模块路径改为新路径；历史背景说明保留原事件含义。
 
-Run `git ls-files 'tests/*.test.ts' 'tests/lib/*.test.ts' 'tests/jobs/*.test.ts'`。
+Run:
 
-Expected: 无输出，根目录、`tests/lib/`、`tests/jobs/` 不再散放测试。
+```bash
+git ls-files tests | awk -F/ '((NF == 2 && $2 ~ /\.test\.ts$/) || (NF == 3 && ($2 == "lib" || $2 == "jobs") && $3 ~ /\.test\.ts$/)) { print }'
+```
+
+Expected: 无输出，确认 `tests/` 根目录、`tests/lib/`、`tests/jobs/` 均无直接散放的 `.test.ts` 文件。不要使用 `git ls-files 'tests/*.test.ts' ...` 做空输出断言，因为 Git pathspec 的 `*` 会跨目录匹配；保留的 `tests/api/`、`tests/unit/` 等嵌套测试不受影响。
 
 - [ ] **Step 5: 运行完整 Vitest 并提交**
 
@@ -872,11 +876,12 @@ Expected: 源码无旧 import；历史设计、计划和 CHANGELOG 的时代叙�
 Run:
 
 ```bash
-git diff --name-only v0.28.2..HEAD -- prisma
+git diff --name-status v0.28.2..HEAD -- prisma/migrations
+git diff --exit-code v0.28.2..HEAD -- prisma/schema.prisma
 git status --short
 ```
 
-Expected: 无 Prisma 文件变更；Git 状态只包含本任务要提交的文档与版本文件，测试产物未进入状态。
+Expected: 第一条命令仅输出 `A	prisma/migrations/20261216_certificate_expiry_notice/migration.sql`；第二条无输出，确认 `schema.prisma` 未变。该 migration 只新增已建模的 `CertificateExpiryNotice` 表、索引和 `GRANT ALL ON TABLE "CertificateExpiryNotice" TO qt_app;`，全部历史 migration 保持不变。Git 状态只包含本任务要提交的文档与版本文件，测试产物未进入状态。
 
 - [ ] **Step 4: 更新变更日志和质量基线**
 
@@ -886,7 +891,7 @@ Run:
 npm run changelog:draft
 ```
 
-将草稿润色后写入 `CHANGELOG.md` 顶部，概述目录分层、失效入口删除、测试与文档整理，明确“DB schema / migrations: 无变化”。更新 README 最近更新和质量基线为 Step 1/2 的实际结果；AGENTS 中固定版本基线同步到即将发布的补丁版本。
+将草稿润色后写入 `CHANGELOG.md` 顶部，概述目录分层、失效入口删除、测试与文档整理，并明确“`schema.prisma` 与历史 migrations 无变化；仅新增 `20261216_certificate_expiry_notice` 基线修复 migration，创建已建模的 `CertificateExpiryNotice` 表并包含 `qt_app` GRANT”。更新 README 最近更新和质量基线为 Step 1/2 的实际结果；AGENTS 中固定版本基线同步到即将发布的补丁版本。
 
 先提交发布文档，确保 `npm version` 运行时工作区干净：
 

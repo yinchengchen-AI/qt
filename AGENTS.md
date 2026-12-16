@@ -1,13 +1,13 @@
 # Repository Guidelines
 
-Contributor guide for **qt-biz** — Next.js 16 (App Router) + React 19 + TypeScript on Prisma 7 / PostgreSQL 16 / MinIO with antd 6 and pro-components. See `README.md` and `docs/DESIGN-v3.md` for the full design.
+Contributor guide for **qt-biz** — Next.js 16 (App Router) + React 19 + TypeScript on Prisma 7 / PostgreSQL 16 / MinIO with antd 6 and pro-components. See `README.md` and `docs/architecture/DESIGN-v3.md` for the full design.
 
 ## Project Structure & Module Organization
 
-- `app/(app)/<feature>/` — App Router pages per business module (admin, contracts, customers, dashboard, invoices, payments, statistics). `app/api/<feature>/` holds the route handlers; `app/login/` handles auth.
-- `components/` — shared UI plus feature folders (`admin/`, `customers/`, `file/`, `form/`).
-- `lib/` — `prisma.ts`, `auth.ts`, `permissions.ts`, `env.ts`, `i18n.ts`, `format.ts`, `upload-client.ts`, zustand stores, `validators/`, `types/`. `server/` adds `services/`, `jobs/`, `events/`, `storage/` for backend logic.
-- `prisma/`, `tests/`, `scripts/{dev,prod,shared,migrate}/`, `ops/`, `docs/` — schema, Vitest + Playwright suites, ops scripts, systemd/cron, and design docs. `@/*` aliases to the repo root.
+- `app/(app)/<feature>/` — App Router pages per business module (admin, contracts, customers, dashboard, invoices, payments, statistics), with page-specific components in nearby `_components/`. `app/api/<feature>/` holds the route handlers; `app/login/` handles auth.
+- `components/` — shared UI in `layout/`, `form/`, `file/`, `ui/`, `operation-log/`, plus feature folders shared by multiple routes.
+- `lib/` — browser logic in `client/`, generic utilities in `shared/`, cross-runtime domain modules, `validators/`, and `types/`. Server infrastructure lives in `server/auth/`, `server/config/env.ts`, `server/db/`, and `server/http/`; domain logic is grouped under `server/services/<domain>/` alongside `jobs/`, `events/`, `storage/`, and `audit.ts`.
+- `prisma/`, `tests/{unit,api,e2e,fixtures}/`, `scripts/{data-quality,dev,migrate,ops,prod,release,shared}/`, `ops/`, `docs/` — schema, Vitest + Playwright suites, CLI and ops scripts, systemd/cron configuration, and design docs. `@/*` aliases to the repo root.
 
 ## Build, Test, and Development Commands
 
@@ -24,14 +24,14 @@ Node `>=20.9.0`. Use `npm`; `pnpm-lock.yaml` is kept in sync.
 - TypeScript only for new code; legacy `*.mjs` scripts may stay. `tsconfig.json` enables `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noFallthroughCasesInSwitch`.
 - 2-space indent, single quotes; match the surrounding file's style.
 - Server Components by default; add `"use client"` only for state, effects, or browser APIs. Prefer `lib/client/use-action-call.ts` and `lib/client/use-list-request.ts` over ad-hoc fetch code.
-- Naming: route segments kebab-case, components PascalCase, hooks `use-*.ts`, Prisma models PascalCase, env validated via `lib/env.ts`. Unused identifiers may be `_`-prefixed.
+- Naming: route segments kebab-case, components PascalCase, hooks `use-*.ts`, Prisma models PascalCase, env validated via `server/config/env.ts`. Unused identifiers may be `_`-prefixed.
 
 ## Testing Guidelines
 
-- Vitest for unit, lib, and API tests; Playwright for E2E.
+- Vitest for unit and API/integration tests in `tests/unit/` and `tests/api/`; Playwright E2E specs live in `tests/e2e/`.
 - Filenames: `<feature>.test.ts` for Vitest, `NN-<flow>.spec.ts` for E2E (e.g. `01-admin-full-flow.spec.ts`).
 - Playwright runs serially against `http://localhost:3000` across `chromium` (desktop), `ipad-portrait`, and `iphone-13`.
-- For schema drops, add a regression spec — see `tests/milestones-removed.test.ts` for the pattern.
+- For schema drops, add a regression spec — see `tests/unit/server/milestones-removed.test.ts` for the pattern.
 
 ## Commit & Pull Request Guidelines
 
@@ -56,7 +56,7 @@ Node `>=20.9.0`. Use `npm`; `pnpm-lock.yaml` is kept in sync.
 
 ## Security & Configuration Tips
 
-- Copy `.env.example` to `.env`; `lib/env.ts` validates required env vars and fails fast.
+- Copy `.env.example` to `.env`; `server/config/env.ts` validates required env vars and fails fast.
 - Dev defaults (`minioadmin/minioadmin`, `postgres/postgres`) are local only — rotate before any non-dev deploy.
 - Uploads/downloads go through the Next.js proxy; MinIO stays on the internal `:9000` and is never exposed publicly.
 - `npm run seed` is for system data only; production seeds run manually on fresh machines, not during routine updates.

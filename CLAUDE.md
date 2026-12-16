@@ -107,12 +107,12 @@ The codebase follows a layered Next.js App Router structure:
 - **`app/(app)/`** — Authenticated pages grouped by business module (customers, contracts, invoices, payments, statistics, admin, reports).
 - **`app/api/`** — Route Handlers for external HTTP APIs (CRUD, exports, files, jobs, auth).
 - **`app/login/`** — Unauthenticated login page.
-- **`components/`** — Shared UI components plus feature folders.
-- **`lib/`** — Client-side utilities: auth, permissions, validators, hooks, formatting, i18n helpers.
-- **`server/`** — Backend-only logic: services, jobs, events bus, storage, audit.
+- **`components/`** — Shared UI in `layout/`, `form/`, `file/`, `ui/`, and `operation-log/`, plus feature components shared by multiple routes. Page-specific components live in nearby `app/(app)/**/_components/`.
+- **`lib/`** — Browser utilities in `client/`, generic helpers in `shared/`, cross-runtime domain modules, `validators/`, and `types/`.
+- **`server/`** — Backend-only logic: `auth/`, `config/env.ts`, `db/`, `http/`, domain-grouped `services/`, jobs, events bus, storage, and audit.
 - **`prisma/`** — Schema, migrations, seeds.
-- **`tests/`** — Vitest tests (`tests/api/`, `tests/unit/`) and Playwright specs (`tests/e2e/`).
-- **`scripts/`** — Dev, prod, migration, and shared CLI scripts.
+- **`tests/`** — Vitest tests in `tests/unit/` and `tests/api/`, Playwright specs in `tests/e2e/`, and shared fixtures in `tests/fixtures/`.
+- **`scripts/`** — `data-quality/`, `dev/`, `migrate/`, `ops/`, `prod/`, `release/`, and `shared/` scripts.
 
 `@/*` aliases map to the repo root.
 
@@ -125,16 +125,16 @@ Most business logic lives in **`server/services/`** rather than directly in rout
 3. Delegate to service functions, passing the current user.
 4. Return standardized JSON or file streams.
 
-Services generally accept `prisma` or a transaction client `tx` so they can be composed inside transactions. Use `lib/status-machine.ts` for state transitions; it supports atomic `UPDATE ... WHERE status IN (...)` to prevent race conditions.
+Services generally accept `prisma` or a transaction client `tx` so they can be composed inside transactions. Use `server/services/status-machine.ts` for state transitions; it supports atomic `UPDATE ... WHERE status IN (...)` to prevent race conditions.
 
 ### Authentication & Authorization
 
 - NextAuth v4 with Credentials provider and JWT strategy (no PrismaAdapter).
-- Session maxAge is 7 days if "remember me" is checked, otherwise 8 hours. This is implemented via a custom `jwt.encode` in `lib/auth.ts`.
-- `lib/auth.ts` also caches active-user lookups for 5 seconds.
+- Session maxAge is 7 days if "remember me" is checked, otherwise 8 hours. This is implemented via a custom `jwt.encode` in `server/auth/index.ts`.
+- `server/auth/index.ts` also caches active-user lookups for 5 seconds.
 - Roles are hardcoded: `ADMIN`, `SALES`, `FINANCE`, `OPS`, `EXPERT`.
-- Permissions are defined in `lib/permissions.ts` as a resource × action × role matrix.
-- `SALES` and `EXPERT` have row-level isolation: use `isRowRestricted(user)` / `ownerEq(user)` / `ownerViaContract(user)` from `lib/ownership.ts` when querying customers/contracts/invoices/payments.
+- Permissions are defined in `lib/shared/permissions.ts` as a resource × action × role matrix; server-side guards are in `server/auth/permissions.ts`.
+- `SALES` and `EXPERT` have row-level isolation: use `isRowRestricted(user)` / `ownerEq(user)` / `ownerViaContract(user)` from `server/auth/ownership.ts` when querying customers/contracts/invoices/payments.
 
 ### State Machines
 
@@ -165,7 +165,7 @@ Object keys follow `contracts/{yyyy}/{mm}/{cuid}-{slug}.{ext}`. Soft delete remo
 
 ### Audit Logging
 
-`server/audit.ts` writes to `OperationLog` inside transactions. Request context (IP, UA, requestId, method, path) is injected via `lib/request-context.ts` / `runWithRequestContext()`. Sensitive fields are redacted automatically.
+`server/audit.ts` writes to `OperationLog` inside transactions. Request context (IP, UA, requestId, method, path) is injected via `server/http/request-context.ts` / `runWithRequestContext()`. Sensitive fields are redacted automatically.
 
 ## Critical Conventions
 
@@ -198,7 +198,7 @@ Copy `.env.example` to `.env`. Key variables:
 - `MINIO_ENDPOINT`, `MINIO_PORT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`
 - `DEV_QUICK_FILL_PASSWORD`
 
-`lib/env.ts` validates required values at startup and fails fast in production if placeholder secrets remain.
+`server/config/env.ts` validates required values at startup and fails fast in production if placeholder secrets remain.
 
 ## Versioning
 
@@ -215,5 +215,5 @@ Use `npm version patch|minor|major` to bump. Do not manually edit `package.json:
 
 - `README.md` — full project documentation, changelog, and deployment notes.
 - `AGENTS.md` — contributor guidelines, commit conventions, and migration rules.
-- `docs/DESIGN-v3.md` — detailed design spec.
-- `docs/USER_MANUAL.md` — user-facing manual.
+- `docs/architecture/DESIGN-v3.md` — detailed design spec.
+- `docs/user/USER_MANUAL.md` — user-facing manual.
