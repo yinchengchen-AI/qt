@@ -52,7 +52,7 @@ describe("IP 限速 (server/auth/login-rate-limit)", () => {
   });
 });
 
-describe("工号归一化 (lib/auth.normalizeEmployeeNo)", () => {
+describe("工号归一化 (server/auth.normalizeEmployeeNo)", () => {
   it("trim + toLowerCase", () => {
     expect(normalizeEmployeeNo("  Admin  ")).toBe("admin");
     expect(normalizeEmployeeNo("QT0001")).toBe("qt0001");
@@ -66,7 +66,7 @@ describe("工号归一化 (lib/auth.normalizeEmployeeNo)", () => {
   });
 });
 
-describe("密码重置 token (lib/password-reset)", () => {
+describe("密码重置 token (server/auth/password-reset)", () => {
   it("hashResetToken 确定性 + 抗碰撞", () => {
     const a = hashResetToken("abc");
     const b = hashResetToken("abc");
