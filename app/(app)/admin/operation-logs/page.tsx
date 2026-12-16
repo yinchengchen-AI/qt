@@ -9,7 +9,7 @@
 //   - entity/action/actor 过滤项由 /api/operation-logs/meta 动态生成(真实出现过的值)
 //   - 系统用户(system)显示徽标;失败行悬停可见失败原因
 //   - 行点击打开详情抽屉(并排 before/after 字段级 diff,字段带中文名)
-//   - 当前过滤集 CSV 导出(自动翻页,上限 1000 行)
+//   - 当前筛选与排序由服务端导出 Excel
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ProTable,
@@ -29,13 +29,12 @@ import {
   actionDomain,
   shortAction,
   shortActionLabel,
-  entityLabel,
   fieldLabel,
 } from "@/lib/operation-log-format";
 import { DateTimeCell } from "@/components/table-cells";
 import { SYSTEM_USER_ID } from "@/lib/system";
 import { OperationLogDrawer } from "@/components/admin/operation-log-drawer";
-import { formatDateTime } from "@/lib/format";
+import { downloadExcel } from "@/lib/excel-client";
 
 type Actor = {
   id: string;
@@ -145,84 +144,6 @@ function toIso(v: unknown): string | undefined {
   return d.isValid() ? d.toISOString() : undefined;
 }
 
-const EXPORT_PAGE_SIZE = 100;
-const EXPORT_MAX_ROWS = 1000;
-
-// 导出当前过滤的日志为 CSV（自动翻页,最多 EXPORT_MAX_ROWS 行）
-async function exportLogsToCsv(
-  baseQs: URLSearchParams,
-  systemMessage: (msg: string) => void,
-  onProgress: (done: number, total: number) => void,
-): Promise<number> {
-  const all: Log[] = [];
-  let total = 0;
-  let page = 1;
-  for (;;) {
-    const qs = new URLSearchParams(baseQs);
-    qs.set("page", String(page));
-    qs.set("pageSize", String(EXPORT_PAGE_SIZE));
-    const res = await fetch(`/api/operation-logs?${qs}`, { credentials: "include" });
-    const j = await res.json();
-    if (j.code !== 0) {
-      systemMessage(j.message ?? "导出失败");
-      return 0;
-    }
-    const list = (j.data?.list ?? []) as Log[];
-    total = j.data?.total ?? 0;
-    all.push(...list);
-    onProgress(all.length, total);
-    if (list.length < EXPORT_PAGE_SIZE || all.length >= EXPORT_MAX_ROWS) break;
-    page += 1;
-  }
-  const headers = [
-    "时间",
-    "结果",
-    "操作人",
-    "员工编号",
-    "动作",
-    "对象",
-    "对象标识",
-    "对象 ID",
-    "客户端 IP",
-    "请求方法",
-    "请求路径",
-    "请求 ID",
-    "User-Agent",
-    "失败原因",
-  ];
-  const escape = (v: unknown) => {
-    const s = v == null ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const rows = all.map((l) => [
-    formatDateTime(l.at),
-    l.status === "SUCCESS" ? "成功" : "失败",
-    l.actor?.name ?? (l.actorId === SYSTEM_USER_ID ? "系统" : l.actorId),
-    l.actor?.employeeNo ?? "",
-    l.action,
-    entityLabel(l.entity),
-    l.entityDisplay,
-    l.entityId,
-    l.ip ?? "",
-    l.method ?? "",
-    l.path ?? "",
-    l.requestId ?? "",
-    l.userAgent ?? "",
-    l.errorMessage ?? "",
-  ]);
-  const csv =
-    "\uFEFF" +
-    [headers, ...rows].map((r) => r.map(escape).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `操作日志_${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-  return all.length;
-}
-
 // 从搜索表单值组装查询串（表格请求与 CSV 导出共用）
 function buildQuery(
   values: Record<string, unknown>,
@@ -254,6 +175,7 @@ const SORTABLE_COLUMNS = new Set(["at", "action", "entity"]);
 export default function OperationLogsPage() {
   const actionRef = useRef<ActionType>(undefined);
   const formRef = useRef<ProFormInstance>(undefined);
+  const sortRef = useRef<{ sortBy?: string; sortOrder?: "asc" | "desc" }>({});
   const { isMobile } = useResponsive();
   const { message: msgApi } = AntdApp.useApp();
   const [drawerId, setDrawerId] = useState<string | null>(null);
@@ -562,26 +484,16 @@ export default function OperationLogsPage() {
                 const qs = buildQuery(
                   { ...values, from: toIso(range[0]), to: toIso(range[1]) },
                   1,
-                  EXPORT_PAGE_SIZE,
+                  20,
+                  sortRef.current,
                 );
-                const n = await exportLogsToCsv(
-                  qs,
-                  (m) => msgApi.error(m),
-                  (done, total) => {
-                    msgApi.loading({
-                      content: `正在导出… ${Math.min(done, total)}/${Math.min(total, EXPORT_MAX_ROWS)}`,
-                      key: "oplog-export",
-                      duration: 0,
-                    });
-                  },
+                qs.delete("page");
+                qs.delete("pageSize");
+                await downloadExcel(
+                  `/api/operation-logs/export?${qs}`,
+                  "操作日志.xlsx",
                 );
-                if (n > 0) {
-                  msgApi.success(
-                    n >= EXPORT_MAX_ROWS
-                      ? `已导出前 ${n} 行(达到单次上限)`
-                      : `已导出 ${n} 行`,
-                  );
-                }
+                msgApi.success("已开始下载，请稍候");
               } catch (e) {
                 msgApi.error((e as Error).message);
               } finally {
@@ -590,7 +502,7 @@ export default function OperationLogsPage() {
               }
             }}
           >
-            导出 CSV
+            导出 Excel
           </Button>
         }
       />
@@ -628,16 +540,18 @@ export default function OperationLogsPage() {
           const sortEntry = Object.entries(sort ?? {}).find(
             ([k, v]) => v && SORTABLE_COLUMNS.has(k),
           );
+          const currentSort: { sortBy?: string; sortOrder?: "asc" | "desc" } = sortEntry
+            ? {
+                sortBy: sortEntry[0],
+                sortOrder: sortEntry[1] === "ascend" ? "asc" : "desc",
+              }
+            : {};
+          sortRef.current = currentSort;
           const qs = buildQuery(
             params as Record<string, unknown>,
             Number(params.current ?? 1),
             Number(params.pageSize ?? 20),
-            sortEntry
-              ? {
-                  sortBy: sortEntry[0],
-                  sortOrder: sortEntry[1] === "ascend" ? "asc" : "desc",
-                }
-              : undefined,
+            currentSort,
           );
           const res = await fetch(`/api/operation-logs?${qs}`, {
             credentials: "include",

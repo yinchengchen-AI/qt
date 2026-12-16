@@ -2,6 +2,24 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.28.2(2026-12-16)操作日志 Excel 导出重做
+
+操作日志导出改为服务端同步生成 Excel，沿用当前筛选与排序，并补充字段级变更明细。**DB schema / migrations: 新增 `20261216_operation_log_export_permission`，仅更新 ADMIN 角色的 `Role.permissions` JSON，无表结构变化**。
+
+### 变更
+
+- **feat(operation-log)**: 新增 `GET /api/operation-logs/export`，服务端生成 xlsx；复用全局导出上限，默认 5000 行、硬上限 10000 行。
+- **feat(operation-log)**: 导出 18 列，覆盖时间、结果、操作人、对象、请求审计信息、失败原因、变更字段数、变更字段列表及变更前后 JSON。
+- **refactor(operation-log)**: 页面改用「导出 Excel」单次下载，保留当前筛选与排序，移除浏览器端自动翻页 CSV 和 1000 行限制。
+- **feat(permissions)**: ADMIN 默认权限及现有数据库角色增加 `OPERATION_LOG EXPORT`。
+- **test**: 新增路由级 Excel 解析测试，覆盖筛选与排序参数、导出上限、完整列内容和无权限 403。
+
+### 验证
+
+- `npm run typecheck`、`npm run lint`、`npm run build`: PASS。
+- 操作日志相关 9 个测试、权限相关 16 个测试 PASS；数据库迁移已应用并确认 ADMIN 权限包含 `EXPORT`。
+- 完整 `npm test` 为 1195 / 1197 通过；2 个失败仍为既有证书任务在本地缺少 `CertificateExpiryNotice` 表，本次未修改证书逻辑或相关数据库结构。
+
 ## v0.28.1(2026-12-07)部门启用筛选修复
 
 修复从员工管理进入部门管理后切换“含停用 / 仅启用”触发前端 500 错误页的问题，并修正布尔查询参数解析，确保“仅启用”真正排除停用部门。**DB schema / migrations: 无变化**。

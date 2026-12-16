@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.28.1-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.28.2-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.28.1**(2026-12-07)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.28.2**(2026-12-16)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-12-07 — 修复部门启用筛选的缓存类型冲突与布尔参数解析 -->
+<!-- 最近更新于 2026-12-16 — 操作日志改为服务端 Excel 导出并补充字段级变更明细 -->
 
 ---
 
@@ -397,6 +397,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.28.2(2026-12-16)操作日志 Excel 导出重做
+
+操作日志改为服务端同步导出 Excel，保留当前筛选与排序，默认上限 5000 行；新增请求审计信息、变更字段列表及变更前后 JSON。ADMIN 增加操作日志导出权限，包含仅更新角色权限 JSON 的数据库迁移，无表结构变化。
 
 ### v0.28.1(2026-12-07)部门启用筛选修复
 

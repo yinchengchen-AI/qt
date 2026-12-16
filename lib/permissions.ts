@@ -57,7 +57,8 @@ const R_EXPORT: Action[] = ["READ", "EXPORT"];
 export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
   ADMIN: Object.values(RESOURCE).map((resource) =>
     resource === RESOURCE.STATISTICS || resource === RESOURCE.CUSTOMER || resource === RESOURCE.CONTRACT ||
-    resource === RESOURCE.INVOICE || resource === RESOURCE.PAYMENT || resource === RESOURCE.RECONCILIATION
+    resource === RESOURCE.INVOICE || resource === RESOURCE.PAYMENT || resource === RESOURCE.RECONCILIATION ||
+    resource === RESOURCE.OPERATION_LOG
       ? { resource, actions: [...CRUD, ACTION.EXPORT] }
       : { resource, actions: CRUD }
   ),
