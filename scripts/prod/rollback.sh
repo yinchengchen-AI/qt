@@ -29,8 +29,6 @@ usage() {
 --to <sha>    : 回滚到指定 commit/tag.
 --list        : 列出最近 10 个回滚候选.
 --skip-smoke  : 跳过 smoke test (紧急回滚用).
-
-(v0.17+: 无 --docker。qt-app:latest 镜像 DEPRECATED;建议维持 native, 或用 `docker build -t qt-app:latest .` 应急 — 不推荐)
 USAGE
 }
 

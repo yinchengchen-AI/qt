@@ -1,43 +1,11 @@
-# qt-biz 生产 compose (v0.17+: qt-app 块 DEPRECATED)
-#
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~ DEPRECATED ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# `app:` 块 (qt-app:latest) 已弃用: 生产跑 native systemd
-# (`ops/qt-app.service`, 由 `systemctl restart qt-app.service` 管)。
-# `docker compose up -d` 当前只会启 postgres + minio 两个 active 服务。
-#
-# 如果真的需要 docker qt-app 应急回退 (强烈不推荐, native 已足够稳):
-#   1. git checkout <commit>
-#   2. docker build -t qt-app:latest .
-#   3. 反注释下面 `app:` 块, 然后 docker compose up -d app
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# qt-biz 生产基础设施编排：PostgreSQL + MinIO；应用由 native systemd 托管。
 #
 # 日常用法: set -a; . /opt/qt/.env; set +a
 #       export POSTGRES_SUPER_PASSWORD=$(echo "$MIGRATION_DATABASE_URL" | sed -E "s|.*://qitai:([^@]+)@.*|\1|")
 #       export MINIO_ROOT_USER="$MINIO_ACCESS_KEY"
 #       export MINIO_ROOT_PASSWORD="$MINIO_SECRET_KEY"
-#       docker compose -f docker-compose.prod.yml up -d
+#       docker compose -f docker-compose.prod.yml up -d postgres minio
 services:
-  # DEPRECATED (v0.17+): app 块已弃用; 反注释 + `docker build -t qt-app:latest .` 才能用.
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        # 登录页版本 chip;deploy.sh 传入 <version>+<short-sha>
-        APP_VERSION: ${APP_VERSION:-unknown}
-    image: qt-app:latest
-    container_name: qt-app
-    restart: unless-stopped
-    # host 网络:容器内 127.0.0.1 即宿主机 127.0.0.1 — .env 里的
-    # DATABASE_URL/MINIO_ENDPOINT(127.0.0.1:5432/9000)零改动可用,
-    # 无 bridge NAT 开销,cron/nginx 地址全部不变。
-    network_mode: host
-    env_file: .env
-    environment:
-      # 灰度时可用 APP_PORT=3001 起第二个实例与 native/旧容器并行
-      PORT: ${APP_PORT:-3000}
-      HOSTNAME: 127.0.0.1
-
   postgres:
     image: postgres:16-alpine
     container_name: qt-postgres

@@ -40,8 +40,8 @@ export type ContractReopenReason = (typeof REOPEN_REASONS)[number];
  * 注: 宽限期自动强关 (tryAutoCloseOnOverdue) 已移除, 重开后不会再被自动强关;
  *   合同只会在"到期 + 开票回款双 100% 足额"时由 tryAutoClose 自动完结.
  *
- * 数据修复批量脚本另见:
- *   scripts/migrate/contract-fake-close-recovery.ts
+ * 历史批量假完结合一事故见 `docs/history/postmortem/contract-fake-close-recovery.md`；
+ * 当前单合同恢复统一走本服务。
  */
 export async function reopenContract(
   user: SessionUser,

@@ -37,8 +37,7 @@ const appVersion = computeAppVersion();
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  // standalone: 输出自包含的 .next/standalone(server.js + 按 trace 裁剪的 node_modules),
-  // 供 Docker 镜像使用;对现有 native systemd 部署无副作用(多一份产物目录而已)。
+  // standalone: 保留自包含构建产物用于独立打包；当前 native systemd 使用 `next start`。
   output: 'standalone',
   // Pin the workspace root so Next.js/Turbopack stops inferring it from
   // stray lockfiles in ancestor directories.
@@ -100,8 +99,7 @@ const nextConfig = {
     ];
   },
   typescript: {
-    // 跳过 Docker 构建中的类型检查（编译已完成）
-    // 类型检查在 CI/开发中独立运行
+    // 类型检查在 CI/开发中独立运行，生产构建不重复执行
     ignoreBuildErrors: true,
   },
   experimental: {

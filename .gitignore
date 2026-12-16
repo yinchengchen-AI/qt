@@ -129,7 +129,7 @@ docs/db-schema-snapshot.sql
 # AI agent 状态目录(本地,oh-my-claudecode 运行时状态,类似 .harness/)
 .omo/
 
-# 一键 native 备份 (switch-to-native.sh 生成;rollback-to-docker.sh 应急用)
+# 历史 native 切换备份 (保留忽略已有备份文件)
 docker-compose.prod.yml.bak-pre-native
 
 # Codex project-level MCP config (local creds)

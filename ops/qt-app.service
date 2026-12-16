@@ -10,7 +10,6 @@
 #   - 单机部署, root 跑减少权限踩坑
 #   - /opt/qt 全部是 root:root 600/755, 用 qt 用户需先 chown (额外步骤)
 #   - systemd 启 next start 不需要 pnpm, 跳 pnpm 减少调用链
-#   - 镜像以 qt 编译后切 production 直接 node 启动, 路径一致
 
 [Unit]
 Description=qt-biz Next.js application

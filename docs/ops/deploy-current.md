@@ -17,7 +17,7 @@
 | **server 上日常部署** (进 ssh 后) | `cd /opt/qt && sudo -E ./scripts/prod/deploy.sh` |
 | 紧急回滚到上一版 | `bash /opt/qt/scripts/prod/rollback.sh` |
 | 查看可回滚的候选 commit | `bash /opt/qt/scripts/prod/rollback.sh --list` |
-| 回滚到指定版本 | `bash /opt/qt/scripts/prod/rollback.sh --to v0.13.6` |
+| 回滚到指定版本 | `bash /opt/qt/scripts/prod/rollback.sh --to <sha>` |
 | 看部署日志 | `tail -f /var/log/qt-deploy.log` |
 | 看应用日志 | `journalctl -u qt-app -f` |
 | 看 cron 自检日志 | `tail -f /var/log/qt-cron.log` |
@@ -36,11 +36,11 @@
      - npm ci (仅当 lockfile/patches/prisma/schema 变了)
      - npx prisma generate (总是跑)
      - npx next build (.next/cache 跨部署持久 → Turbopack 增量复用, 秒级到 2min)
-7. docker compose up -d postgres minio             (基础设施兜底)
+7. docker compose up -d postgres minio             (仅 PG/MinIO 基础设施)
 8. npx prisma migrate deploy                       (native, 走 MIGRATION_DATABASE_URL)
 9. npx tsx scripts/release/publish.ts              (失败不阻断)
-10. systemctl restart qt-app.service              (替换 docker "compose up -d app")
-    + 磁盘清理 (image prune + qt-app 留 1 版做应急 docker 兜底 + builder cache 4GB 上限)
+10. systemctl restart qt-app.service              (重启 native 应用)
+    + 磁盘清理 (image prune + builder cache 4GB 上限)
     + smoke_test                                    (login/dashboard/api/customers 三个 URL)
     + cron 健康检查                                   (/etc/cron.d/qt-jobs 含 source .env + run-all 自检)
 ```
@@ -82,50 +82,19 @@ DEPLOY_HOST=116.62.160.24 ./scripts/prod/remote-deploy.sh --dry-run  # 覆盖环
 
 ## 四、回滚
 
-回滚通过 `scripts/prod/rollback.sh`; 两条路径:
+回滚通过 `scripts/prod/rollback.sh` 完成:
 
 ```bash
-# Native 回滚 (默认; .next/cache 增量, 秒级到 1-2min)
+# Native 回滚 (.next/cache 增量, 秒级到 1-2min)
 bash /opt/qt/scripts/prod/rollback.sh                          # 默认到 HEAD~1
-bash /opt/qt/scripts/prod/rollback.sh --to v0.15.0              # 任意 commit / tag
+bash /opt/qt/scripts/prod/rollback.sh --to <sha>                # 任意 commit / tag
 bash /opt/qt/scripts/prod/rollback.sh --list                    # 看最近 10 个候选
 bash /opt/qt/scripts/prod/rollback.sh --to <sha> --skip-smoke  # 紧急回滚 (跳过 smoke)
-
-# Docker 应急 (systemd 整个炸了或 native 起不来)
-# DEPRECATED: bash /opt/qt/scripts/prod/rollback.sh --docker  -- 已移除 (qt-app:latest 镜像清掉)
 ```
 
 **Native 机制**: `git checkout <target>` + 条件 npm ci + `prisma generate` + 增量 `next build` + `systemctl restart qt-app`。  
 不跑 `prisma migrate deploy` (DB schema 永远 forward; code 可以向后)。  
 回滚前自动创建 `.rollback-<old-sha>` 备份分支, 出问题可 `bash scripts/prod/rollback.sh --to .rollback-<sha>` 滚回去。
-
-**~~Docker 应急~~ 已失效**: v0.17 起 `qt-app` 镜像与容器已清除, `docker compose up -d app` 无镜像可起; 应急路径只有 `rollback.sh --to <sha>` 或手工 `docker build -t qt-app:latest .`(根目录 `Dockerfile` 仍保留, 仅作历史参考)。
-
-## 四点五、首次切 native (从 docker qt-app 迁过来)
-
-一次性的脚本,只跑一次,之后日常 deploy 走 deploy.sh:
-
-```bash
-ssh -i ~/Downloads/QT.pem root@<host>
-cd /opt/qt
-sudo bash scripts/prod/switch-to-native.sh
-```
-
-`switch-to-native.sh` 做的事:
-1. 备份 `docker-compose.prod.yml` → `docker-compose.prod.yml.bak-pre-native`
-2. 用 awk 注释掉 `app:` 块 (pg / minio 块保留), `docker compose up -d` 后续不会再启 qt-app 容器
-3. `systemctl daemon-reload && systemctl enable --now qt-app.service`
-4. 等 native 在 3000 端口起来 (最多 15s)
-5. 跑 smoke test (`login=200` / `dashboard=307` / `api/customers=401`)
-6. 提示 (DEPRECATED): 当时 docker qt-app 容器被停, 镜像 (`qt-app:latest`) 留做应急
-   v0.17 起 qt-app:latest 已删, 不再保留 docker fallback; switch-to-native.sh 不可重跑
-
-**前置要求**:
-- 当前 server `/etc/systemd/system/qt-app.service` 已装 (v0.7 起 ops 仓里就有 unit 文件, 上一次跑该是 2026-07-29)
-- 第一次切会跑一次完整 native build (`.next` 是 2026-07-29 残留, schema 已变), 预估 2-3min
-- 之后 `.next/cache` 持久 → 增量秒级
-
-历史 docker qt-app 镜像 (`qt-app:v0.15.0`, `qt-app:latest`) 都已删除 (v0.17 DEPRECATED)。
 
 ## 五、preflight 提前拦截的事故
 
@@ -148,8 +117,7 @@ sudo bash scripts/prod/switch-to-native.sh
 | 路径 | 用途 |
 |---|---|
 | `/opt/qt/.env` | 数据库/MinIO/NextAuth secret (gitignore, 手工维护) |
-| `/opt/qt/docker-compose.prod.yml` | PG + MinIO 编排 (app 服务已被 switch-to-native 注释掉, 备份在 .bak-pre-native) |
-| `/opt/qt/Dockerfile` | **(DEPRECATED)** 应急 docker 镜像源 — deploy.sh/rollback 都不调用, 仅留作历史参考 / 应急 `docker build -t qt-app:latest .` |
+| `/opt/qt/docker-compose.prod.yml` | 仅 PG + MinIO 基础设施编排 |
 | `/etc/systemd/system/qt-app.service` | 主路径 (来自 ops/qt-app.service), 启 native next start |
 | `/etc/cron.d/qt-jobs` | 5 个定时任务 (run-all/healthcheck/backup/audit/cert-check) |
 | `/etc/nginx/conf.d/qt-biz.conf` | 上游 127.0.0.1:3000 反代 + 502 fallback |

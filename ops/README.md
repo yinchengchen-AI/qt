@@ -19,9 +19,7 @@
 - 日常部署:`cd /opt/qt && sudo -E ./scripts/prod/deploy.sh` —— 内部是 git pull → native build(`.next/cache` 增量)→ `compose up -d postgres minio` → `prisma migrate deploy` → `release:publish` → `systemctl restart qt-app.service` → smoke + cron 自检。
 - 回滚:`bash /opt/qt/scripts/prod/rollback.sh`(默认 HEAD~1,`--to <sha|tag>` 指定,`--list` 看候选,自动建 `.rollback-<sha>` 备份分支)。
 - 宿主机 nginx 不动,上游仍是 `127.0.0.1:3000`;cron 的 curl 目标也不变。
-- 应用日志:`journalctl -u qt-app -f`(`docker logs -f qt-app` 是 v0.15.x 及更早的旧写法,已失效)。
-
-> **Dockerfile / `docker-compose.prod.yml` 的 `app:` 块已 DEPRECATED(v0.17+)**:qt-app 镜像与容器已清除,脚本不再调用,只作应急回退参考。
+- 应用日志:`journalctl -u qt-app -f`。
 
 ## 安装步骤 (Aliyun ECS 单主机, 用户 `qt`, 工作目录 `/opt/qt`)
 
