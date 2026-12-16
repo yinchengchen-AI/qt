@@ -9,7 +9,7 @@ import {
   isAllowedMimeType,
   extFromMime,
   slugFilename
-} from "../server/storage/minio";
+} from "@/server/storage/minio";
 
 describe("isAllowedMimeType", () => {
   it("accepts whitelisted MIME types", () => {
