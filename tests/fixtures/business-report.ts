@@ -1,5 +1,5 @@
 import type { AnalysisReport } from "@/lib/types/business-report";
-import type { BusinessReportData } from "@/server/services/business-report-data";
+import type { BusinessReportData } from "@/server/services/statistics/business-report-data";
 import type { AgingResult } from "@/server/services/statistics";
 
 export const overviewFixture = {

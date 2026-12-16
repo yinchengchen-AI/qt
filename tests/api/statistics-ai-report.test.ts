@@ -3,8 +3,8 @@ import { ApiError } from "@/server/http/api";
 import type { SessionUser } from "@/lib/types/session";
 import { ERROR_CODES } from "@/lib/types/errors";
 import { GET } from "@/app/api/statistics/ai-report/route";
-import { collectAnnualBusinessReportData, collectBusinessReportData } from "@/server/services/business-report-data";
-import { generateBusinessReport } from "@/server/services/ai-report-generation";
+import { collectAnnualBusinessReportData, collectBusinessReportData } from "@/server/services/statistics/business-report-data";
+import { generateBusinessReport } from "@/server/services/ai/report-generation";
 import { businessReportDataFixture as reportData, localReportFixture } from "@/tests/fixtures/business-report";
 
 const salesUser: SessionUser = {
@@ -29,12 +29,12 @@ vi.mock("@/server/auth/session", async (importOriginal) => {
   };
 });
 
-vi.mock("@/server/services/business-report-data", () => ({
+vi.mock("@/server/services/statistics/business-report-data", () => ({
   collectBusinessReportData: vi.fn(),
   collectAnnualBusinessReportData: vi.fn()
 }));
 
-vi.mock("@/server/services/ai-report-generation", () => ({
+vi.mock("@/server/services/ai/report-generation", () => ({
   generateBusinessReport: vi.fn()
 }));
 

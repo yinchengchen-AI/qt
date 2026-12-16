@@ -5,3 +5,4 @@ export * from "./reopen";
 export * from "./overview";
 export * from "./jobs";
 export * from "./operation-logs";
+export * from "./risk-trend-prediction";

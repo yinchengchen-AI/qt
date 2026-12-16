@@ -4,7 +4,7 @@ import { requireSession } from "@/server/auth/session";
 import {
   listDepartments,
   createDepartment,
-} from "@/server/services/department";
+} from "@/server/services/admin/department";
 import {
   departmentCreateSchema,
   departmentListQuerySchema,

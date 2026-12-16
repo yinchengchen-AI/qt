@@ -1,7 +1,7 @@
 // 风险趋势预测服务 (Phase 5 - 智能化增强)
 // 算法: 移动平均 + 线性回归
 // 安全: 纯函数，不触库
-import type { RiskLevel } from "./contract/risk-score";
+import type { RiskLevel } from "./risk-score";
 
 export type TrendPoint = {
   date: Date;

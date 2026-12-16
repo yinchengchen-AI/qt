@@ -130,7 +130,7 @@ vi.mock("@/server/audit", () => ({
   })
 }));
 
-import { updateRole, deleteRole } from "@/server/services/role";
+import { updateRole, deleteRole } from "@/server/services/admin/role";
 
 const adminUser: SessionUser = {
   id: "u-admin",

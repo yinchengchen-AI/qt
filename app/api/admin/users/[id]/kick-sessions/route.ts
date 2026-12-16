@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
 import { ok, err } from "@/server/http/api";
-import { kickUserSessions } from "@/server/services/user";
+import { kickUserSessions } from "@/server/services/admin/user";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 

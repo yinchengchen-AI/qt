@@ -24,7 +24,7 @@ vi.mock("@/server/db/prisma", () => ({
 
 vi.mock("@/server/audit", () => ({ audit: vi.fn(async () => ({})) }));
 
-import { createDict, updateDict, softDisableDict, reorder } from "@/server/services/dictionary";
+import { createDict, updateDict, softDisableDict, reorder } from "@/server/services/admin/dictionary";
 import type { SessionUser } from "@/lib/types/session";
 
 const ADMIN = { id: "u-admin", roleCode: "ADMIN" } as unknown as SessionUser;

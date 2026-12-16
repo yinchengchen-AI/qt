@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
-import { buildAiUsageWhere, listAiUsageLogs } from "@/server/services/ai-usage";
+import { buildAiUsageWhere, listAiUsageLogs } from "@/server/services/ai/usage";
 
 const FEATURE = "TEST_AI_USAGE";
 

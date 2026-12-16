@@ -1,4 +1,4 @@
-// 操作日志查询（仅 ADMIN）——薄壳，业务逻辑在 server/services/operation-log.ts
+// 操作日志查询（仅 ADMIN）——薄壳，业务逻辑在 server/services/admin/operation-log.ts
 // 支持过滤：entity / action / actorId / entityId / ip / status / keyword / 时间范围
 // 返回：基础字段 + 审计字段（userAgent / requestId / method / path / status / errorMessage）
 //     + actor 名字 / 是否系统用户 + entityLabel / entityHref / entityDisplay
@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { listOperationLogs } from "@/server/services/operation-log";
+import { listOperationLogs } from "@/server/services/admin/operation-log";
 
 const query = z.object({
   page: z.coerce.number().int().min(1).default(1),

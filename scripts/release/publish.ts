@@ -9,7 +9,7 @@
  *   1. 读 package.json version → "vX.Y.Z"
  *   2. 同 version 且未删除的 AppRelease 已存在 → skip(幂等,保护人工编辑)
  *   3. git log <上一个 release tag>..HEAD → 过滤发版噪音 commit
- *      → lib/git-format 生成 title/summary/content
+ *      → server/services/app-release/git-format 生成 title/summary/content
  *   4. 写 AppRelease(source=GIT_COMMITS,gitFrom/gitTo/gitCommitCount 补齐)+ audit
  *
  * 环境:
@@ -25,9 +25,13 @@ import {
   listReleaseTags,
   readPackageVersion,
   resolveGitRef
-} from "@/lib/git";
-import { formatReleaseContent } from "@/lib/git-format";
-import { filterReleaseNoise, planFromTag, shouldMarkImportant } from "@/lib/release-plan";
+} from "@/server/services/app-release/git";
+import { formatReleaseContent } from "@/server/services/app-release/git-format";
+import {
+  filterReleaseNoise,
+  planFromTag,
+  shouldMarkImportant
+} from "@/server/services/app-release/release-plan";
 import { audit } from "@/server/audit";
 
 /** 首个 release(仓库无 v* tag)时最多回看多少条 commit,避免把全量历史灌进更新日志 */

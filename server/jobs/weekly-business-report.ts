@@ -20,7 +20,7 @@ import type { SessionUser } from "@/lib/types/session";
 import type { DateRange } from "@/lib/shared/date-range";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import { emit } from "@/server/events/bus";
-import { generateBusinessReport } from "@/server/services/ai-report-generation";
+import { generateBusinessReport } from "@/server/services/ai/report-generation";
 import { ensureBucketAndCors, getBucket, getS3Client } from "@/server/storage/minio";
 import {
   getInvoiceAging,

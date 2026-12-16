@@ -5,7 +5,7 @@ import { ArrowLeftOutlined } from "@ant-design/icons";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { requireSession } from "@/server/auth/session";
-import { getAnnouncement } from "@/server/services/announcement";
+import { getAnnouncement } from "@/server/services/message/announcement";
 import { ROLE_LABEL } from "@/lib/shared/status";
 import { DateTimeCell } from "@/components/table-cells";
 import { AnnouncementReadReporter } from "@/components/notifications/announcement-read-reporter";

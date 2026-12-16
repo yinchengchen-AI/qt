@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "@/lib/types/session";
-import { collectAnnualBusinessReportData, collectBusinessReportData } from "@/server/services/business-report-data";
-import { buildBusinessReportPayload } from "@/server/services/ai-report-generation";
-import { getAnnualSummary } from "@/server/services/annual-summary";
+import { collectAnnualBusinessReportData, collectBusinessReportData } from "@/server/services/statistics/business-report-data";
+import { buildBusinessReportPayload } from "@/server/services/ai/report-generation";
+import { getAnnualSummary } from "@/server/services/statistics/annual-summary";
 import { annualSummaryFixture } from "@/tests/fixtures/annual-summary";
 import { getInvoiceAging, getOverview, getTimeSeries } from "@/server/services/statistics";
 import {
@@ -19,7 +19,7 @@ vi.mock("@/server/services/statistics", () => ({
   getTimeSeries: vi.fn()
 }));
 
-vi.mock("@/server/services/annual-summary", () => ({ getAnnualSummary: vi.fn() }));
+vi.mock("@/server/services/statistics/annual-summary", () => ({ getAnnualSummary: vi.fn() }));
 
 beforeEach(() => {
   vi.mocked(getOverview).mockResolvedValue(overviewFixture);

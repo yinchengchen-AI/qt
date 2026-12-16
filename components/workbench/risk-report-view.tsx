@@ -9,7 +9,7 @@ import { RiskTag } from "@/components/workbench/risk-drawer";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { useT } from "@/lib/shared/i18n";
 import type { ContractRiskDetail } from "@/server/services/contract/workbench";
-import type { ContractAiAnalysis } from "@/server/services/contract-ai";
+import type { ContractAiAnalysis } from "@/server/services/ai/contract-ai";
 import type { RiskLevel } from "@/server/services/contract/risk-score";
 
 // 图表库体积大 (~1MB), 报告区块可见时才加载 (抽屉/详情页按需)

@@ -2,12 +2,12 @@ import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getPdf } from "@/app/api/statistics/annual-summary/pdf/route";
 import { GET as getExcel } from "@/app/api/statistics/annual-summary/export/route";
-import { getAnnualSummary } from "@/server/services/annual-summary";
+import { getAnnualSummary } from "@/server/services/statistics/annual-summary";
 import {
   getAnnualContractDetails,
   getAnnualInvoiceDetails,
   getAnnualPaymentDetails
-} from "@/server/services/annual-summary-details";
+} from "@/server/services/statistics/annual-summary-details";
 import {
   ROLE_PERMISSIONS,
   _resetRuntimePermissionsForTests,
@@ -18,8 +18,8 @@ import { annualSummaryFixture } from "@/tests/fixtures/annual-summary";
 
 const holder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 vi.mock("@/server/auth/session", () => ({ requireSession: async () => holder.actor! }));
-vi.mock("@/server/services/annual-summary", () => ({ getAnnualSummary: vi.fn() }));
-vi.mock("@/server/services/annual-summary-details", () => ({
+vi.mock("@/server/services/statistics/annual-summary", () => ({ getAnnualSummary: vi.fn() }));
+vi.mock("@/server/services/statistics/annual-summary-details", () => ({
   getAnnualContractDetails: vi.fn(),
   getAnnualInvoiceDetails: vi.fn(),
   getAnnualPaymentDetails: vi.fn()

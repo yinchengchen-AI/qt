@@ -14,7 +14,7 @@ import { audit } from "@/server/audit";
 import { invalidateAuthCache } from "@/server/auth";
 import type { Prisma } from "@prisma/client";
 import type { EmployeeProfileUpdateInput } from "@/lib/validators/employee-profile";
-import { buildProfileUpdateData, decryptProfile, redactForAudit, linkAttachmentsToProfile, auditSafeValue } from "@/server/services/employee-profile";
+import { buildProfileUpdateData, decryptProfile, redactForAudit, linkAttachmentsToProfile, auditSafeValue } from "@/server/services/employee/profile";
 
 // OWASP 建议 ≥ 12;兼顾登录延迟
 const PASSWORD_SALT_ROUNDS = 12;

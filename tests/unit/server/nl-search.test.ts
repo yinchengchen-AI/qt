@@ -3,7 +3,7 @@
 //   2) buildNlPlan: 结构化条件命中时生成各类别 where + 回显; 无结构化条件返回 null
 //   3) 状态词不套用到发票/回款 (值域是合同状态); 残余关键词经 LIKE 转义
 import { describe, it, expect } from "vitest";
-import { extractResidualKeyword } from "@/server/services/natural-language-search";
+import { extractResidualKeyword } from "@/server/services/search/natural-language-search";
 import { buildNlPlan } from "@/server/services/search";
 
 describe("extractResidualKeyword 残余关键词提取", () => {

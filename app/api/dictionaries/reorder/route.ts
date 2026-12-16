@@ -1,7 +1,7 @@
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { reorder } from "@/server/services/dictionary";
+import { reorder } from "@/server/services/admin/dictionary";
 import { dictReorderSchema } from "@/lib/validators/dictionary";
 
 export async function POST(req: Request) {

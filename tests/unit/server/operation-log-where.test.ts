@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildOperationLogWhere,
   buildOperationLogOrderBy,
-} from "@/server/services/operation-log";
+} from "@/server/services/admin/operation-log";
 
 describe("buildOperationLogWhere", () => {
   it("空参数 -> 空 where", () => {

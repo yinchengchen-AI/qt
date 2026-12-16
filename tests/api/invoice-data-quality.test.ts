@@ -9,7 +9,7 @@ import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import {
   getInvoiceDataQualityIssues,
-} from "@/server/services/invoice-data-quality";
+} from "@/server/services/invoice/data-quality";
 import { createInvoice, invoiceAction } from "@/server/services/invoice";
 
 let dbReachable = false;

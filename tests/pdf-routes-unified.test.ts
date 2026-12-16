@@ -1,4 +1,4 @@
-// 5 个 PDF 打印路由(客户/合同/发票/回款/业绩排行)统一走 lib/print-html 模板 + pf* 格式化。
+// 5 个 PDF 打印路由(客户/合同/发票/回款/业绩排行)统一走 server/services/export/print-html 模板 + pf* 格式化。
 // 本文件钉死字段级约定, 防止后续加字段时又出现裸值 / 伪造占位行等不一致写法。
 // 约定: 可空文本一律 pfText (空 → "—"), 空列表一律 emptyText 占位。
 import { describe, expect, it } from "vitest";

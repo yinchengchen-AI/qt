@@ -1,7 +1,7 @@
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { getUser, updateUser, softDeleteUser } from "@/server/services/user";
+import { getUser, updateUser, softDeleteUser } from "@/server/services/admin/user";
 import { userUpdateSchema } from "@/lib/validators/user";
 
 export async function GET(

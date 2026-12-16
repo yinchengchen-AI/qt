@@ -12,15 +12,15 @@ import {
   identifyTrendPattern,
   predictFutureScore,
   type TrendPoint
-} from "@/server/services/risk-trend-prediction";
+} from "@/server/services/contract/risk-trend-prediction";
 import {
   parseNaturalLanguageQuery,
   toSearchParams
-} from "@/server/services/natural-language-search";
+} from "@/server/services/search/natural-language-search";
 import {
   analyzeWorkPattern,
   type UserBehavior
-} from "@/server/services/personalized-recommendations";
+} from "@/server/services/ai/personalized-recommendations";
 
 
 const DAY_MS = 86_400_000;

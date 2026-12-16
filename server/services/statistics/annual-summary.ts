@@ -9,7 +9,7 @@ import type { SessionUser } from "@/lib/types/session";
 import { calcGrowthRate } from "@/lib/statistics/ui";
 import type { AnnualSummaryData } from "@/lib/types/annual-summary";
 import { assertAnnualYear } from "@/lib/validators/annual-summary";
-import { getAnnualDimensions } from "@/server/services/annual-dimensions";
+import { getAnnualDimensions } from "@/server/services/statistics/annual-dimensions";
 import { getAnnualAgingAt, getOverview, getTimeSeries } from "@/server/services/statistics";
 
 const HISTORICAL_NOTE = "本报告基于当前业务记录回算；合同状态、负责人、客户区域、红冲/退款及数据质量标记取当前值，不是历史快照。";

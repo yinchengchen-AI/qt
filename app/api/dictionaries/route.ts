@@ -5,7 +5,7 @@ import { prisma } from "@/server/db/prisma";
 import { requireSession } from "@/server/auth/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
-import { listAll, createDict } from "@/server/services/dictionary";
+import { listAll, createDict } from "@/server/services/admin/dictionary";
 import {
   dictCreateSchema,
   dictListQuerySchema,

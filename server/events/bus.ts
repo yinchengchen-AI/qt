@@ -14,7 +14,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
 import { MESSAGE_TYPE } from "@/lib/types/enums";
 import { broadcastKick, broadcastNew, queueKickKick } from "@/server/notifications/hub";
-import { getDisabledMap } from "@/server/services/message-preference";
+import { getDisabledMap } from "@/server/services/message/preference";
 import { getBuilder } from "@/server/events/builder-registry";
 
 export type DomainEventType = (typeof MESSAGE_TYPE)[number];

@@ -2,14 +2,14 @@
 //
 // 职责: 把 Phase 4a 的结构化风险报告转成自然语言摘要 + 跟进话术。
 // 本文件只做 prompt 组装与输出解析, 网络调用/结果缓存/用量日志统一走
-// server/services/ai-client.ts (callAiChat)。
+// server/services/ai/client.ts (callAiChat)。
 // 安全 (spec §10): API key 只走 server/config/env.ts 服务端读取, 不落库不前端可见;
 //   错误信息永不携带 key; 出域数据最小化 — 只发报告字段 (合同号/客户名/金额/评分),
 //   不含联系人/电话/证件号等个人敏感字段。
 // 降级: 未配置 key → 503 (明确告知未配置, 不伪装本地生成)。
 import type { RiskReport } from "@/server/services/contract/risk-report";
 import { RISK_DIMENSION_LABELS } from "@/server/services/contract/risk-report";
-import { AI_FEATURE, callAiChat } from "@/server/services/ai-client";
+import { AI_FEATURE, callAiChat } from "@/server/services/ai/client";
 import { env } from "@/server/config/env";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
 

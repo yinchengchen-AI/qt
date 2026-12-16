@@ -8,7 +8,7 @@ import { requireSession } from "@/server/auth/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listInvoices } from "@/server/services/invoice";
-import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
+import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/server/services/export/excel";
 import {
   INVOICE_TYPE_MAP,
   TITLE_TYPE_MAP,

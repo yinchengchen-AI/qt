@@ -1,7 +1,7 @@
 // 合同开票状态派生工具:由已开票金额(invoiced)与合同总额(total)比较得出。
 // 服务端列表/详情/导出复用,前端列表/详情通过 import @/lib/contract/billing 复用。
 //
-// 语义(与 server/services/statistics.ts 中 getBillingStatus 一致):
+// 语义(与 server/services/statistics/index.ts 中 getBillingStatus 一致):
 //   - invoiced < TOLERANCE            → NOT_STARTED  未开票(0/微小正数/负净额均视为未开票)
 //   - invoiced == TOLERANCE           → IN_PROGRESS  开票中(0.01 元=DB 最小精度, 视为已开)
 //   - 0 < invoiced < total - 0.01   → IN_PROGRESS  开票中(0.01 元起算, DB 最小精度)

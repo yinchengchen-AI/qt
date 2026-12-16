@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
-import { getTrashList, restoreRecord } from "@/server/services/trash";
+import { getTrashList, restoreRecord } from "@/server/services/admin/trash";
 
 let dbReachable = false;
 let adminUser: SessionUser | null = null;

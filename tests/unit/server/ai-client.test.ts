@@ -61,7 +61,7 @@ import {
   computeCacheKey,
   estimateCostUsd,
   normalizePayload
-} from "@/server/services/ai-client";
+} from "@/server/services/ai/client";
 
 function mockFetchOnce(status: number, body: unknown) {
   const fn = vi.fn().mockResolvedValue(

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { ok, err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
-import { getInvoiceDataQualityIssues } from "@/server/services/invoice-data-quality";
+import { getInvoiceDataQualityIssues } from "@/server/services/invoice/data-quality";
 
 const query = z.object({
   issueCode: z.string().optional(),

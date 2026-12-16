@@ -117,7 +117,7 @@ export async function getContractOverview(
     })
   ]);
 
-  // 总数(与 server/services/statistics.ts:18-30 语义一致):
+  // 总数(与 server/services/statistics/index.ts:18-30 语义一致):
   //   invoicedAmount = sum(Invoice.amount)  where status IN (ISSUED,RED_FLUSHED)  (红冲对 +A/−A 净 0)
   //   paidAmount     = sum(Payment.amount)  where status IN (CONFIRMED,RECONCILED)
   // 累加走 Prisma.Decimal 再转 number, 避免 JS number 浮点漂移 (与项目金额口径一致)
@@ -203,5 +203,5 @@ export async function getContractOverview(
  *   - 不能存在未删除的子发票 / 回款 / 附件
  *   - 事务内写 deletedAt + audit log
  *
- * 隔离级别 + P2034 重试由 lib/soft-delete.ts 统一提供.
+ * 隔离级别 + P2034 重试由 server/services/soft-delete.ts 统一提供.
  */

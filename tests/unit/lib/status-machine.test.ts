@@ -1,9 +1,9 @@
-// lib/status-machine.ts 竞态保护单元测试
+// server/services/status-machine.ts 竞态保护单元测试
 // 覆盖: runTransitionInTx 在 UPDATE 的 WHERE 中带源状态,
 //       并发导致 P2025 时映射为 SKIPPED(自动迁移) 或 mismatch 错误(手动迁移).
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
-import { runTransitionInTx, SkipTransition } from "@/lib/status-machine";
+import { runTransitionInTx, SkipTransition } from "@/server/services/status-machine";
 import { ERROR_CODES } from "@/lib/types/errors";
 import type { Prisma as PrismaNS } from "@prisma/client";
 

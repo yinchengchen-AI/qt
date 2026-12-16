@@ -10,7 +10,7 @@ import { assertRecordWritable, parseStatusList } from "@/server/auth/ownership";
 import { calcTaxBreakdown } from "@/lib/shared/money";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice/amounts";
-import { resolveAttachmentSnapshots } from "@/lib/attachment-snapshot";
+import { resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
 
 export async function listInvoices(
   user: SessionUser,
@@ -314,6 +314,6 @@ export async function updateInvoice(user: SessionUser, id: string, input: Invoic
 }
 
 // 状态机：submit / issue / reject / void / red-flush
-// 主体改走 lib/status-machine.ts:runTransitionInTx, 复杂副作用(自动建 PLANNED Payment / 自动退款)
+// 主体改走 server/services/status-machine.ts:runTransitionInTx, 复杂副作用(自动建 PLANNED Payment / 自动退款)
 // 在 transition 之后在同一个 tx 内执行. 5 个 arm 的状态迁移分别传 from / to, 状态不匹配保留原
 // ENTITY_IMMUTABLE 403 错误码(同原代码).

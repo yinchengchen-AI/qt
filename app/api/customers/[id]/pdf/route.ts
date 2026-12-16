@@ -11,7 +11,7 @@ import {
   getCustomerOverview,
 } from "@/server/services/customer";
 import { prisma } from "@/server/db/prisma";
-import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
+import { renderPrintHtml, type PrintDoc } from "@/server/services/export/print-html";
 import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
 import { CONTRACT_STATUS_MAP, INVOICE_STATUS_MAP, PAYMENT_STATUS_MAP } from "@/lib/shared/enum-maps";
 import {

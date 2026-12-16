@@ -2,7 +2,7 @@ import { z } from "zod";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { ok, err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
-import { listPreferences, updatePreferences } from "@/server/services/message-preference";
+import { listPreferences, updatePreferences } from "@/server/services/message/preference";
 
 const body = z.object({
   preferences: z

@@ -7,11 +7,11 @@ import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import { ApiError } from "@/server/http/api";
 
-import { listEmployeeEducations, createEmployeeEducation } from "@/server/services/employee-education";
-import { listEmployeeWorkExperiences, createEmployeeWorkExperience } from "@/server/services/employee-work-experience";
-import { listEmployeeCertificates, createEmployeeCertificate } from "@/server/services/employee-certificate";
-import { listEmployeeSkills, createEmployeeSkill } from "@/server/services/employee-skill";
-import { listEmployeeEmergencyContacts, createEmployeeEmergencyContact } from "@/server/services/employee-emergency-contact";
+import { listEmployeeEducations, createEmployeeEducation } from "@/server/services/employee/education";
+import { listEmployeeWorkExperiences, createEmployeeWorkExperience } from "@/server/services/employee/work-experience";
+import { listEmployeeCertificates, createEmployeeCertificate } from "@/server/services/employee/certificate";
+import { listEmployeeSkills, createEmployeeSkill } from "@/server/services/employee/skill";
+import { listEmployeeEmergencyContacts, createEmployeeEmergencyContact } from "@/server/services/employee/emergency-contact";
 
 let dbReachable = false;
 let profileId: string | null = null;

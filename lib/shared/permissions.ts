@@ -8,7 +8,7 @@
 //       3) 类型安全: 给 RESOURCE / ACTION 提供穷尽的枚举与默认值
 //   - server/auth/index.ts 的 session callback 每次请求把 DB 当前权限灌进下面的 runtimeCache,
 //     requirePermission(roleCode, ...) 先查 cache, 再兜底查 ROLE_PERMISSIONS.
-//   - 修改某个角色的权限后, server/services/role.ts#updateRole 会:
+//   - 修改某个角色的权限后, server/services/admin/role.ts#updateRole 会:
 //       a) bump 所有该角色用户的 User.roleVersion (让客户端感知 epoch 变化)
 //       b) invalidateAuthCache(uid) 清掉该用户 2s 内的 userCache (下一请求重读 DB)
 //       c) setRuntimePermissions(roleCode, newPerms) 立即让本进程其他用户拿到新权限
@@ -131,7 +131,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
 //
 // 写入时机:
 //   - server/auth/index.ts session callback 每次请求把当前 DB Role.permissions 灌进来
-//   - server/services/role.ts#updateRole 写入新权限时同步覆盖本进程缓存
+//   - server/services/admin/role.ts#updateRole 写入新权限时同步覆盖本进程缓存
 //
 // 失效策略:
 //   - updateRole 后, 同一用户下一请求的 session callback 会再次拉 DB, 自然刷新

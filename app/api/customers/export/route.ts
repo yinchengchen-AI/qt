@@ -11,7 +11,7 @@ import { requireSession } from "@/server/auth/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listCustomers } from "@/server/services/customer";
-import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
+import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/server/services/export/excel";
 import { prisma } from "@/server/db/prisma";
 import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
 import { formatDateTime } from "@/lib/shared/format";

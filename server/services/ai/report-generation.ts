@@ -3,8 +3,8 @@ import { ApiError } from "@/server/http/api";
 import { env } from "@/server/config/env";
 import type { AnalysisReport } from "@/lib/types/business-report";
 import { ERROR_CODES } from "@/lib/types/errors";
-import { AI_FEATURE, callAiChat } from "@/server/services/ai-client";
-import type { BusinessReportData } from "@/server/services/business-report-data";
+import { AI_FEATURE, callAiChat } from "@/server/services/ai/client";
+import type { BusinessReportData } from "@/server/services/statistics/business-report-data";
 
 export type GenerateReportOptions = {
   userId: string;

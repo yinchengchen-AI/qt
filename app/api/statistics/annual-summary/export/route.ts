@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { err } from "@/server/http/api";
 import { exportFileTimestamp } from "@/lib/shared/date-range";
-import { attachmentHeader, exportMaxRows } from "@/lib/excel";
+import { attachmentHeader, exportMaxRows } from "@/server/services/export/excel";
 import { requirePermission } from "@/server/auth/permissions";
 import { ACTION, RESOURCE } from "@/lib/shared/permissions";
 import { runWithRequestContext } from "@/server/http/request-context";
@@ -13,12 +13,12 @@ import type {
   AnnualSummaryData
 } from "@/lib/types/annual-summary";
 import { annualSummaryQuerySchema } from "@/lib/validators/annual-summary";
-import { getAnnualSummary } from "@/server/services/annual-summary";
+import { getAnnualSummary } from "@/server/services/statistics/annual-summary";
 import {
   getAnnualContractDetails,
   getAnnualInvoiceDetails,
   getAnnualPaymentDetails
-} from "@/server/services/annual-summary-details";
+} from "@/server/services/statistics/annual-summary-details";
 
 type Cell = string | number | Date | null;
 type Row = Record<string, Cell> & { __kind?: "total" | "note" };

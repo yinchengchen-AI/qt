@@ -12,7 +12,7 @@ import {
   getAnnouncement,
   listAnnouncements,
   softDeleteAnnouncement
-} from "@/server/services/announcement";
+} from "@/server/services/message/announcement";
 
 let dbReachable = false;
 let adminUser: SessionUser | null = null;
@@ -107,7 +107,7 @@ describe("公告跨角色可见性", () => {
   }));
 });
 
-// 公告按发文主体管理: 同一角色内非发布人不能改/删他人公告 (见 server/services/announcement.ts 护栏)
+// 公告按发文主体管理: 同一角色内非发布人不能改/删他人公告 (见 server/services/message/announcement.ts 护栏)
 describe("公告改删归属", () => {
   const guard2 = (fn: () => Promise<void>) => async () => {
     if (!dbReachable || !adminUser || !opsUser || !otherOpsUser) return;
@@ -122,7 +122,7 @@ describe("公告改删归属", () => {
     });
     createdAnnouncementIds.push(a.id);
 
-    const { updateAnnouncement } = await import("@/server/services/announcement");
+    const { updateAnnouncement } = await import("@/server/services/message/announcement");
     await expect(
       updateAnnouncement(otherOpsUser!, a.id, { title: "hijacked" })
     ).rejects.toMatchObject({ status: 403 });
@@ -147,7 +147,7 @@ describe("公告改删归属", () => {
     });
     createdAnnouncementIds.push(a.id);
 
-    const { updateAnnouncement } = await import("@/server/services/announcement");
+    const { updateAnnouncement } = await import("@/server/services/message/announcement");
     const updated = await updateAnnouncement(adminUser!, a.id, { title: "by admin" });
     expect(updated.title).toBe("by admin");
   }));

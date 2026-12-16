@@ -2,7 +2,7 @@ import { z } from "zod";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { ok, err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
-import { getTrashList, restoreRecord } from "@/server/services/trash";
+import { getTrashList, restoreRecord } from "@/server/services/admin/trash";
 
 // GET /api/admin/trash — 列出所有软删除记录
 export async function GET() {

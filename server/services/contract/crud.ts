@@ -13,8 +13,8 @@ import { Prisma } from "@prisma/client";
 import { calcTaxBreakdown } from "@/lib/shared/money";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { INVOICE_LIMIT_COUNTED_STATUSES, INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
-import { resolveAttachmentSnapshots } from "@/lib/attachment-snapshot";
-import { softDelete } from "@/lib/soft-delete";
+import { resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
+import { softDelete } from "@/server/services/soft-delete";
 import { audit } from "@/server/audit";
 import { tryAutoPublish } from "./status";
 
@@ -90,7 +90,7 @@ export async function listContracts(
   ]);
 
   // 批量聚合每张合同的已开票(含 RED_FLUSHED, 红冲对净 0)与已回款(Payment.status IN CONFIRMED,RECONCILED)
-  // 避免 N+1;与 server/services/statistics.ts:18-30 语义一致
+  // 避免 N+1;与 server/services/statistics/index.ts:18-30 语义一致
   // occupiedAgg 是 R-08 额度占用口径(INVOICE_LIMIT_COUNTED_STATUSES, 含 DRAFT/PENDING_FINANCE),
   // 供开票新建页前端提示"剩余可开票额度", 与服务端 createInvoice 的 R-08 校验口径一致;
   // invoicedAmount 只是展示口径(ISSUED+RED_FLUSHED), 两者不可混用

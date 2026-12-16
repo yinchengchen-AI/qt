@@ -5,7 +5,7 @@ import {
   getDepartment,
   updateDepartment,
   deleteDepartment,
-} from "@/server/services/department";
+} from "@/server/services/admin/department";
 import { departmentUpdateSchema } from "@/lib/validators/department";
 
 export async function GET(

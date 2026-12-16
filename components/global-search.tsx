@@ -21,7 +21,7 @@ import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text } = Typography;
 
-// 与 server/services/search.ts 的出参结构镜像 (客户端不 import server 文件)
+// 与 server/services/search/index.ts 的出参结构镜像 (客户端不 import server 文件)
 type Group<T> = { total: number; items: T[] };
 type SearchData = {
   q: string;
@@ -29,7 +29,7 @@ type SearchData = {
   contracts: Group<{ id: string; contractNo: string; title: string; customerName: string; status: string }>;
   invoices: Group<{ id: string; invoiceNo: string; customerName: string; amount: string; status: string }>;
   payments: Group<{ id: string; paymentNo: string; customerName: string; amount: string; status: string }>;
-  // 自然语言结构化条件的回显 (server/services/search.ts buildNlPlan)
+  // 自然语言结构化条件的回显 (server/services/search/index.ts buildNlPlan)
   nl?: {
     timeLabel?: string;
     amountLabel?: string;

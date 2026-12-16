@@ -1,7 +1,7 @@
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { listRoles, createRole } from "@/server/services/role";
+import { listRoles, createRole } from "@/server/services/admin/role";
 import { roleCreateSchema, roleListQuerySchema } from "@/lib/validators/role";
 
 export async function GET(req: Request) {

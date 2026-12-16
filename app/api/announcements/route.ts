@@ -5,7 +5,7 @@ import { requireSession } from "@/server/auth/session";
 import {
   listAnnouncements,
   createAnnouncement,
-} from "@/server/services/announcement";
+} from "@/server/services/message/announcement";
 import { announcementCreateSchema } from "@/lib/validators/announcement";
 
 const listQuery = z.object({

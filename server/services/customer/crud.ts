@@ -12,7 +12,7 @@ import { rlsTransaction } from "@/server/db/rls";
 
 import {assertRecordWritable, ownerEq, parseStatusList} from "@/server/auth/ownership";
 import { buildRegionWhere } from "@/lib/shared/region";
-import { softDelete } from "@/lib/soft-delete";
+import { softDelete } from "@/server/services/soft-delete";
 
 export async function listCustomers(
   user: SessionUser,

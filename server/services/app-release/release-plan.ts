@@ -1,6 +1,6 @@
 // 自动发布更新日志的"规划"纯函数(供 scripts/release/publish.ts 使用)
 //
-// 与 lib/git-format.ts 的分工:
+// 与 server/services/app-release/git-format.ts 的分工:
 //   - git-format 负责"commits → title/summary/content 文案";
 //   - 这里负责发布决策:哪些 commit 不该进更新日志、从哪个 tag 起算、是否标记重要。
 // 全部是无 IO 纯函数,方便单测。

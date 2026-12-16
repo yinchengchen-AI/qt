@@ -1,7 +1,7 @@
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { moveDepartment } from "@/server/services/department";
+import { moveDepartment } from "@/server/services/admin/department";
 import { departmentMoveSchema } from "@/lib/validators/department";
 
 export async function POST(

@@ -10,7 +10,7 @@ import { nextBusinessNo } from "@/server/db/sequence";
 import { audit } from "@/server/audit";
 
 import {assertRecordWritable} from "@/server/auth/ownership";
-import { runTransitionInTx } from "@/lib/status-machine";
+import { runTransitionInTx } from "@/server/services/status-machine";
 import { flushPendingKicks } from "@/server/notifications/hub";
 import { refundPaymentInTx } from "@/server/services/payment";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";

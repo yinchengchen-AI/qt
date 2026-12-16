@@ -10,7 +10,7 @@ import { Prisma } from "@prisma/client";
 import type { Prisma as PrismaNS } from "@prisma/client";
 import { emit, listAdminUserIds } from "@/server/events/bus";
 import { assertRecordWritable, ownerViaContract, parseStatusList } from "@/server/auth/ownership";
-import { runTransitionInTx } from "@/lib/status-machine";
+import { runTransitionInTx } from "@/server/services/status-machine";
 import { flushPendingKicks } from "@/server/notifications/hub";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
@@ -254,7 +254,7 @@ export async function createPayment(
 }
 
 // 在事务内将一笔 Payment 从 CONFIRMED/RECONCILED 退到 REFUNDED,
-// 统一走 lib/status-machine.ts 状态机框架。
+// 统一走 server/services/status-machine.ts 状态机框架。
 // 供 paymentAction.refund 与 invoiceAction(void/red-flush) 复用。
 export async function refundPaymentInTx(
   tx: PrismaNS.TransactionClient,
@@ -288,7 +288,7 @@ export async function refundPaymentInTx(
 }
 
 // 状态机：confirm / reconcile / refund / cancel
-// 主体改走 lib/status-machine.ts:runTransitionInTx, 4 个 arm 共用 mismatchError 覆写
+// 主体改走 server/services/status-machine.ts:runTransitionInTx, 4 个 arm 共用 mismatchError 覆写
 // ENTITY_IMMUTABLE 403, 角色校验 (FINANCE/ADMIN) 留在 caller.
 export async function paymentAction(user: SessionUser, id: string, input: PaymentActionInput): Promise<Record<string, unknown>> {
   // 权限按动作分流: cancel 只需 CREATE (SALES/EXPERT 有, 修复其无法取消自己登记的 PLANNED),

@@ -21,7 +21,7 @@ vi.mock("@/server/db/prisma", () => ({
   }
 }));
 
-import { analyzeContractRisk, parseAiJson } from "@/server/services/contract-ai";
+import { analyzeContractRisk, parseAiJson } from "@/server/services/ai/contract-ai";
 import type { RiskReport } from "@/server/services/contract/risk-report";
 
 const REPORT: RiskReport = {
@@ -144,7 +144,7 @@ describe("analyzeContractRisk", () => {
   it("无 DEEPSEEK_API_KEY → 503 明确降级", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "");
     vi.resetModules();
-    const mod = await import("@/server/services/contract-ai");
+    const mod = await import("@/server/services/ai/contract-ai");
     await expect(mod.analyzeContractRisk(REPORT, CONTEXT)).rejects.toMatchObject({ status: 503, message: expect.stringContaining("未配置") });
   });
 });

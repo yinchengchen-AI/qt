@@ -20,9 +20,9 @@ import {
   generateBusinessReport,
   generateLLMReport,
   generateLocalSummary
-} from "@/server/services/ai-report-generation";
+} from "@/server/services/ai/report-generation";
 import { annualSummaryFixture } from "@/tests/fixtures/annual-summary";
-import type { BusinessReportData } from "@/server/services/business-report-data";
+import type { BusinessReportData } from "@/server/services/statistics/business-report-data";
 import {
   businessReportDataFixture as fixture,
   reportOptions as options
@@ -104,7 +104,7 @@ describe("AI 经营报告", () => {
   it("无 Key 时底层抛 503, 对外服务返回 LOCAL", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "");
     vi.resetModules();
-    const mod = await import("@/server/services/ai-report-generation");
+    const mod = await import("@/server/services/ai/report-generation");
     await expect(mod.generateLLMReport(fixture, options)).rejects.toMatchObject({ status: 503 });
     await expect(mod.generateBusinessReport(fixture, options)).resolves.toMatchObject({ source: "LOCAL" });
   });

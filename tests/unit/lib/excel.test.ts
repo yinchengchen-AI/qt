@@ -1,9 +1,9 @@
 // 锁住 exportToXlsx 的签名 + 实际产出有效的 xlsx
-// 注: lib/excel.ts 返回的是 Node 20+ 的 Buffer<ArrayBufferLike>,
+// 注: server/services/export/excel.ts 返回的是 Node 20+ 的 Buffer<ArrayBufferLike>,
 // exceljs 仍按老 Buffer 类型标注; runtime 无差别, 测试里加个 cast
 import { describe, it, expect } from "vitest";
 import ExcelJS from "exceljs";
-import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
+import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/server/services/export/excel";
 
 // exceljs 期望老 Buffer 类型, 而 exportToXlsx 返回的是 Buffer<ArrayBufferLike>
 // 二者 runtime 等价, 这里 cast 一下

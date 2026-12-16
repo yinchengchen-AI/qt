@@ -3,7 +3,7 @@
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { getOperationLogMeta } from "@/server/services/operation-log";
+import { getOperationLogMeta } from "@/server/services/admin/operation-log";
 
 export async function GET(req: Request) {
   return runWithRequestContext(req, async () => {

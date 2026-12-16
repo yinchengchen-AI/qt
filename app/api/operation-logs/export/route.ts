@@ -5,7 +5,7 @@ import { err } from "@/server/http/api";
 import { exportFileTimestamp } from "@/lib/shared/date-range";
 import { attachmentHeader,
   exportMaxRows,
-  exportToXlsx } from "@/lib/excel";
+  exportToXlsx } from "@/server/services/export/excel";
 import { formatDateTime } from "@/lib/shared/format";
 import { fieldLabel } from "@/lib/operation-log/format";
 import { ACTION,
@@ -13,7 +13,7 @@ import { ACTION,
 } from "@/lib/shared/permissions";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { listOperationLogs } from "@/server/services/operation-log";
+import { listOperationLogs } from "@/server/services/admin/operation-log";
 
 const query = z.object({
   entity: z.string().optional(),

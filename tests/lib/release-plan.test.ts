@@ -1,18 +1,18 @@
-// lib/release-plan.ts 单元测试
+// server/services/app-release/release-plan.ts 单元测试
 //
 // 覆盖:
 //   - isReleaseNoise / filterReleaseNoise 过滤发版噪音 commit
 //   - shouldMarkImportant 的 breaking (!) 判定
 //   - planFromTag 的 tag 区间选择(当前版本已打 tag / 未打 tag / 无 tag)
 import { describe, it, expect } from "vitest";
-import { parseCommitSubject, categoryForType } from "@/lib/git";
-import type { GitCommit } from "@/lib/git";
+import { parseCommitSubject, categoryForType } from "@/server/services/app-release/git";
+import type { GitCommit } from "@/server/services/app-release/git";
 import {
   isReleaseNoise,
   filterReleaseNoise,
   shouldMarkImportant,
   planFromTag
-} from "@/lib/release-plan";
+} from "@/server/services/app-release/release-plan";
 
 function mkCommit(subject: string): GitCommit {
   const parsed = parseCommitSubject(subject);

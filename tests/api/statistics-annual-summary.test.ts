@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/statistics/annual-summary/route";
-import { getAnnualSummary } from "@/server/services/annual-summary";
+import { getAnnualSummary } from "@/server/services/statistics/annual-summary";
 import type { SessionUser } from "@/lib/types/session";
 
 const holder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
@@ -14,7 +14,7 @@ vi.mock("@/server/auth/session", () => ({
     return holder.actor;
   }
 }));
-vi.mock("@/server/services/annual-summary", () => ({ getAnnualSummary: vi.fn() }));
+vi.mock("@/server/services/statistics/annual-summary", () => ({ getAnnualSummary: vi.fn() }));
 
 const sales = { id: "sales", name: "销售", employeeNo: "S001", email: "sales@example.com", roleCode: "SALES", permissions: [] } as SessionUser;
 

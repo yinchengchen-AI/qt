@@ -8,7 +8,7 @@ import { requireSession } from "@/server/auth/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listPayments } from "@/server/services/payment";
-import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
+import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/server/services/export/excel";
 import { METHOD_MAP, PAYMENT_STATUS_MAP } from "@/lib/shared/enum-maps";
 import { formatDateTime } from "@/lib/shared/format";
 

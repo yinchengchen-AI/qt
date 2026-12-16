@@ -2,7 +2,7 @@ import { ok, err, ApiError } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
 import { getContractRisk } from "@/server/services/contract/workbench";
-import { analyzeContractRisk } from "@/server/services/contract-ai";
+import { analyzeContractRisk } from "@/server/services/ai/contract-ai";
 import type { RiskReport } from "@/server/services/contract/risk-report";
 import { ERROR_CODES } from "@/lib/types/errors";
 

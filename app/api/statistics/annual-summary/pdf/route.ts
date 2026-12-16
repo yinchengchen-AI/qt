@@ -2,7 +2,7 @@ import { err } from "@/server/http/api";
 import { formatDateTime } from "@/lib/shared/format";
 import { requirePermission } from "@/server/auth/permissions";
 import { ACTION, RESOURCE } from "@/lib/shared/permissions";
-import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
+import { renderPrintHtml, type PrintDoc } from "@/server/services/export/print-html";
 import { pfAmount, pfDate } from "@/lib/shared/print-format";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
@@ -12,7 +12,7 @@ import type {
   AnnualRegionRow
 } from "@/lib/types/annual-summary";
 import { annualSummaryQuerySchema } from "@/lib/validators/annual-summary";
-import { getAnnualSummary } from "@/server/services/annual-summary";
+import { getAnnualSummary } from "@/server/services/statistics/annual-summary";
 
 type TableRow = Record<string, string | number>;
 type MetricRow = { contractCount: number; contractAmount: number; invoiceAmount: number; paymentAmount: number };

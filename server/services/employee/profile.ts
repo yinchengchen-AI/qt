@@ -9,7 +9,7 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
-import { assertNotSelfAndNotLastAdmin } from "@/server/services/user";
+import { assertNotSelfAndNotLastAdmin } from "@/server/services/admin/user";
 import { invalidateAuthCache } from "@/server/auth";
 import { audit } from "@/server/audit";
 import { encrypt, decrypt } from "@/server/auth/encryption";
@@ -227,11 +227,11 @@ export async function updateEmployeeProfile(
 // PR3: 全量档案读写 (含 5 张子表 + 头像 + 409 并发检测)
 // ============================================================================
 
-import { listEmployeeEducations } from "./employee-education";
-import { listEmployeeWorkExperiences } from "./employee-work-experience";
-import { listEmployeeCertificates } from "./employee-certificate";
-import { listEmployeeSkills } from "./employee-skill";
-import { listEmployeeEmergencyContacts } from "./employee-emergency-contact";
+import { listEmployeeEducations } from "./education";
+import { listEmployeeWorkExperiences } from "./work-experience";
+import { listEmployeeCertificates } from "./certificate";
+import { listEmployeeSkills } from "./skill";
+import { listEmployeeEmergencyContacts } from "./emergency-contact";
 import type { FullEmployeeProfileDto } from "@/lib/types/employee-profile";
 
 export async function getUserFullProfile(actor: SessionUser, userId: string): Promise<FullEmployeeProfileDto | null> {

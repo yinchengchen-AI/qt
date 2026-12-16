@@ -36,8 +36,8 @@ const aiHolder = vi.hoisted(() => ({
   error: null as Error | null,
   lastOpts: undefined as { userId?: string; force?: boolean } | undefined
 }));
-vi.mock("@/server/services/contract-ai", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/server/services/contract-ai")>();
+vi.mock("@/server/services/ai/contract-ai", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/services/ai/contract-ai")>();
   return {
     ...mod,
     analyzeContractRisk: async (_report: unknown, _context: unknown, opts?: { userId?: string; force?: boolean }) => {

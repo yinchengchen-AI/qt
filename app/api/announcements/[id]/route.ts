@@ -5,7 +5,7 @@ import {
   getAnnouncement,
   updateAnnouncement,
   softDeleteAnnouncement,
-} from "@/server/services/announcement";
+} from "@/server/services/message/announcement";
 import { announcementUpdateSchema } from "@/lib/validators/announcement";
 
 export async function GET(

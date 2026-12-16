@@ -144,12 +144,12 @@ vi.mock("@/server/config/env", async (importOriginal) => {
 });
 
 import { runWeeklyBusinessReport, buildWeeklyReportXlsx } from "@/server/jobs/weekly-business-report";
-import { generateBusinessReport } from "@/server/services/ai-report-generation";
+import { generateBusinessReport } from "@/server/services/ai/report-generation";
 import { isoWeekKey } from "@/server/jobs/contract-renewal-remind";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import { localReportFixture } from "@/tests/fixtures/business-report";
 
-vi.mock("@/server/services/ai-report-generation", () => ({
+vi.mock("@/server/services/ai/report-generation", () => ({
   generateBusinessReport: vi.fn()
 }));
 

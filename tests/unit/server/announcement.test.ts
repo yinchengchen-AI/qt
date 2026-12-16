@@ -120,7 +120,7 @@ import {
   createAnnouncement,
   updateAnnouncement,
   softDeleteAnnouncement
-} from "@/server/services/announcement";
+} from "@/server/services/message/announcement";
 
 const makeUser = (roleCode: SessionUser["roleCode"], id = "u-1"): SessionUser => ({
   id,

@@ -2,7 +2,7 @@ import { err, ok } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
 import { annualSummaryQuerySchema } from "@/lib/validators/annual-summary";
-import { getAnnualSummary } from "@/server/services/annual-summary";
+import { getAnnualSummary } from "@/server/services/statistics/annual-summary";
 
 export async function GET(req: Request) {
   return runWithRequestContext(req, async () => {

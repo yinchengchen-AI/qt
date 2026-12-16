@@ -10,7 +10,7 @@ import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
 import { listAdminUserIds } from "@/server/events/bus";
-import { runTransition, runTransitionInTx, SkipTransition } from "@/lib/status-machine";
+import { runTransition, runTransitionInTx, SkipTransition } from "@/server/services/status-machine";
 import { flushPendingKicks } from "@/server/notifications/hub";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";

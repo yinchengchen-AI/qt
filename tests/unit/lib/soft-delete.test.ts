@@ -1,4 +1,4 @@
-// 软删统一入口 (lib/soft-delete.ts) 单元测试
+// 软删统一入口 (server/services/soft-delete.ts) 单元测试
 //
 // 用 vi.mock 拦截 prisma.$transaction + audit, 不依赖真实 DB.
 // 重点覆盖:
@@ -64,7 +64,7 @@ type MockTx = {
 };
 const asTx = (tx: unknown): MockTx => tx as MockTx;
 
-import { softDelete } from "@/lib/soft-delete";
+import { softDelete } from "@/server/services/soft-delete";
 
 const adminUser = { id: "u-admin", employeeNo: "A", name: "A", email: "a@x", roleCode: "ADMIN" as const, permissions: [] };
 

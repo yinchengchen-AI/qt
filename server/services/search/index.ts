@@ -10,7 +10,7 @@ import {
   parseNaturalLanguageQuery,
   extractResidualKeyword,
   toSearchParams
-} from "@/server/services/natural-language-search";
+} from "@/server/services/search/natural-language-search";
 
 const GROUP_TAKE = 5;
 // 短于 2 字符不查库: 单字符在中文场景几乎无区分度, 且 ILIKE 全表扫代价高

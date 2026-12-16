@@ -18,8 +18,8 @@ import type { SessionUser } from "@/lib/types/session";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
 
-import { getEmployeeProfile, getUserFullProfile, updateEmployeeProfile } from "@/server/services/employee-profile";
-import { listEmployeeEducations } from "@/server/services/employee-education";
+import { getEmployeeProfile, getUserFullProfile, updateEmployeeProfile } from "@/server/services/employee/profile";
+import { listEmployeeEducations } from "@/server/services/employee/education";
 import { canReadAttachment, getAttachmentForRead } from "@/server/storage/presign";
 import { GET as getExpiringCertificates } from "@/app/api/certificates/expiring/route";
 import { GET as getWithProfile } from "@/app/api/users/[id]/with-profile/route";

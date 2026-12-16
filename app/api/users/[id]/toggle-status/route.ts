@@ -1,7 +1,7 @@
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { toggleStatus } from "@/server/services/user";
+import { toggleStatus } from "@/server/services/admin/user";
 import { userToggleStatusSchema } from "@/lib/validators/user";
 
 export async function POST(

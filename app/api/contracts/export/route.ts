@@ -9,7 +9,7 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listContracts } from "@/server/services/contract";
 import { contractListQuerySchema } from "@/lib/validators/contract";
 import { formatRegion } from "@/lib/shared/region";
-import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
+import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/server/services/export/excel";
 import { prisma } from "@/server/db/prisma";
 import {
   serviceTypeLabel,

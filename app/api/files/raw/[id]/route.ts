@@ -17,7 +17,7 @@ import {
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { ensureBucketAndCors, getS3Client } from "@/server/storage/minio";
 import { Readable } from "node:stream";
-import { attachmentHeader } from "@/lib/excel";
+import { attachmentHeader } from "@/server/services/export/excel";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { audit } from "@/server/audit";
 

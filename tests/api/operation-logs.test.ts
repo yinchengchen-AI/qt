@@ -18,7 +18,7 @@ import {
   listOperationLogs,
   getOperationLogMeta,
   getOperationLogDetail,
-} from "@/server/services/operation-log";
+} from "@/server/services/admin/operation-log";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import { ApiError } from "@/server/http/api";
 import type { SessionUser } from "@/lib/types/session";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
+import { renderPrintHtml, type PrintDoc } from "@/server/services/export/print-html";
 
 const baseDoc: PrintDoc = {
   title: "合同 - HT001",
@@ -12,7 +12,7 @@ const baseDoc: PrintDoc = {
   ],
 };
 
-describe("lib/print-html 统一 PDF 打印模板", () => {
+describe("server/services/export/print-html 统一 PDF 打印模板", () => {
   it("渲染品牌 header: LOGO + 系统名 + 标题 + 副标题 + meta + 打印时间", () => {
     const html = renderPrintHtml(baseDoc);
     expect(html).toContain("brand-header");

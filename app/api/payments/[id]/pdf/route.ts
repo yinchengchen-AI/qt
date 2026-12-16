@@ -8,7 +8,7 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { getPayment } from "@/server/services/payment";
 import { prisma } from "@/server/db/prisma";
-import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
+import { renderPrintHtml, type PrintDoc } from "@/server/services/export/print-html";
 import {
   pfAmount,
   pfDate,

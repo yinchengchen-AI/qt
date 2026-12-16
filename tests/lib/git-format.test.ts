@@ -1,13 +1,13 @@
-﻿// lib/git.ts + lib/git-format.ts 单元测试
+﻿// server/services/app-release/git.ts + server/services/app-release/git-format.ts 单元测试
 //
 // 覆盖:
 //   - parseCommitSubject 各种 commit subject 格式
 //   - formatReleaseContent 按 category 分组、产出 title/summary/content
 //   - CATEGORY_MAP 把 commit type 翻成中文
 import { describe, it, expect } from "vitest";
-import { parseCommitSubject, categoryForType } from "@/lib/git";
-import { formatReleaseContent } from "@/lib/git-format";
-import type { GitCommit } from "@/lib/git";
+import { parseCommitSubject, categoryForType } from "@/server/services/app-release/git";
+import { formatReleaseContent } from "@/server/services/app-release/git-format";
+import type { GitCommit } from "@/server/services/app-release/git";
 
 const baseCommit: Omit<GitCommit, "type" | "scope" | "description" | "category"> = {
   sha: "x",

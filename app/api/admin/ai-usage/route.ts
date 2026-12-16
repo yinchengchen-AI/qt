@@ -1,11 +1,11 @@
-// AI 用量统计查询 (仅 ADMIN) —— 薄壳, 业务逻辑在 server/services/ai-usage.ts
+// AI 用量统计查询 (仅 ADMIN) —— 薄壳, 业务逻辑在 server/services/ai/usage.ts
 // 支持过滤: feature / userKeyword(姓名/工号) / status / cacheHit / 时间范围
 // 返回: 分页 list + summary 汇总 (总调用 / 缓存命中率 / token 合计 / 估算成本 / 失败数 / 平均耗时)
 import { z } from "zod";
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { listAiUsageLogs } from "@/server/services/ai-usage";
+import { listAiUsageLogs } from "@/server/services/ai/usage";
 
 const query = z.object({
   page: z.coerce.number().int().min(1).default(1),

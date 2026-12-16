@@ -11,7 +11,7 @@ import {
   getTimeSeries,
   type AgingResult
 } from "@/server/services/statistics";
-import { getAnnualSummary } from "@/server/services/annual-summary";
+import { getAnnualSummary } from "@/server/services/statistics/annual-summary";
 
 export type AnnualAiPayload = {
   year: number;

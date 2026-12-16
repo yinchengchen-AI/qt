@@ -1,7 +1,7 @@
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { getUserFullProfile, updateUserFullProfile } from "@/server/services/employee-profile";
+import { getUserFullProfile, updateUserFullProfile } from "@/server/services/employee/profile";
 import { userWithProfileUpdateSchema } from "@/lib/validators/user";
 
 export async function GET(

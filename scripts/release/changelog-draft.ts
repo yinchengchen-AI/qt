@@ -9,7 +9,7 @@
  *
  * 行为:
  *   1. 取区间内 commits,过滤 chore(release)/docs(release) 噪音(与 release:publish 同口径,
- *      复用 lib/release-plan#filterReleaseNoise)
+ *      复用 server/services/app-release/release-plan#filterReleaseNoise)
  *   2. 检测 prisma/migrations / prisma/schema.prisma 在区间内的改动 → 预填 "DB schema" 行
  *   3. 按 conventional type 中文分节,打印 CHANGELOG.md 风格草稿到 stdout(不落盘)
  *
@@ -22,8 +22,8 @@ import {
   readPackageVersion,
   resolveGitRef,
   type GitCommit
-} from "@/lib/git";
-import { filterReleaseNoise } from "@/lib/release-plan";
+} from "@/server/services/app-release/git";
+import { filterReleaseNoise } from "@/server/services/app-release/release-plan";
 
 type Bump = "patch" | "minor" | "major";
 

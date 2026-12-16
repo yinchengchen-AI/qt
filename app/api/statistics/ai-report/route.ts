@@ -4,11 +4,11 @@ import { resolveStatsRange } from "@/lib/shared/date-range";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
 import { annualSummaryQuerySchema, assertAnnualYear } from "@/lib/validators/annual-summary";
-import { generateBusinessReport } from "@/server/services/ai-report-generation";
+import { generateBusinessReport } from "@/server/services/ai/report-generation";
 import {
   collectAnnualBusinessReportData,
   collectBusinessReportData
-} from "@/server/services/business-report-data";
+} from "@/server/services/statistics/business-report-data";
 
 const query = z.object({
   year: annualSummaryQuerySchema.shape.year,

@@ -12,7 +12,7 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { getInvoice } from "@/server/services/invoice";
 import { prisma } from "@/server/db/prisma";
-import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
+import { renderPrintHtml, type PrintDoc } from "@/server/services/export/print-html";
 import {
   pfAmount,
   pfDate,

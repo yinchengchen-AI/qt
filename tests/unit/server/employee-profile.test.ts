@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
-import { getEmployeeProfile, updateEmployeeProfile } from "@/server/services/employee-profile";
+import { getEmployeeProfile, updateEmployeeProfile } from "@/server/services/employee/profile";
 
 let dbReachable = false;
 let adminUser: { id: string; employeeNo: string; name: string; email: string } | null = null;
@@ -142,7 +142,7 @@ describe("EmployeeProfile service", () => {
 //   - updateUserFullProfile: 全删全插 5 张子表
 // DB 不可达时整组 skip
 
-import { getUserFullProfile, updateUserFullProfile } from "@/server/services/employee-profile";
+import { getUserFullProfile, updateUserFullProfile } from "@/server/services/employee/profile";
 import { ERROR_CODES } from "@/lib/types/errors";
 
 describe("getUserFullProfile (PR3)", () => {

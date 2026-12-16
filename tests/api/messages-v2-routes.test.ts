@@ -53,8 +53,8 @@ vi.mock("@/server/services/message", async (importOriginal) => {
   };
 });
 
-vi.mock("@/server/services/message-preference", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/server/services/message-preference")>();
+vi.mock("@/server/services/message/preference", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/services/message/preference")>();
   return {
     ...mod,
     listPreferences: async () => [

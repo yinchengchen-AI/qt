@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/operation-logs/export/route";
 import { _resetRuntimePermissionsForTests } from "@/lib/shared/permissions";
 import type { SessionUser } from "@/lib/types/session";
-import type { OperationLogPage } from "@/server/services/operation-log";
+import type { OperationLogPage } from "@/server/services/admin/operation-log";
 
 const listOperationLogsMock = vi.hoisted(() => vi.fn());
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
@@ -12,8 +12,8 @@ vi.mock("@/server/auth/session", () => ({
   requireSession: async (): Promise<SessionUser> => sessionHolder.actor!,
 }));
 
-vi.mock("@/server/services/operation-log", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/server/services/operation-log")>();
+vi.mock("@/server/services/admin/operation-log", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/services/admin/operation-log")>();
   return { ...actual, listOperationLogs: listOperationLogsMock };
 });
 

@@ -16,7 +16,7 @@ import {
   listAnnouncements,
   markAnnouncementRead,
   listAnnouncementReads
-} from "@/server/services/announcement";
+} from "@/server/services/message/announcement";
 
 let dbReachable = false;
 let adminUser: SessionUser | null = null;

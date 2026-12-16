@@ -5,7 +5,7 @@ import {
   getDict,
   updateDict,
   softDisableDict,
-} from "@/server/services/dictionary";
+} from "@/server/services/admin/dictionary";
 import { dictUpdateSchema } from "@/lib/validators/dictionary";
 
 export async function GET(

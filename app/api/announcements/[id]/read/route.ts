@@ -3,7 +3,7 @@
 import { runWithRequestContext } from "@/server/http/request-context";
 import { ok, err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
-import { markAnnouncementRead } from "@/server/services/announcement";
+import { markAnnouncementRead } from "@/server/services/message/announcement";
 
 export async function POST(
   req: Request,
