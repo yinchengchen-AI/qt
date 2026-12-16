@@ -3,11 +3,11 @@ import { useParams } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import { useSession } from "next-auth/react";
 import useSWR from "swr";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
-import { ErrorBox } from "@/components/callout";
-import { ProfileWizard } from "@/components/employee-profile/profile-wizard";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
+import { ErrorBox } from "@/components/ui/callout";
+import { ProfileWizard } from "@/app/(app)/admin/users/[id]/_components/profile-wizard";
 import type { FullEmployeeProfileDto } from "@/lib/types/employee-profile";
 
 export default function EditProfilePage() {

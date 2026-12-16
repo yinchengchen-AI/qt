@@ -3,8 +3,8 @@ import { ProForm, ProFormText, ProFormTreeSelect, ProFormDigit } from "@ant-desi
 import { App as AntdApp, Space, Typography } from "antd";
 import { useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard } from "@/components/form";
 
 const { Text } = Typography;

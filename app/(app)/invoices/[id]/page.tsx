@@ -8,12 +8,12 @@ import type { AttachmentSnapshot, Invoice as InvoiceEntity } from "@/lib/types/e
 import useSWR from "swr";
 import { useSession } from "next-auth/react";
 import { useState } from "react";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
-import { StatusTag } from "@/components/status-tag";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
+import { StatusTag } from "@/components/ui/status-tag";
 import { useActionCall } from "@/lib/client/use-action-call";
-import { CurrencyCell, DateTimeCell, PercentCell } from "@/components/table-cells";
+import { CurrencyCell, DateTimeCell, PercentCell } from "@/components/ui/table-cells";
 import { EditOutlined, FilePdfOutlined } from "@ant-design/icons";
 import { openPrintWindow } from "@/lib/client/print-client";
 import { AttachmentList } from "@/components/file/attachment-list";

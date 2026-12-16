@@ -1,8 +1,8 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Layout, Select, Space, message } from "antd";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { DICT_DOMAINS, DICT_META, categoriesInDomain } from "@/lib/dictionary/domain";
 import { DictCategorySider } from "./_components/DictCategorySider";

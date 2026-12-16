@@ -19,8 +19,8 @@ import { extractOptionLabel } from "@/lib/shared/extract-option-label";
 import { toIsoDateTime } from "@/lib/shared/format";
 import { proCustomRequest } from "@/lib/client/upload-client";
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar, AmountTaxFields } from "@/components/form";
 
 const { Text } = Typography;

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { Button, List, Space, Tag, Typography } from "antd";
 import { RightOutlined } from "@ant-design/icons";
-import { EmptyState } from "@/components/empty-state";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { TodoItem } from "@/server/services/contract/workbench";
 
 const { Text } = Typography;

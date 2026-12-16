@@ -6,10 +6,10 @@ import { App as AntdApp, Button, Tag, Modal, Space, Dropdown, Form, Input, Badge
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
-import { Page } from "@/components/page";
+import { Page } from "@/components/ui/page";
 import { useResponsive } from "@/lib/client/use-breakpoint";
-import { PageHeader } from "@/components/page-header";
-import { DateTimeCell } from "@/components/table-cells";
+import { PageHeader } from "@/components/ui/page-header";
+import { DateTimeCell } from "@/components/ui/table-cells";
 import { formatDateTime } from "@/lib/shared/format";
 type Role = { id: string; code: string; name: string };
 type User = {

@@ -4,8 +4,8 @@ import Link from "next/link";
 import useSWR from "swr";
 import { Button, Drawer, List, Space, Tag, Typography } from "antd";
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
-import { EmptyState } from "@/components/empty-state";
-import { RiskReportView } from "@/components/workbench/risk-report-view";
+import { EmptyState } from "@/components/ui/empty-state";
+import { RiskReportView } from "@/app/(app)/contracts/_components/risk-report-view";
 import type { ContractRisk, RiskLevel } from "@/server/services/contract/risk-score";
 
 const { Text } = Typography;

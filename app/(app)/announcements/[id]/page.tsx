@@ -2,13 +2,13 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { Button, Space, Tag, Typography } from "antd";
 import { ArrowLeftOutlined } from "@ant-design/icons";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { requireSession } from "@/server/auth/session";
 import { getAnnouncement } from "@/server/services/message/announcement";
 import { ROLE_LABEL } from "@/lib/shared/status";
-import { DateTimeCell } from "@/components/table-cells";
-import { AnnouncementReadReporter } from "@/components/notifications/announcement-read-reporter";
+import { DateTimeCell } from "@/components/ui/table-cells";
+import { AnnouncementReadReporter } from "@/app/(app)/announcements/[id]/_components/announcement-read-reporter";
 import { getT } from "@/lib/shared/i18n";
 
 const { Paragraph, Text } = Typography;

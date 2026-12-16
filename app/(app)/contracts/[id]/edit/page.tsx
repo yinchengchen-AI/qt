@@ -9,7 +9,7 @@ import {
   ProFormDatePicker
 } from "@ant-design/pro-components";
 import { App as AntdApp, Space, Typography } from "antd";
-import { StatusTag } from "@/components/status-tag";
+import { StatusTag } from "@/components/ui/status-tag";
 import { useSession } from "next-auth/react";
 import { useParams, useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
@@ -18,10 +18,10 @@ import { useDict, groupDictByLegacy } from "@/lib/client/dict-client";
 import { useContractTitleAutofill } from "@/lib/client/use-contract-title-autofill";
 import { toIsoDateTime } from "@/lib/shared/format";
 import { useUserName } from "@/lib/client/user-lookup";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar, AmountTaxFields } from "@/components/form";
-import { FormPageSkeleton } from "@/components/form-page-skeleton";
+import { FormPageSkeleton } from "@/components/ui/form-page-skeleton";
 import { proCustomRequest } from "@/lib/client/upload-client";
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
 import { AttachmentList, type AttachmentItem } from "@/components/file/attachment-list";

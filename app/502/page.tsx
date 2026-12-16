@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Button, Result, Space } from "antd";
-import { Page } from "@/components/page";
+import { Page } from "@/components/ui/page";
 
 export const metadata: Metadata = {
   title: "服务暂不可用 - 502 Bad Gateway",

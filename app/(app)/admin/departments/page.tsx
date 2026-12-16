@@ -4,9 +4,9 @@ import { App as AntdApp, Button, Space, Switch, Tag, Tree, Typography } from "an
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import useSWR from "swr";
-import { Page } from "@/components/page";
+import { Page } from "@/components/ui/page";
 import { useResponsive } from "@/lib/client/use-breakpoint";
-import { PageHeader } from "@/components/page-header";
+import { PageHeader } from "@/components/ui/page-header";
 
 const { Text } = Typography;
 

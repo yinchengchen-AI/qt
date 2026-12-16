@@ -34,12 +34,12 @@ import {
   DeleteFilled
 } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { useT } from "@/lib/shared/i18n";
 import { useResponsive } from "@/lib/client/use-breakpoint";
-import { DateTimeCell } from "@/components/table-cells";
-import { StatusTag } from "@/components/status-tag";
+import { DateTimeCell } from "@/components/ui/table-cells";
+import { StatusTag } from "@/components/ui/status-tag";
 import { buildMessageLinkHref } from "@/lib/message/link";
 import { getStatusOptions } from "@/lib/shared/status";
 

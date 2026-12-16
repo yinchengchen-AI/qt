@@ -5,12 +5,12 @@ import { SaveOutlined } from "@ant-design/icons";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { ErrorBox } from "@/components/callout";
-import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { ErrorBox } from "@/components/ui/callout";
+import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
 import { useGoBack } from "@/lib/client/navigation";
-import { PermissionMatrix, type Permission } from "@/components/admin/permission-matrix";
+import { PermissionMatrix, type Permission } from "@/app/(app)/admin/roles/_components/permission-matrix";
 
 const { Text } = Typography;
 

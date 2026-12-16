@@ -13,8 +13,8 @@ import { toIsoDateTime, formatCurrency } from "@/lib/shared/format";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar } from "@/components/form";
 
 const { Text } = Typography;

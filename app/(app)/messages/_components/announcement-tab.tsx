@@ -38,7 +38,7 @@ import {
 } from "@ant-design/pro-components";
 import { FormCard, FormSection, FormGrid } from "@/components/form";
 import { ROLE_LABEL } from "@/lib/shared/status";
-import { DateTimeCell } from "@/components/table-cells";
+import { DateTimeCell } from "@/components/ui/table-cells";
 import { formatDate } from "@/lib/shared/format";
 import { useT } from "@/lib/shared/i18n";
 import { useResponsive } from "@/lib/client/use-breakpoint";

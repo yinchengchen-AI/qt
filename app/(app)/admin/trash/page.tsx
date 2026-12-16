@@ -26,10 +26,10 @@ import {
   Typography
 } from "antd";
 import { ReloadOutlined, SearchOutlined, UndoOutlined } from "@ant-design/icons";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { useResponsive } from "@/lib/client/use-breakpoint";
-import { DateTimeCell } from "@/components/table-cells";
+import { DateTimeCell } from "@/components/ui/table-cells";
 import { useT } from "@/lib/shared/i18n";
 
 const { Text } = Typography;

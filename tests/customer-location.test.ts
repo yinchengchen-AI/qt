@@ -130,7 +130,7 @@ describe("渲染 4 处全部拼接 district (省 / 市 / 区)", () => {
 
 describe("表单 4 级: onChange 写 district, 编辑预填走 4 级", () => {
   // 新建/编辑页已抽成 CustomerForm 组件, 表单行为集中在组件内
-  const formSrc = () => read("components/customers/customer-form.tsx");
+  const formSrc = () => read("app/(app)/customers/_components/customer-form.tsx");
 
   it("CustomerForm onChange 写 district / town, 并把级联名 join 到 address 自动填充", () => {
     const src = formSrc();

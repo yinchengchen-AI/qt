@@ -5,12 +5,12 @@ import { CheckCircleOutlined, EditOutlined, IdcardOutlined, MailOutlined, PhoneO
 import { useParams, useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard } from "@/components/form";
-import { DepartmentTreeSelect } from "@/components/admin/department-tree-select";
-import { FormPageSkeleton } from "@/components/form-page-skeleton";
-import { ErrorBox } from "@/components/callout";
+import { DepartmentTreeSelect } from "@/app/(app)/admin/users/_components/department-tree-select";
+import { FormPageSkeleton } from "@/components/ui/form-page-skeleton";
+import { ErrorBox } from "@/components/ui/callout";
 
 const { Text } = Typography;
 

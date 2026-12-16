@@ -5,14 +5,14 @@ import { DownloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useRef } from "react";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { StatusTag } from "@/components/status-tag";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatusTag } from "@/components/ui/status-tag";
 import { useStatusValueEnum } from "@/lib/client/use-status-enum";
 import { makeListRequest } from "@/lib/client/use-list-request";
 import { useDict } from "@/lib/client/dict-client";
 import { downloadExcel } from "@/lib/client/excel-client";
-import { CurrencyCell, DateTimeCell } from "@/components/table-cells";
+import { CurrencyCell, DateTimeCell } from "@/components/ui/table-cells";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 
 type Row = {

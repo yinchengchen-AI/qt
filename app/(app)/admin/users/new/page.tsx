@@ -6,10 +6,10 @@ import { copyToClipboard } from "@/lib/client/copy";
 import { useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard } from "@/components/form";
-import { DepartmentTreeSelect } from "@/components/admin/department-tree-select";
+import { DepartmentTreeSelect } from "@/app/(app)/admin/users/_components/department-tree-select";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text } = Typography;

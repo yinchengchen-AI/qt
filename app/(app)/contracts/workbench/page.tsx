@@ -11,15 +11,15 @@ import {
   WarningOutlined
 } from "@ant-design/icons";
 import { ProTable } from "@ant-design/pro-components";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { StatGrid } from "@/components/stat-grid";
-import { StatusTag } from "@/components/status-tag";
-import { WorkbenchTodoList } from "@/components/workbench/workbench-todo-list";
-import { ExpiryBadge } from "@/components/workbench/expiry-badge";
-import { RiskDrawer, RiskTag } from "@/components/workbench/risk-drawer";
-import { RenewalModal } from "@/components/workbench/renewal-modal";
-import { DateCell, CurrencyCell } from "@/components/table-cells";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatGrid } from "@/components/ui/stat-grid";
+import { StatusTag } from "@/components/ui/status-tag";
+import { WorkbenchTodoList } from "@/app/(app)/contracts/workbench/_components/workbench-todo-list";
+import { ExpiryBadge } from "@/app/(app)/contracts/workbench/_components/expiry-badge";
+import { RiskDrawer, RiskTag } from "@/app/(app)/contracts/_components/risk-drawer";
+import { RenewalModal } from "@/app/(app)/contracts/workbench/_components/renewal-modal";
+import { DateCell, CurrencyCell } from "@/components/ui/table-cells";
 import { makeListRequest } from "@/lib/client/use-list-request";
 import { useStatusValueEnum } from "@/lib/client/use-status-enum";
 import { useResponsive } from "@/lib/client/use-breakpoint";

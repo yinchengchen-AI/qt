@@ -4,13 +4,13 @@ import { Tag, Button, Space } from "antd";
 import { EditOutlined } from "@ant-design/icons";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
-import { ErrorBox } from "@/components/callout";
-import { DateCell } from "@/components/table-cells";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
+import { ErrorBox } from "@/components/ui/callout";
+import { DateCell } from "@/components/ui/table-cells";
 import { useGoBack } from "@/lib/client/navigation";
-import { PermissionMatrix, type Permission } from "@/components/admin/permission-matrix";
+import { PermissionMatrix, type Permission } from "@/app/(app)/admin/roles/_components/permission-matrix";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 

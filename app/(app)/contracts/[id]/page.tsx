@@ -10,15 +10,15 @@ import type { BillingStatus, PaymentProgressStatus } from "@/lib/types/enums";
 import useSWR from "swr";
 import { useSession } from "next-auth/react";
 import { useState } from "react";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
-import { ErrorBox } from "@/components/callout";
-import { StatGrid } from "@/components/stat-grid";
-import { StatusTag } from "@/components/status-tag";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
+import { ErrorBox } from "@/components/ui/callout";
+import { StatGrid } from "@/components/ui/stat-grid";
+import { StatusTag } from "@/components/ui/status-tag";
 import { useActionCall } from "@/lib/client/use-action-call";
 import { openPrintWindow } from "@/lib/client/print-client";
-import { CurrencyCell, DateTimeCell, PercentCell } from "@/components/table-cells";
+import { CurrencyCell, DateTimeCell, PercentCell } from "@/components/ui/table-cells";
 import { AttachmentList, type AttachmentItem } from "@/components/file/attachment-list";
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
 import { proCustomRequest } from "@/lib/client/upload-client";
@@ -27,8 +27,8 @@ import { PAYMENT_METHOD_MAP, BILLING_STATUS_MAP, PAYMENT_PROGRESS_STATUS_MAP, se
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { useT } from "@/lib/shared/i18n";
 import { formatCurrency } from "@/lib/shared/format";
-import { OperationTimeline } from "@/components/contract/operation-timeline";
-import { RiskReportView } from "@/components/workbench/risk-report-view";
+import { OperationTimeline } from "@/app/(app)/contracts/[id]/_components/operation-timeline";
+import { RiskReportView } from "@/app/(app)/contracts/_components/risk-report-view";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 

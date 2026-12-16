@@ -4,8 +4,8 @@
 // 未读计数在顶部提示,可前往 /api/app-releases/latest 看最新一条。
 import { useEffect, useState } from "react";
 import { App as AntdApp, Empty, Tag, Typography, Space, Button, Spin } from "antd";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { useT } from "@/lib/shared/i18n";
 import { formatDateTime } from "@/lib/shared/format";
 

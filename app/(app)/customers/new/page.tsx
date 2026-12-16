@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
-import { CustomerForm, type CustomerFormValues } from "@/components/customers/customer-form";
+import { CustomerForm, type CustomerFormValues } from "@/app/(app)/customers/_components/customer-form";
 
 export default function NewCustomerPage() {
   const router = useRouter();

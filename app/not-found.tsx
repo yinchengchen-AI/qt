@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Button, Result, Space } from "antd";
-import { Page } from "@/components/page";
+import { Page } from "@/components/ui/page";
 
 export default function NotFound() {
   return (

@@ -42,5 +42,5 @@ export function Authority({ children, code, resource, action, fallback = null }:
   return <>{allowed ? children : fallback}</>;
 }
 
-// 命名导出 RESOURCE / ACTION, 方便页面直接 import { RESOURCE } from "@/components/authority"
+// 命名导出 RESOURCE / ACTION, 方便页面直接 import { RESOURCE } from "@/app/(app)/statistics/aging/_components/authority"
 export { RESOURCE, ACTION };

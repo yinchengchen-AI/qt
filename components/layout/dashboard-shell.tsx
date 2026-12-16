@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMessageStream } from "@/lib/client/use-message-stream";
 import type { MessageRowPayload } from "@/lib/message/types";
 import { useUnreadCount, refreshUnread } from "@/lib/message/unread";
-import { MobileBottomNav } from "@/components/mobile-bottom-nav";
+import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -44,9 +44,9 @@ import { ACTION, RESOURCE, type Action, type Resource } from "@/lib/shared/permi
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { ROLE_LABEL } from "@/lib/shared/status";
 import { useT } from "@/lib/shared/i18n";
-import { ReleasePopup, type ReleasePopupData } from "@/components/release-popup";
-import { GlobalSearch } from "@/components/global-search";
-import { StatusTag } from "@/components/status-tag";
+import { ReleasePopup, type ReleasePopupData } from "@/components/layout/release-popup";
+import { GlobalSearch } from "@/components/layout/global-search";
+import { StatusTag } from "@/components/ui/status-tag";
 import { formatDate, formatDateTime } from "@/lib/shared/format";
 
 const { Sider, Header, Content } = Layout;

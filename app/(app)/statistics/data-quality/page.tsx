@@ -9,10 +9,10 @@ import {
 } from "@ant-design/icons";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { StatGrid, type StatItem } from "@/components/stat-grid";
-import { EmptyState } from "@/components/empty-state";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatGrid, type StatItem } from "@/components/ui/stat-grid";
+import { EmptyState } from "@/components/ui/empty-state";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/shared/format";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 

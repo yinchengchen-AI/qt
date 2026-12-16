@@ -4,11 +4,11 @@ import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
-import { FormPageSkeleton } from "@/components/form-page-skeleton";
-import { ErrorBox } from "@/components/callout";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { CustomerForm, type CustomerFormValues } from "@/components/customers/customer-form";
+import { FormPageSkeleton } from "@/components/ui/form-page-skeleton";
+import { ErrorBox } from "@/components/ui/callout";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { CustomerForm, type CustomerFormValues } from "@/app/(app)/customers/_components/customer-form";
 
 export default function EditCustomerPage() {
   const params = useParams();

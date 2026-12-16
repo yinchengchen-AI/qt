@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/server/auth";
-import { DashboardShell } from "@/components/dashboard-shell";
-import { PwaRegister } from "@/components/pwa-register";
+import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { PwaRegister } from "@/components/layout/pwa-register";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSession(authOptions);

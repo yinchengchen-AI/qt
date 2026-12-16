@@ -4,10 +4,10 @@ import { Tag } from "antd";
 import { useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import { useResponsive } from "@/lib/client/use-breakpoint";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
 import { useSession } from "next-auth/react";
-import { ErrorBox } from "@/components/callout";
+import { ErrorBox } from "@/components/ui/callout";
 import { formatDate } from "@/lib/shared/format";
 
 type Row = {

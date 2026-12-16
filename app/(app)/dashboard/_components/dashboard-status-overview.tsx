@@ -2,8 +2,8 @@
 
 import { ProCard } from "@ant-design/pro-components";
 import { Col, Progress, Row, Space, Typography } from "antd";
-import { EmptyState } from "@/components/empty-state";
-import { StatusTag } from "@/components/status-tag";
+import { EmptyState } from "@/components/ui/empty-state";
+import { StatusTag } from "@/components/ui/status-tag";
 import { formatCurrency } from "@/lib/shared/format";
 import type { DashboardSummary } from "@/lib/types/dashboard";
 

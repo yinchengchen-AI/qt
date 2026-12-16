@@ -4,10 +4,10 @@ import { App as AntdApp, Alert, Button, Tag, Space } from "antd";
 import { EditOutlined } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
-import { Page } from "@/components/page";
+import { Page } from "@/components/ui/page";
 import { useResponsive } from "@/lib/client/use-breakpoint";
-import { PageHeader } from "@/components/page-header";
-import { PermissionMatrix, type Permission } from "@/components/admin/permission-matrix";
+import { PageHeader } from "@/components/ui/page-header";
+import { PermissionMatrix, type Permission } from "@/app/(app)/admin/roles/_components/permission-matrix";
 
 type Role = {
   id: string;

@@ -2,7 +2,7 @@
 
 import { ProCard } from "@ant-design/pro-components";
 import { Badge, Space, Typography } from "antd";
-import { EmptyState } from "@/components/empty-state";
+import { EmptyState } from "@/components/ui/empty-state";
 import { formatCompact } from "@/lib/shared/format";
 import type { DashboardSummary } from "@/lib/types/dashboard";
 

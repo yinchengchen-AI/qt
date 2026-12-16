@@ -20,10 +20,10 @@ import {
 import { App as AntdApp, Button, Space, Tag, Tooltip } from "antd";
 import { DownloadOutlined, LinkOutlined, RobotOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
-import { Page } from "@/components/page";
+import { Page } from "@/components/ui/page";
 import { useResponsive } from "@/lib/client/use-breakpoint";
-import { PageHeader } from "@/components/page-header";
-import { StatusTag } from "@/components/status-tag";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatusTag } from "@/components/ui/status-tag";
 import {
   ENTITY_LABELS,
   actionDomain,
@@ -31,9 +31,9 @@ import {
   shortActionLabel,
   fieldLabel,
 } from "@/lib/operation-log/format";
-import { DateTimeCell } from "@/components/table-cells";
+import { DateTimeCell } from "@/components/ui/table-cells";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
-import { OperationLogDrawer } from "@/components/admin/operation-log-drawer";
+import { OperationLogDrawer } from "@/components/operation-log/operation-log-drawer";
 import { downloadExcel } from "@/lib/client/excel-client";
 
 type Actor = {

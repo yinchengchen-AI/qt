@@ -5,10 +5,10 @@ import { useParams, useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import useSWR from "swr";
-import { Page } from "@/components/page";
-import { PageHeader } from "@/components/page-header";
-import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
-import { DateCell } from "@/components/table-cells";
+import { Page } from "@/components/ui/page";
+import { PageHeader } from "@/components/ui/page-header";
+import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
+import { DateCell } from "@/components/ui/table-cells";
 
 const { Text } = Typography;
 

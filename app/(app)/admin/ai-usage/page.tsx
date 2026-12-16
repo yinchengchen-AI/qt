@@ -8,10 +8,10 @@ import { useMemo, useState } from "react";
 import { ProTable, type ProColumns } from "@ant-design/pro-components";
 import { Card, Col, Row, Statistic, Tag, Tooltip } from "antd";
 import dayjs from "dayjs";
-import { Page } from "@/components/page";
+import { Page } from "@/components/ui/page";
 import { useResponsive } from "@/lib/client/use-breakpoint";
-import { PageHeader } from "@/components/page-header";
-import { DateTimeCell } from "@/components/table-cells";
+import { PageHeader } from "@/components/ui/page-header";
+import { DateTimeCell } from "@/components/ui/table-cells";
 
 type Row = {
   id: string;

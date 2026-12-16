@@ -45,7 +45,7 @@ function filterMenu(
   }, []);
 }
 
-// 模拟完整菜单结构(与 components/dashboard-shell.tsx 保持一致的关键项)
+// 模拟完整菜单结构(与 components/layout/dashboard-shell.tsx 保持一致的关键项)
 const FULL_MENU: MenuItem[] = [
   { path: "/dashboard", name: "工作台" },
   {

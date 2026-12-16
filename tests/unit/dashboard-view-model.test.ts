@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DashboardSummary } from "@/lib/types/dashboard";
-import { buildTodoItems, buildTownChartData } from "@/components/dashboard/dashboard-view-model";
+import { buildTodoItems, buildTownChartData } from "@/app/(app)/dashboard/_components/dashboard-view-model";
 
 describe("buildTownChartData", () => {
   it("keeps the top 10 towns and aggregates the remaining rows into 其他 without mutating input", () => {
