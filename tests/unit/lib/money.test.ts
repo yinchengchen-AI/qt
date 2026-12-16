@@ -4,8 +4,8 @@
 //       MONEY_TOLERANCE 是 Prisma.Decimal("0.01")
 import { describe, it, expect } from "vitest";
 import { Prisma } from "@prisma/client";
-import { calcTaxBreakdown, isOverAmount } from "@/lib/money";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { calcTaxBreakdown, isOverAmount } from "@/lib/shared/money";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 
 describe("calcTaxBreakdown", () => {
   it("整数 1000 / 0.06 → taxAmount ≈ 56.60, excluding ≈ 943.40", () => {

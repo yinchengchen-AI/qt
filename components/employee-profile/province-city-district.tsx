@@ -1,7 +1,7 @@
 "use client";
 import { Cascader } from "antd";
 import { useEffect, useState } from "react";
-import { DIVISIONS } from "@/lib/china-divisions";
+import { DIVISIONS } from "@/lib/shared/china-divisions";
 
 type Value = { province?: string; city?: string; district?: string };
 

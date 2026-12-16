@@ -59,7 +59,7 @@ model MessagePreference {
 | `system` | 保留（未来系统类消息） | 系统 |
 | `unknown` | CUSTOMER_STATUS_*（已下线） | 历史归档 |
 
-分组定义在 `lib/message-categories.ts`，前后端共用同一份映射。
+分组定义在 `lib/message/categories.ts`，前后端共用同一份映射。
 
 ## 3. API 设计
 

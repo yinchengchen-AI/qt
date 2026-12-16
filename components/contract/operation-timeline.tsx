@@ -17,14 +17,14 @@ import {
 import { RobotOutlined, ReloadOutlined, CloseCircleFilled, CheckCircleFilled } from "@ant-design/icons";
 import useSWRInfinite from "swr/infinite";
 import { DateTimeCell } from "@/components/table-cells";
-import { SYSTEM_USER_ID } from "@/lib/system";
+import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import {
   shortActionLabel,
   shortActionTone,
   entityLabel,
-} from "@/lib/operation-log-format";
+} from "@/lib/operation-log/format";
 import { OperationLogDrawer } from "@/components/admin/operation-log-drawer";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text } = Typography;
 

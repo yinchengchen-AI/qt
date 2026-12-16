@@ -2,7 +2,7 @@
 import { ProFormList, ProFormText, ProFormDatePicker, ProFormSelect, ProFormTextArea, ProFormSwitch, ProFormDigit, ProFormUploadButton } from "@ant-design/pro-components";
 import { Button, Card, Popconfirm, Space, Tag, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import { uploadFileToMinIO } from "@/lib/upload-client";
+import { uploadFileToMinIO } from "@/lib/client/upload-client";
 
 const { Text } = Typography;
 

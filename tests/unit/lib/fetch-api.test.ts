@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchApiData } from "@/lib/fetch-api";
+import { fetchApiData } from "@/lib/client/fetch-api";
 
 function mockFetchOnce(status: number, body: unknown) {
   const fn = vi.fn().mockResolvedValue(

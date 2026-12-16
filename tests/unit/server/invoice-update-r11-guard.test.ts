@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
 import { updateInvoice } from "@/server/services/invoice";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
 

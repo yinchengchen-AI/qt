@@ -1,9 +1,9 @@
 // 金额+税率 前端预览用纯计算。零依赖, 不 import @prisma/client, 可安全进客户端 bundle。
-// 公式与 lib/money.ts calcTaxBreakdown 严格一致(tax = total × rate/(1+rate), ROUND_HALF_UP 到 2 位),
+// 公式与 lib/shared/money.ts calcTaxBreakdown 严格一致(tax = total × rate/(1+rate), ROUND_HALF_UP 到 2 位),
 // parity 由 tests/unit/lib/tax.test.ts 保证, 改公式时两处必须同步。
-// 服务端权威计算仍以 lib/money.ts(Prisma.Decimal) 为准, 本文件只做展示层近似。
+// 服务端权威计算仍以 lib/shared/money.ts(Prisma.Decimal) 为准, 本文件只做展示层近似。
 
-// 与 lib/money-tolerance.ts MONEY_TOLERANCE (0.01 元) 对齐; 客户端不可引用后者(依赖 @prisma/client)
+// 与 lib/shared/money-tolerance.ts MONEY_TOLERANCE (0.01 元) 对齐; 客户端不可引用后者(依赖 @prisma/client)
 export const OVER_LIMIT_TOLERANCE = 0.01;
 
 export type TaxBreakdownPreview = {

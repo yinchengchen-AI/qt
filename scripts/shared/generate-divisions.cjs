@@ -154,9 +154,9 @@ export const ZHEJIANG_DIVISIONS: DivisionNode[] = (() => {
 })();
 `;
 
-fs.writeFileSync(path.join(__dirname, "..", "..", "lib", "china-divisions.ts"), out, "utf8");
-console.log("Generated lib/china-divisions.ts");
+fs.writeFileSync(path.join(__dirname, "..", "..", "lib", "shared", "china-divisions.ts"), out, "utf8");
+console.log("Generated lib/shared/china-divisions.ts");
 console.log("Provinces:", tree.length);
 console.log("Hangzhou districts:", Object.keys(HANGZHOU_DISTRICTS).length);
 console.log("Hangzhou towns total:", Object.values(HANGZHOU_TOWNS).reduce((a, t) => a + t.length, 0));
-console.log("File size:", (fs.statSync(path.join(__dirname, "..", "..", "lib", "china-divisions.ts")).size / 1024).toFixed(1), "KB");
+console.log("File size:", (fs.statSync(path.join(__dirname, "..", "..", "lib", "shared", "china-divisions.ts")).size / 1024).toFixed(1), "KB");

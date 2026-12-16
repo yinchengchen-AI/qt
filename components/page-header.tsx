@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Breadcrumb, Button, Space, Typography } from "antd";
 import { ArrowLeftOutlined } from "@ant-design/icons";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Title } = Typography;
 

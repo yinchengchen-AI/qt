@@ -9,12 +9,12 @@ import useSWR from "swr";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { DateCell } from "@/components/table-cells";
-import { useDict } from "@/lib/dict-client";
-import { makeListRequest } from "@/lib/use-list-request";
-import { useRegionOptions } from "@/lib/use-region-options";
-import { formatRegion, splitRegionPath } from "@/lib/region";
-import { downloadExcel } from "@/lib/excel-client";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useDict } from "@/lib/client/dict-client";
+import { makeListRequest } from "@/lib/client/use-list-request";
+import { useRegionOptions } from "@/lib/client/use-region-options";
+import { formatRegion, splitRegionPath } from "@/lib/shared/region";
+import { downloadExcel } from "@/lib/client/excel-client";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 type Customer = {
   id: string;
@@ -58,7 +58,7 @@ export default function CustomersPage() {
     () => Object.fromEntries(ownerOptions.map((u) => [u.id, { text: u.name }])),
     [ownerOptions]
   );
-  // 地区级联 options 走共享 hook (含"未知"节点, 见 lib/region.ts); 失败/加载中时 regionOptions 为空
+  // 地区级联 options 走共享 hook (含"未知"节点, 见 lib/shared/region.ts); 失败/加载中时 regionOptions 为空
   // 控件不显示 (而不是只显示一个空的 cascader), 等数据回来再渲染. dedupe 60s.
   const { regionOptions, regionError } = useRegionOptions();
   // 用 ref 拿当前表格的查询参数(关键字/规模/类型/行业/地区等),导出时一并带上

@@ -10,7 +10,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 import { updateContract } from "@/server/services/contract";
-import { calcTaxBreakdown } from "@/lib/money";
+import { calcTaxBreakdown } from "@/lib/shared/money";
 import type { SessionUser } from "@/lib/types/session";
 import type { ContractUpdateInput } from "@/lib/validators/contract";
 

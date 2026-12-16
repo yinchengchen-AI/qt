@@ -1,4 +1,4 @@
-// lib/message-categories.ts 单测
+// lib/message/categories.ts 单测
 //
 // 覆盖:
 //   - categoryOf 把 20+ MessageType 正确分组到 6 类
@@ -13,7 +13,7 @@ import {
   SUBSCRIBABLE_MESSAGE_TYPES,
   isSubscribable,
   isMessageCategory
-} from "@/lib/message-categories";
+} from "@/lib/message/categories";
 import { MESSAGE_TYPE } from "@/lib/types/enums";
 
 describe("categoryOf", () => {

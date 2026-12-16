@@ -3,15 +3,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Layout, Select, Space, message } from "antd";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { DICT_DOMAINS, DICT_META, categoriesInDomain } from "@/lib/dict-domain";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { DICT_DOMAINS, DICT_META, categoriesInDomain } from "@/lib/dictionary/domain";
 import { DictCategorySider } from "./_components/DictCategorySider";
 import { DictCategoryContent } from "./_components/DictCategoryContent";
 import { DictTableView, type DictRow } from "./_components/DictTableView";
 import { DictTreeView, type DictTreeNode } from "./_components/DictTreeView";
 import { DictEditDrawer } from "./_components/DictEditDrawer";
 import { CreateDictDrawer } from "./_components/CreateDictDrawer";
-import { refreshDict } from "@/lib/dict-client";
+import { refreshDict } from "@/lib/client/dict-client";
 
 const { Sider, Content } = Layout;
 

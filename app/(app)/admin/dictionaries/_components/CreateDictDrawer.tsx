@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
 import { App as AntdApp, Alert, Button, Drawer, Form, Input, InputNumber, Select, Space } from "antd";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { ALLOWED_DICTIONARY_CATEGORIES, DICTIONARY_CATEGORY_LABEL } from "@/lib/dictionary-categories";
-import { DICT_META, isSystemCategory } from "@/lib/dict-domain";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { ALLOWED_DICTIONARY_CATEGORIES, DICTIONARY_CATEGORY_LABEL } from "@/lib/dictionary/categories";
+import { DICT_META, isSystemCategory } from "@/lib/dictionary/domain";
 
 type Props = {
   open: boolean;

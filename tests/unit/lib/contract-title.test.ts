@@ -1,6 +1,6 @@
 // 合同标题自动生成:覆盖年份、客户名、服务类型三类输入矩阵
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { computeAutoTitle } from "@/lib/contract-title";
+import { computeAutoTitle } from "@/lib/contract/title";
 
 describe("computeAutoTitle", () => {
   afterEach(() => {

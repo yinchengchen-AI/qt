@@ -4,7 +4,7 @@ import { App as AntdApp, Empty, Space, Typography, Button, Popconfirm, Tag } fro
 import { DownloadOutlined, DeleteOutlined, EyeOutlined } from "@ant-design/icons";
 import { FileKindBadge, formatBytes } from "./file-icon";
 import { FilePreviewModal, type PreviewableAttachment } from "./file-preview-modal";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text } = Typography;
 

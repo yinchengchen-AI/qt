@@ -16,7 +16,7 @@ import {
 import type { PerformanceRankingRow, PerformanceDetailGroup } from "@/server/services/statistics";
 import ExcelJS from "exceljs";
 import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
-import { parseDateRangeQuery, exportFileTimestamp, resolveStatsRange } from "@/lib/date-range";
+import { parseDateRangeQuery, exportFileTimestamp, resolveStatsRange } from "@/lib/shared/date-range";
 
 // 小计/总计行底色: 浅灰 (#E5E7EB) = 小计, 深灰 (#D1D5DB) = 总计, 均加粗
 const FILL_SUBTOTAL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };

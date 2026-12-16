@@ -16,7 +16,7 @@ import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
-import { categoryOf, type MessageCategory } from "@/lib/message-categories";
+import { categoryOf, type MessageCategory } from "@/lib/message/categories";
 import { MESSAGE_TYPE } from "@/lib/types/enums";
 import { Prisma as PrismaNS, type Prisma, type MessageType } from "@prisma/client";
 

@@ -8,15 +8,15 @@ import { useEffect, useRef } from "react";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { StatusTag } from "@/components/status-tag";
-import { useStatusValueEnum } from "@/lib/use-status-enum";
-import { makeListRequest } from "@/lib/use-list-request";
-import { useRegionOptions } from "@/lib/use-region-options";
-import { formatRegion, splitRegionPath } from "@/lib/region";
-import { useDict } from "@/lib/dict-client";
-import { downloadExcel } from "@/lib/excel-client";
+import { useStatusValueEnum } from "@/lib/client/use-status-enum";
+import { makeListRequest } from "@/lib/client/use-list-request";
+import { useRegionOptions } from "@/lib/client/use-region-options";
+import { formatRegion, splitRegionPath } from "@/lib/shared/region";
+import { useDict } from "@/lib/client/dict-client";
+import { downloadExcel } from "@/lib/client/excel-client";
 import { CurrencyCell, DateCell } from "@/components/table-cells";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { BILLING_STATUS_MAP } from "@/lib/enum-maps";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { BILLING_STATUS_MAP } from "@/lib/shared/enum-maps";
 
 type Row = {
   id: string;
@@ -52,7 +52,7 @@ export default function ContractsPage() {
   );
   const searchRef = useRef<Record<string, unknown>>({});
   const { message } = AntdApp.useApp();
-  // 地区级联 options 走共享 hook (含"未知"节点, 见 lib/region.ts); 失败时显式提示, 不再静默空面板
+  // 地区级联 options 走共享 hook (含"未知"节点, 见 lib/shared/region.ts); 失败时显式提示, 不再静默空面板
   const { regionOptions, regionError } = useRegionOptions();
   useEffect(() => {
     if (regionError) message.warning("地区数据加载失败，客户区域筛选暂不可用");

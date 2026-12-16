@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
 import { updateContract } from "@/server/services/contract";
-import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice-amounts";
+import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice/amounts";
 import { ERROR_CODES } from "@/lib/types/errors";
 import type { ContractUpdateInput } from "@/lib/validators/contract";
 import type { SessionUser } from "@/lib/types/session";

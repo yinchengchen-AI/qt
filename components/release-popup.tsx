@@ -19,9 +19,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Modal, Space, Tag, Typography, theme } from "antd";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { useT } from "@/lib/i18n";
-import { formatDateTime } from "@/lib/format";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { useT } from "@/lib/shared/i18n";
+import { formatDateTime } from "@/lib/shared/format";
 
 const { Text, Title } = Typography;
 

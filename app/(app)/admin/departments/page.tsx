@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import useSWR from "swr";
 import { Page } from "@/components/page";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { PageHeader } from "@/components/page-header";
 
 const { Text } = Typography;

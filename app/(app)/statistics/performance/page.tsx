@@ -10,11 +10,11 @@ import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { StatGrid, type StatItem } from "@/components/stat-grid";
 import { EmptyState } from "@/components/empty-state";
-import { formatCompact, formatCurrency } from "@/lib/format";
-import { downloadExcel } from "@/lib/excel-client";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { presetRange, toDateRangeQuery, type RangePreset } from "@/lib/date-range";
-import { openPrintWindow } from "@/lib/print-client";
+import { formatCompact, formatCurrency } from "@/lib/shared/format";
+import { downloadExcel } from "@/lib/client/excel-client";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { presetRange, toDateRangeQuery, type RangePreset } from "@/lib/shared/date-range";
+import { openPrintWindow } from "@/lib/client/print-client";
 import {
   CATEGORICAL_COLORS,
   INVOICE_RATE_THRESHOLDS,
@@ -22,7 +22,7 @@ import {
   calcRates,
   rankEmoji,
   rateTagColor
-} from "@/lib/stats-ui";
+} from "@/lib/statistics/ui";
 
 const { Text } = Typography;
 const { useToken } = theme;

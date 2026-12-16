@@ -10,7 +10,7 @@ import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { prisma } from "@/server/db/prisma";
-import { SYSTEM_USER_ID, isSystemUser } from "@/lib/system";
+import { SYSTEM_USER_ID, isSystemUser } from "@/lib/shared/system";
 import type { Prisma } from "@prisma/client";
 
 export type AiUsageQuery = {

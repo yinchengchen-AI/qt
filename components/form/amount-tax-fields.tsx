@@ -4,8 +4,8 @@ import { Typography } from "antd";
 import type { Rule } from "antd/es/form";
 import { FormGrid } from "./FormSection";
 import { TAX_RATE_OPTIONS, TAX_RATE_LABELS } from "@/lib/validators/_shared";
-import { calcTaxBreakdownPreview } from "@/lib/tax";
-import { formatCurrency } from "@/lib/format";
+import { calcTaxBreakdownPreview } from "@/lib/shared/tax";
+import { formatCurrency } from "@/lib/shared/format";
 
 type AmountTaxFieldsProps = {
   /** 金额字段名。合同: "totalAmount"; 发票: "amount" */
@@ -26,7 +26,7 @@ type AmountTaxFieldsProps = {
 /**
  * 统一合同/发票表单的「金额 + 税率 + 税额预览」。
  * 必须渲染在 ProForm 上下文内(依赖 ProFormDependency 取表单值)。
- * 预览仅为展示近似, 服务端仍以 lib/money.ts calcTaxBreakdown 权威计算入库。
+ * 预览仅为展示近似, 服务端仍以 lib/shared/money.ts calcTaxBreakdown 权威计算入库。
  */
 export function AmountTaxFields({
   amountName,

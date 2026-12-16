@@ -1,7 +1,7 @@
 "use client";
 import { Card, Row, Col, Button, Space, Typography } from "antd";
 import type { ReactNode } from "react";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Title, Text } = Typography;
 

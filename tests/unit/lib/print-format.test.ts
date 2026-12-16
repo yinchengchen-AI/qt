@@ -7,7 +7,7 @@ import {
   pfPercent,
   pfPerson,
   pfText,
-} from "@/lib/print-format";
+} from "@/lib/shared/print-format";
 
 describe("lib/print-format", () => {
   it("PRINT_EMPTY 为 em dash", () => {

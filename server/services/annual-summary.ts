@@ -1,12 +1,12 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
-import { resolveAnnualRange, type DateRange } from "@/lib/date-range";
-import { lookup, SERVICE_TYPE_MAP } from "@/lib/enum-maps";
+import { resolveAnnualRange, type DateRange } from "@/lib/shared/date-range";
+import { lookup, SERVICE_TYPE_MAP } from "@/lib/shared/enum-maps";
 import { isRowRestricted, ownerEq } from "@/server/auth/ownership";
 import { requirePermission } from "@/server/auth/permissions";
 import { ACTION, RESOURCE } from "@/lib/shared/permissions";
 import type { SessionUser } from "@/lib/types/session";
-import { calcGrowthRate } from "@/lib/stats-ui";
+import { calcGrowthRate } from "@/lib/statistics/ui";
 import type { AnnualSummaryData } from "@/lib/types/annual-summary";
 import { assertAnnualYear } from "@/lib/validators/annual-summary";
 import { getAnnualDimensions } from "@/server/services/annual-dimensions";

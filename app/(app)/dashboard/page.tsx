@@ -13,12 +13,12 @@ import { DashboardTodos } from "@/components/dashboard/dashboard-todos";
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { DashboardStatusOverview } from "@/components/dashboard/dashboard-status-overview";
 import { DashboardTopCustomers } from "@/components/dashboard/dashboard-top-customers";
-import { formatDate } from "@/lib/format";
-import { fetchApiData } from "@/lib/fetch-api";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { formatDate } from "@/lib/shared/format";
+import { fetchApiData } from "@/lib/client/fetch-api";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { DashboardAgingMini } from "@/components/dashboard-aging-mini";
 import { AiReportCard } from "@/components/statistics/ai-report-card";
-import type { RangePreset } from "@/lib/date-range";
+import type { RangePreset } from "@/lib/shared/date-range";
 import type { DashboardSummary } from "@/lib/types/dashboard";
 
 const { Text } = Typography;

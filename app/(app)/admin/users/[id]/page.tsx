@@ -4,7 +4,7 @@ import { ProCard, ProDescriptions } from "@ant-design/pro-components";
 import { EditOutlined, DisconnectOutlined, KeyOutlined, StopOutlined, CheckCircleOutlined, IdcardOutlined, BankOutlined, BookOutlined, FileProtectOutlined, ApartmentOutlined, UserOutlined, PhoneOutlined, CalendarOutlined, EnvironmentOutlined } from "@ant-design/icons";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import { useSession } from "next-auth/react";
 import useSWR from "swr";
 import { Page } from "@/components/page";
@@ -13,11 +13,11 @@ import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
 import { ErrorBox } from "@/components/callout";
 import { AttachmentList } from "@/components/file/attachment-list";
 import { ExpiryBadge } from "@/components/employee-profile/expiry-badge";
-import { useDict } from "@/lib/dict-client";
-import { formatGender, formatEmploymentType, formatDate, formatCurrency, maskIdCard, maskBankAccount, maskPhone } from "@/lib/format";
+import { useDict } from "@/lib/client/dict-client";
+import { formatGender, formatEmploymentType, formatDate, formatCurrency, maskIdCard, maskBankAccount, maskPhone } from "@/lib/shared/format";
 import { EmptyState } from "@/components/empty-state";
 import type { FullEmployeeProfileDto } from "@/lib/types/employee-profile";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text, Title } = Typography;
 

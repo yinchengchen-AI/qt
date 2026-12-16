@@ -23,7 +23,7 @@ Node `>=20.9.0`. Use `npm`; `pnpm-lock.yaml` is kept in sync.
 
 - TypeScript only for new code; legacy `*.mjs` scripts may stay. `tsconfig.json` enables `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noFallthroughCasesInSwitch`.
 - 2-space indent, single quotes; match the surrounding file's style.
-- Server Components by default; add `"use client"` only for state, effects, or browser APIs. Prefer `lib/use-action-call.ts` and `use-list-request.ts` over ad-hoc fetch code.
+- Server Components by default; add `"use client"` only for state, effects, or browser APIs. Prefer `lib/client/use-action-call.ts` and `lib/client/use-list-request.ts` over ad-hoc fetch code.
 - Naming: route segments kebab-case, components PascalCase, hooks `use-*.ts`, Prisma models PascalCase, env validated via `lib/env.ts`. Unused identifiers may be `_`-prefixed.
 
 ## Testing Guidelines

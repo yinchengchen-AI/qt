@@ -48,7 +48,7 @@ describe("validator / service 放行 district", () => {
   });
 
   it("buildCustomerUpdateData 把 district 当作 nullable 字符串", () => {
-    const src = read("lib/customer-update.ts");
+    const src = read("lib/customer/update.ts");
     const block = src.match(/STRINGABLE_NULLABLE[\s\S]*?\];/);
     expect(block, "应能定位 STRINGABLE_NULLABLE 数组").toBeTruthy();
     expect(block![0]).toMatch(/"district"/);
@@ -75,7 +75,7 @@ describe("validator / service 放行 district", () => {
   });
 
   it("buildCustomerUpdateData 把 town 列入 STRINGABLE_NULLABLE, 写库时归一为 null", () => {
-    const src = read("lib/customer-update.ts");
+    const src = read("lib/customer/update.ts");
     const block = src.match(/STRINGABLE_NULLABLE[\s\S]*?\];/);
     expect(block, "应能定位 STRINGABLE_NULLABLE 数组").toBeTruthy();
     expect(block![0]).toMatch(/"town"/);
@@ -94,7 +94,7 @@ describe("类型: Customer 含 district", () => {
 describe("渲染 4 处全部拼接 district (省 / 市 / 区)", () => {
   it("列表页拼接 district + town (4 级位置)", () => {
     const src = read("app/(app)/customers/page.tsx");
-    // 4 级 [省/市/区/镇街] 经共享 formatRegion (lib/region.ts) 拼接, 空层跳过
+    // 4 级 [省/市/区/镇街] 经共享 formatRegion (lib/shared/region.ts) 拼接, 空层跳过
     expect(src).toMatch(/formatRegion\(r\.province,\s*r\.city,\s*r\.district,\s*r\.town\)/);
   });
 
@@ -118,7 +118,7 @@ describe("渲染 4 处全部拼接 district (省 / 市 / 区)", () => {
 
   it("导出 API 拼接 district", () => {
     const src = read("app/api/customers/export/route.ts");
-    // 经共享 formatRegion (lib/region.ts) 拼接, district 必须参与
+    // 经共享 formatRegion (lib/shared/region.ts) 拼接, district 必须参与
     expect(src).toMatch(/formatRegion\([\s\S]*?r\.district/);
   });
 
@@ -142,7 +142,7 @@ describe("表单 4 级: onChange 写 district, 编辑预填走 4 级", () => {
 
   it("CustomerForm 用 ZHEJIANG_DIVISIONS 限制级联选项到浙江省", () => {
     const src = formSrc();
-    expect(src).toMatch(/import\s*\{[^}]*ZHEJIANG_DIVISIONS[^}]*\}\s*from\s*"@\/lib\/china-divisions"/);
+    expect(src).toMatch(/import\s*\{[^}]*ZHEJIANG_DIVISIONS[^}]*\}\s*from\s*"@\/lib\/shared\/china-divisions"/);
     expect(src).toMatch(/<LocationCascader[\s\S]*?options=\{ZHEJIANG_DIVISIONS\}/);
   });
 
@@ -205,8 +205,8 @@ describe("表单 4 级: onChange 写 district, 编辑预填走 4 级", () => {
 });
 
 describe("ZHEJIANG_DIVISIONS / LocationCascader.options 浙江省限制", () => {
-  it("lib/china-divisions.ts 导出 ZHEJIANG_DIVISIONS (浙江省子树)", () => {
-    const src = read("lib/china-divisions.ts");
+  it("lib/shared/china-divisions.ts 导出 ZHEJIANG_DIVISIONS (浙江省子树)", () => {
+    const src = read("lib/shared/china-divisions.ts");
     expect(src).toMatch(/export\s+const\s+ZHEJIANG_DIVISIONS:/);
     // 找到的应是 label === "浙江省" 的节点
     expect(src).toMatch(/DIVISIONS\.find\(\s*\(?n\)?\s*=>\s*n\.label\s*===\s*"\u6d59\u6c5f\u7701"/);

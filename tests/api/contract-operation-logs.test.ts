@@ -13,7 +13,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import { getContractOperationLogs } from "@/server/services/contract";
-import { SYSTEM_USER_ID } from "@/lib/system";
+import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import { ApiError } from "@/server/http/api";
 import type { SessionUser } from "@/lib/types/session";
 

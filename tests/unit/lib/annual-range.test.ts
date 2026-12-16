@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { resolveAnnualRange } from "@/lib/date-range";
-import { calcGrowthRate } from "@/lib/stats-ui";
+import { resolveAnnualRange } from "@/lib/shared/date-range";
+import { calcGrowthRate } from "@/lib/statistics/ui";
 import {
   annualSummaryQuerySchema,
   assertAnnualYear,

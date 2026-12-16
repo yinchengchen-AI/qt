@@ -16,8 +16,8 @@ import {
 } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { StatusTag } from "@/components/status-tag";
-import { formatCurrency } from "@/lib/format";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { formatCurrency } from "@/lib/shared/format";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text } = Typography;
 

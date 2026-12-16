@@ -3,7 +3,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { emit } from "@/server/events/bus";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 
 import { tickPublishableDrafts, tickCompletionCandidates } from "@/server/jobs/contract-automation";
 import { runCertificateExpiryCheck } from "@/server/jobs/certificate-expiry-check";

@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ProCard } from "@ant-design/pro-components";
 import { Alert, Button, Space, Tag, Typography } from "antd";
-import type { RangePreset } from "@/lib/date-range";
-import { fetchApiData } from "@/lib/fetch-api";
+import type { RangePreset } from "@/lib/shared/date-range";
+import { fetchApiData } from "@/lib/client/fetch-api";
 import type { AnalysisReport } from "@/lib/types/business-report";
 
 type AiReportCardProps = {

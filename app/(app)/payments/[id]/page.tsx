@@ -4,7 +4,7 @@ import { ProCard, ProDescriptions } from "@ant-design/pro-components";
 import { App, Button, DatePicker, Input, Modal, Select, Space } from "antd";
 import { FilePdfOutlined } from "@ant-design/icons";
 import { useParams} from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import type { Payment as PaymentEntity } from "@/lib/types/entities";
 import useSWR from "swr";
 import { useSession } from "next-auth/react";
@@ -14,13 +14,13 @@ import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
 import { StatusTag } from "@/components/status-tag";
-import { useActionCall } from "@/lib/use-action-call";
-import { openPrintWindow } from "@/lib/print-client";
-import { useUserName } from "@/lib/user-lookup";
+import { useActionCall } from "@/lib/client/use-action-call";
+import { openPrintWindow } from "@/lib/client/print-client";
+import { useUserName } from "@/lib/client/user-lookup";
 import { CurrencyCell, DateTimeCell } from "@/components/table-cells";
-import { METHOD_MAP, PAYMENT_METHOD_MAP, serviceTypeLabel } from "@/lib/enum-maps";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { formatDateTime } from "@/lib/format";
+import { METHOD_MAP, PAYMENT_METHOD_MAP, serviceTypeLabel } from "@/lib/shared/enum-maps";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { formatDateTime } from "@/lib/shared/format";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 

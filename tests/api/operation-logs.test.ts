@@ -19,7 +19,7 @@ import {
   getOperationLogMeta,
   getOperationLogDetail,
 } from "@/server/services/operation-log";
-import { SYSTEM_USER_ID } from "@/lib/system";
+import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import { ApiError } from "@/server/http/api";
 import type { SessionUser } from "@/lib/types/session";
 

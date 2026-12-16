@@ -4,7 +4,7 @@ import { Button, Col, Empty, Row, Space, Tabs } from "antd";
 import { FilePdfOutlined } from "@ant-design/icons";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
 import { useState } from "react";
 import { Page } from "@/components/page";
@@ -13,11 +13,11 @@ import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
 import { ErrorBox } from "@/components/callout";
 import { StatGrid } from "@/components/stat-grid";
 import { StatusTag } from "@/components/status-tag";
-import { useDict } from "@/lib/dict-client";
+import { useDict } from "@/lib/client/dict-client";
 import { CurrencyCell, DateCell, DateTimeCell } from "@/components/table-cells";
-import { openPrintWindow } from "@/lib/print-client";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { serviceTypeLabel } from "@/lib/enum-maps";
+import { openPrintWindow } from "@/lib/client/print-client";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { serviceTypeLabel } from "@/lib/shared/enum-maps";
 
 type Customer = {
   id: string; code: string; name: string; shortName: string | null;

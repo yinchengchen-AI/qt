@@ -12,16 +12,16 @@ import {
 } from "@/server/services/customer";
 import { prisma } from "@/server/db/prisma";
 import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
-import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary-categories";
-import { CONTRACT_STATUS_MAP, INVOICE_STATUS_MAP, PAYMENT_STATUS_MAP } from "@/lib/enum-maps";
+import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
+import { CONTRACT_STATUS_MAP, INVOICE_STATUS_MAP, PAYMENT_STATUS_MAP } from "@/lib/shared/enum-maps";
 import {
   pfAmount,
   pfDate,
   pfDateTime,
   pfPerson,
   pfText,
-} from "@/lib/print-format";
-import { formatRegion } from "@/lib/region";
+} from "@/lib/shared/print-format";
+import { formatRegion } from "@/lib/shared/region";
 
 export async function GET(
   req: Request,

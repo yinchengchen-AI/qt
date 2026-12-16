@@ -7,7 +7,7 @@
 // 保证核心防御逻辑不会因为后续重构再被悄悄拆掉。任何非字符串输入必须:不抛 + 降级为空,
 // 决不允许用 String() 把数字字面量当成客户名拼到标题里。
 import { describe, it, expect } from "vitest";
-import { computeNextAutoTitle, toSafeName } from "@/lib/use-contract-title-autofill";
+import { computeNextAutoTitle, toSafeName } from "@/lib/client/use-contract-title-autofill";
 
 const labels = new Map([["CONSULTING", "管理咨询"]]);
 

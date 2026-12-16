@@ -138,7 +138,7 @@ const customer = await createCustomer({ ...data, ownerUserId: user.id }, user);
 
 **代码示例** — 合同状态判断:
 ```ts
-import { getBillingStatus } from '@/lib/contract-billing';
+import { getBillingStatus } from '@/lib/contract/billing';
 const status = getBillingStatus(invoicedAmount, totalAmount);
 // → "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED"
 ```
@@ -152,7 +152,7 @@ const status = getBillingStatus(invoicedAmount, totalAmount);
 
 **代码示例** — R-11 校验:
 ```ts
-import { MONEY_TOLERANCE } from '@/lib/money-tolerance';
+import { MONEY_TOLERANCE } from '@/lib/shared/money-tolerance';
 const TOL = MONEY_TOLERANCE;
 // 发票降额且已回款超过新金额时阻止
 if (sumAmt > newAmount + TOL.toNumber()) {
@@ -450,7 +450,7 @@ v0.25.13 的 next 16.3.5 在生产机(3.5GB 内存)next build 持续 OOM,回退 
 
 ### v0.25.2(2026-09-05)消息类型中文标签补全
 
-`lib/status.ts` MESSAGE 映射补齐全部 23 个类型(8 个应用层类型 + 3 个已下线客户状态类型)的中文标签与语义色,归档/回收站历史数据不再回退显示英文枚举。
+`lib/shared/status.ts` MESSAGE 映射补齐全部 23 个类型(8 个应用层类型 + 3 个已下线客户状态类型)的中文标签与语义色,归档/回收站历史数据不再回退显示英文枚举。
 
 ### v0.25.1(2026-09-05)messages 页面简洁实用重构
 

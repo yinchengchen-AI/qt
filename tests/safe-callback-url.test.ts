@@ -1,7 +1,7 @@
 // callbackUrl 安全校验单测 (P1-4)
-// 见 lib/safe-callback-url.ts
+// 见 lib/shared/safe-callback-url.ts
 import { describe, it, expect } from "vitest";
-import { safeCallbackUrl } from "@/lib/safe-callback-url";
+import { safeCallbackUrl } from "@/lib/shared/safe-callback-url";
 
 const ORIGIN = "https://qt.example.com";
 

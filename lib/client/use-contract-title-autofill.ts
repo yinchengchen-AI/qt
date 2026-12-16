@@ -10,7 +10,7 @@
 // dayjs 缺省等)。核心约束:这些字段"必须是字符串"的位置不允许把未知值直接喂给 .trim() / .year(),
 // 也不允许用 String() 把数字字面量当成名字拼到标题里 —— 任何非字符串一律降级为空。
 import { useCallback, useMemo, useRef } from "react";
-import { computeAutoTitle } from "@/lib/contract-title";
+import { computeAutoTitle } from "@/lib/contract/title";
 
 export type ContractTitleAutofillOptions = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- ProFormRef 类型未导出

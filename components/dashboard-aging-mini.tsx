@@ -4,7 +4,7 @@
 import { ProCard } from "@ant-design/pro-components";
 import { Col, Row, Typography } from "antd";
 import Link from "next/link";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency } from "@/lib/shared/format";
 import { AGING_BUCKET_KEYS, type AgingBuckets } from "@/lib/types/aging";
 
 const { Text } = Typography;

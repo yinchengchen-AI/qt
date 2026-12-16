@@ -20,10 +20,10 @@ import { Authority } from "@/components/authority";
 import { EmptyState } from "@/components/empty-state";
 import { HintBox } from "@/components/callout";
 import { StatusTag } from "@/components/status-tag";
-import { formatCurrency, formatDate } from "@/lib/format";
-import { downloadExcel } from "@/lib/excel-client";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { useT } from "@/lib/i18n";
+import { formatCurrency, formatDate } from "@/lib/shared/format";
+import { downloadExcel } from "@/lib/client/excel-client";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { useT } from "@/lib/shared/i18n";
 // RESOURCE/ACTION 来自 Authority 内部 import
 
 const { Text } = Typography;

@@ -23,12 +23,12 @@ import { PageHeader } from "@/components/page-header";
 import { StatusTag } from "@/components/status-tag";
 import { DateTimeCell } from "@/components/table-cells";
 import { AnnouncementTab } from "@/components/notifications/announcement-tab";
-import { useT } from "@/lib/i18n";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { useUnreadCount, refreshUnread } from "@/lib/message-unread";
-import { useMessageStream } from "@/lib/use-message-stream";
-import { buildMessageLinkHref as buildLinkHref } from "@/lib/message-link";
-import type { MessageRowPayload } from "@/lib/message-types";
+import { useT } from "@/lib/shared/i18n";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { useUnreadCount, refreshUnread } from "@/lib/message/unread";
+import { useMessageStream } from "@/lib/client/use-message-stream";
+import { buildMessageLinkHref as buildLinkHref } from "@/lib/message/link";
+import type { MessageRowPayload } from "@/lib/message/types";
 
 const { Text } = Typography;
 

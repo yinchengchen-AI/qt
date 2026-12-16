@@ -9,7 +9,7 @@
 //   且最新发票 actualIssueDate <= now-30d
 //   (与 INVOICE_OVERDUE_PAYMENT 按发票粒度互补: 本条按合同聚合, spec §6.1)
 import { Prisma } from "@prisma/client";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 
 const DAY_MS = 86_400_000;
 /** 生效多久无已开票发票算超期 (天); 与工作台 no_invoice 待办口径同源 */

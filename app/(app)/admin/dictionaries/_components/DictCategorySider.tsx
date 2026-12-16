@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { Empty, Input, Tag } from "antd";
 import { LockOutlined, SearchOutlined } from "@ant-design/icons";
-import { DICT_DOMAINS, DICT_META, categoriesInDomain } from "@/lib/dict-domain";
+import { DICT_DOMAINS, DICT_META, categoriesInDomain } from "@/lib/dictionary/domain";
 
 type Props = {
   selected: string;

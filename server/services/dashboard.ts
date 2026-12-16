@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import type { DateRange } from "@/lib/date-range";
+import type { DateRange } from "@/lib/shared/date-range";
 import { ownerEq, ownerViaContract } from "@/server/auth/ownership";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";

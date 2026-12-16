@@ -1,4 +1,4 @@
-import type { ApiErr, ApiOk } from "@/server/http/api";
+import type { ApiErr, ApiOk } from "@/lib/types/api";
 
 export async function fetchApiData<T>(url: string, options: { signal?: AbortSignal } = {}): Promise<T> {
   const res = await fetch(url, { credentials: "include", signal: options.signal });

@@ -10,7 +10,7 @@
 //
 // 多实例扩展(本期不做):切换 Redis pub/sub,API 形状不变。
 // 心跳 25s 避免 idle 60s nginx/proxy 切断。
-import { logger } from "@/lib/logger";
+import { logger } from "@/lib/shared/logger";
 
 export type MessageRowPayload = {
   id: string;

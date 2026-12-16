@@ -3,7 +3,7 @@
 import { err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { METHOD_MAP, PAYMENT_STATUS_MAP } from "@/lib/enum-maps";
+import { METHOD_MAP, PAYMENT_STATUS_MAP } from "@/lib/shared/enum-maps";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { getPayment } from "@/server/services/payment";
@@ -15,7 +15,7 @@ import {
   pfDateTime,
   pfPerson,
   pfText,
-} from "@/lib/print-format";
+} from "@/lib/shared/print-format";
 
 export async function GET(
   req: Request,

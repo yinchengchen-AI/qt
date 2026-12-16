@@ -2,9 +2,9 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { ERROR_CODES, type ErrorCode } from "@/lib/types/errors";
+import type { ApiErr, ApiOk } from "@/lib/types/api";
 
-export type ApiOk<T> = { code: 0; data: T; message?: string };
-export type ApiErr = { code: number; errorCode: ErrorCode; message: string; details?: unknown };
+export type { ApiErr, ApiOk } from "@/lib/types/api";
 
 export function ok<T>(data: T, init?: ResponseInit) {
   return NextResponse.json<ApiOk<T>>({ code: 0, data }, init);

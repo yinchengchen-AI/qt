@@ -7,13 +7,13 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 
 import {ownerEq} from "@/server/auth/ownership";
 import { Prisma } from "@prisma/client";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
 import { listAdminUserIds } from "@/server/events/bus";
 import { runTransition, runTransitionInTx, SkipTransition } from "@/lib/status-machine";
 import { flushPendingKicks } from "@/server/notifications/hub";
-import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
-import { SYSTEM_USER_ID } from "@/lib/system";
+import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
+import { SYSTEM_USER_ID } from "@/lib/shared/system";
 
 export async function publishContract(user: SessionUser, id: string) {
   requirePermission(user.roleCode, RESOURCE.CONTRACT, ACTION.UPDATE);

@@ -1,4 +1,4 @@
-// 只读类目 (lib/dict-domain.ts DICT_META.readonly) 拒写回归:
+// 只读类目 (lib/dictionary/domain.ts DICT_META.readonly) 拒写回归:
 // createDict / updateDict / softDisableDict / reorder 对 readonly 类目一律 403;
 // 非白名单类目仍 400; 可写类目不受影响。
 // 不连真实 DB, 用 vi.mock 拦截 prisma (pattern 同 tests/unit/server/contract-create-owner.test.ts)

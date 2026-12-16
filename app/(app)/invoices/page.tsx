@@ -8,11 +8,11 @@ import { useRef } from "react";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { StatusTag } from "@/components/status-tag";
-import { useStatusValueEnum } from "@/lib/use-status-enum";
-import { makeListRequest } from "@/lib/use-list-request";
-import { downloadExcel } from "@/lib/excel-client";
+import { useStatusValueEnum } from "@/lib/client/use-status-enum";
+import { makeListRequest } from "@/lib/client/use-list-request";
+import { downloadExcel } from "@/lib/client/excel-client";
 import { CurrencyCell, DateCell, PercentCell } from "@/components/table-cells";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 type Row = {
   id: string;

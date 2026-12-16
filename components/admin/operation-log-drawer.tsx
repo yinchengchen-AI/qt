@@ -17,14 +17,14 @@ import {
 } from "antd";
 import { LinkOutlined, RobotOutlined } from "@ant-design/icons";
 import { useEffect, useState } from "react";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import {
   shortActionLabel,
   shortActionTone,
   fieldLabel,
-} from "@/lib/operation-log-format";
-import { SYSTEM_USER_ID } from "@/lib/system";
-import { formatDateTime } from "@/lib/format";
+} from "@/lib/operation-log/format";
+import { SYSTEM_USER_ID } from "@/lib/shared/system";
+import { formatDateTime } from "@/lib/shared/format";
 
 const { Text, Paragraph } = Typography;
 

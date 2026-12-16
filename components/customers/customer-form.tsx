@@ -9,13 +9,13 @@ import {
   ProFormTextArea
 } from "@ant-design/pro-components";
 import { App as AntdApp, Form, Input } from "antd";
-import { useDict } from "@/lib/dict-client";
+import { useDict } from "@/lib/client/dict-client";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar } from "@/components/form";
 import { LocationCascader } from "@/components/form/LocationCascader";
-import { ZHEJIANG_DIVISIONS, type DivisionNode } from "@/lib/china-divisions";
-import { isValidCreditCode } from "@/lib/credit-code";
+import { ZHEJIANG_DIVISIONS, type DivisionNode } from "@/lib/shared/china-divisions";
+import { isValidCreditCode } from "@/lib/customer/credit-code";
 
 export type CustomerFormValues = {
   name?: string;

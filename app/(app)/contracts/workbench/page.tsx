@@ -20,9 +20,9 @@ import { ExpiryBadge } from "@/components/workbench/expiry-badge";
 import { RiskDrawer, RiskTag } from "@/components/workbench/risk-drawer";
 import { RenewalModal } from "@/components/workbench/renewal-modal";
 import { DateCell, CurrencyCell } from "@/components/table-cells";
-import { makeListRequest } from "@/lib/use-list-request";
-import { useStatusValueEnum } from "@/lib/use-status-enum";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { makeListRequest } from "@/lib/client/use-list-request";
+import { useStatusValueEnum } from "@/lib/client/use-status-enum";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import type { ContractRisk } from "@/server/services/contract/risk-score";
 
 type MyStats = {

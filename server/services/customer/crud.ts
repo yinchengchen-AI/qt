@@ -6,12 +6,12 @@ import { nextBusinessNo } from "@/server/db/sequence";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type {CustomerCreateInput, CustomerUpdateInput} from "@/lib/validators/customer";
-import { buildCustomerUpdateData } from "@/lib/customer-update";
+import { buildCustomerUpdateData } from "@/lib/customer/update";
 import { Prisma } from "@prisma/client";
 import { rlsTransaction } from "@/server/db/rls";
 
 import {assertRecordWritable, ownerEq, parseStatusList} from "@/server/auth/ownership";
-import { buildRegionWhere } from "@/lib/region";
+import { buildRegionWhere } from "@/lib/shared/region";
 import { softDelete } from "@/lib/soft-delete";
 
 export async function listCustomers(
@@ -55,7 +55,7 @@ export async function listCustomers(
     ...(scaleList ? { scale: { in: scaleList } } : {}),
     ...(customerTypeList ? { customerType: { in: customerTypeList } } : {}),
     ...(industryList ? { industry: { in: industryList } } : {}),
-    // 地区级联 (省/市/区/镇街): 任一非空层 equals+insensitive 匹配 (与合同列表同口径, 见 lib/region.ts)
+    // 地区级联 (省/市/区/镇街): 任一非空层 equals+insensitive 匹配 (与合同列表同口径, 见 lib/shared/region.ts)
     ...buildRegionWhere(params),
     // 负责人: 精确匹配 (读放开后为显式筛选条件, 不再承担行级隔离)
     ...(params.ownerUserId ? { ownerUserId: params.ownerUserId } : {}),

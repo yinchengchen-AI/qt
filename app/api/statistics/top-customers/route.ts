@@ -3,7 +3,7 @@ import { runWithRequestContext } from "@/server/http/request-context";
 import { ok, err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
 import { getTopCustomers } from "@/server/services/statistics";
-import { parseDateRangeQuery } from "@/lib/date-range";
+import { parseDateRangeQuery } from "@/lib/shared/date-range";
 
 const query = z.object({
   metric: z.enum(["contract", "payment"]).default("contract"),

@@ -9,8 +9,8 @@ import {
 } from "@/server/services/statistics";
 import { prisma } from "@/server/db/prisma";
 import { ownerEq } from "@/server/auth/ownership";
-import { parseDateRangeQuery } from "@/lib/date-range";
-import { lookup, CUSTOMER_TYPE_MAP, CUSTOMER_SCALE_MAP } from "@/lib/enum-maps";
+import { parseDateRangeQuery } from "@/lib/shared/date-range";
+import { lookup, CUSTOMER_TYPE_MAP, CUSTOMER_SCALE_MAP } from "@/lib/shared/enum-maps";
 import type { Prisma } from "@prisma/client";
 
 const query = z.object({

@@ -1,4 +1,4 @@
-import type { AgingBucket } from "@/lib/stats-ui";
+import type { AgingBucket } from "@/lib/statistics/ui";
 
 export type AnnualScope = "COMPANY" | "PERSONAL";
 

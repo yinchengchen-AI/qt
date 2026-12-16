@@ -1,5 +1,5 @@
 // 合同开票状态派生工具:由已开票金额(invoiced)与合同总额(total)比较得出。
-// 服务端列表/详情/导出复用,前端列表/详情通过 import @/lib/contract-billing 复用。
+// 服务端列表/详情/导出复用,前端列表/详情通过 import @/lib/contract/billing 复用。
 //
 // 语义(与 server/services/statistics.ts 中 getBillingStatus 一致):
 //   - invoiced < TOLERANCE            → NOT_STARTED  未开票(0/微小正数/负净额均视为未开票)
@@ -13,7 +13,7 @@
 // 视为已开(走 IN_PROGRESS); 0、负数、0.005 等 < TOLERANCE 的均视为未开,
 // 避免 decimal→number 残留(如 0.00499999)被误判为 IN_PROGRESS。
 import type { BillingStatus, PaymentProgressStatus } from "@/lib/types/enums";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 
 const TOLERANCE = MONEY_TOLERANCE.toNumber();
 

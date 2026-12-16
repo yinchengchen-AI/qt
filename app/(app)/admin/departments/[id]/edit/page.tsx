@@ -2,7 +2,7 @@
 import { ProForm, ProFormText, ProFormTreeSelect, ProFormDigit, ProFormSwitch } from "@ant-design/pro-components";
 import { App as AntdApp, Space, Tag, Typography } from "antd";
 import { useParams, useRouter } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";

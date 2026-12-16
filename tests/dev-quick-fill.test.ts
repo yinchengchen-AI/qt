@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getDevQuickFillPassword } from "@/lib/dev-quick-fill";
+import { getDevQuickFillPassword } from "@/lib/client/dev-quick-fill";
 
 describe("getDevQuickFillPassword", () => {
   it("非生产环境返回 DEV_QUICK_FILL_PASSWORD", () => {

@@ -1,6 +1,6 @@
 "use client";
 import { Checkbox, Space, Table, Tag, Typography } from "antd";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 
 const { Text } = Typography;

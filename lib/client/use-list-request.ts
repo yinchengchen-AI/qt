@@ -5,7 +5,7 @@ import { contractListQuerySchema } from "@/lib/validators/contract";
 import { invoiceListQuerySchema } from "@/lib/validators/invoice";
 import { paymentListQuerySchema } from "@/lib/validators/payment";
 import { userListQuerySchema } from "@/lib/validators/user";
-import { deriveKnownKeys } from "@/lib/known-keys";
+import { deriveKnownKeys } from "@/lib/shared/known-keys";
 
 export type ListParams = Record<string, unknown>;
 

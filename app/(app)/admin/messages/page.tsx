@@ -36,12 +36,12 @@ import {
 import dayjs, { type Dayjs } from "dayjs";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
-import { useT } from "@/lib/i18n";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useT } from "@/lib/shared/i18n";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { DateTimeCell } from "@/components/table-cells";
 import { StatusTag } from "@/components/status-tag";
-import { buildMessageLinkHref } from "@/lib/message-link";
-import { getStatusOptions } from "@/lib/status";
+import { buildMessageLinkHref } from "@/lib/message/link";
+import { getStatusOptions } from "@/lib/shared/status";
 
 const { Text } = Typography;
 
@@ -73,7 +73,7 @@ type RecycleRow = {
 
 type UserMini = { id: string; employeeNo: string; name: string };
 
-/** 消息类型下拉: 中文 label, 枚举 value (与 lib/status.ts 对齐) */
+/** 消息类型下拉: 中文 label, 枚举 value (与 lib/shared/status.ts 对齐) */
 const MESSAGE_TYPE_OPTIONS = getStatusOptions("message");
 
 export default function AdminMessagesArchivePage() {

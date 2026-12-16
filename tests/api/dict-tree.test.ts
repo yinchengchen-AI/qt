@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildDictTree, type DictFlatRow } from "@/lib/dict-tree";
+import { buildDictTree, type DictFlatRow } from "@/lib/dictionary/tree";
 
 const row = (code: string, label: string, parentCode: string | null): DictFlatRow => ({
   id: `id-${code}`,

@@ -1,8 +1,8 @@
 "use client";
 import { App as AntdApp, Alert, Button, Drawer, Form, Input, InputNumber, Space, Switch, Tag } from "antd";
 import { useEffect, useState } from "react";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { DICT_META } from "@/lib/dict-domain";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { DICT_META } from "@/lib/dictionary/domain";
 import type { DictRow } from "./DictTableView";
 
 type Props = {

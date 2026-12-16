@@ -6,8 +6,8 @@ import { useEffect, useState } from "react";
 import { App as AntdApp, Empty, Tag, Typography, Space, Button, Spin } from "antd";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
-import { useT } from "@/lib/i18n";
-import { formatDateTime } from "@/lib/format";
+import { useT } from "@/lib/shared/i18n";
+import { formatDateTime } from "@/lib/shared/format";
 
 const { Text, Paragraph } = Typography;
 

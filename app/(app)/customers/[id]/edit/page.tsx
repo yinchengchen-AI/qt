@@ -2,7 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
 import { FormPageSkeleton } from "@/components/form-page-skeleton";
 import { ErrorBox } from "@/components/callout";

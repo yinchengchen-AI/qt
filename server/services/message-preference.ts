@@ -13,7 +13,7 @@ import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { audit } from "@/server/audit";
-import { isSubscribable } from "@/lib/message-categories";
+import { isSubscribable } from "@/lib/message/categories";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
 
@@ -28,7 +28,7 @@ export async function listPreferences(user: SessionUser) {
   });
   const map = new Map<string, boolean>(rows.map((r) => [r.type, r.enabled]));
   // 返回 SUBSCRIBABLE 全部 type，未显式存 = enabled
-  const { SUBSCRIBABLE_MESSAGE_TYPES } = await import("@/lib/message-categories");
+  const { SUBSCRIBABLE_MESSAGE_TYPES } = await import("@/lib/message/categories");
   return SUBSCRIBABLE_MESSAGE_TYPES.map((type) => ({
     type,
     enabled: map.get(type) ?? true

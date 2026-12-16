@@ -1,6 +1,6 @@
 
 // 合同列表导出 XLSX — 入参与 GET /api/contracts 对齐
-import { exportFileTimestamp } from "@/lib/date-range";
+import { exportFileTimestamp } from "@/lib/shared/date-range";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
@@ -8,7 +8,7 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listContracts } from "@/server/services/contract";
 import { contractListQuerySchema } from "@/lib/validators/contract";
-import { formatRegion } from "@/lib/region";
+import { formatRegion } from "@/lib/shared/region";
 import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
 import { prisma } from "@/server/db/prisma";
 import {
@@ -16,8 +16,8 @@ import {
   PAYMENT_METHOD_MAP,
   CONTRACT_STATUS_MAP,
   BILLING_STATUS_MAP,
-} from "@/lib/enum-maps";
-import { formatDate } from "@/lib/format";
+} from "@/lib/shared/enum-maps";
+import { formatDate } from "@/lib/shared/format";
 
 // 与列表共用一份筛选 schema, 防止两处漂移后导出静默丢条件 (zod 默认 strip 未知键).
 // omit page/pageSize: 列表 schema 的分页默认值 (1/20) 会覆盖 exportMaxRows 兜底, 必须剥掉

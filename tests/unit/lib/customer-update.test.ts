@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildCustomerUpdateData } from "@/lib/customer-update";
+import { buildCustomerUpdateData } from "@/lib/customer/update";
 
 describe("buildCustomerUpdateData", () => {
   it("部分更新: 只传 name 时, 其它可空字段不进入 data (不会把 DB 旧值擦成 null)", () => {

@@ -5,7 +5,7 @@ import { runWithRequestContext } from "@/server/http/request-context";
 import { ok, err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
 import { listUserArchive } from "@/server/services/message";
-import { isMessageCategory } from "@/lib/message-categories";
+import { isMessageCategory } from "@/lib/message/categories";
 
 const query = z.object({
   page: z.coerce.number().int().min(1).default(1),

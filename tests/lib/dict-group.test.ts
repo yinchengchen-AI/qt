@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { groupDictByLegacy } from "@/lib/dict-client";
+import { groupDictByLegacy } from "@/lib/client/dict-client";
 
 describe("groupDictByLegacy", () => {
   it("把字典按 LEGACY- 前缀切成 system / legacy 两组, 并把 code 映射成 value (antd Select 兼容)", () => {

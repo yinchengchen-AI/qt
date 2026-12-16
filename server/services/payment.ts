@@ -12,7 +12,7 @@ import { emit, listAdminUserIds } from "@/server/events/bus";
 import { assertRecordWritable, ownerViaContract, parseStatusList } from "@/server/auth/ownership";
 import { runTransitionInTx } from "@/lib/status-machine";
 import { flushPendingKicks } from "@/server/notifications/hub";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
 
 export async function listPayments(

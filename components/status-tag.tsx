@@ -1,5 +1,5 @@
 import { Tag } from "antd";
-import { formatStatus, type StatusDomain } from "@/lib/status";
+import { formatStatus, type StatusDomain } from "@/lib/shared/status";
 
 type Props = {
   status: string | null | undefined;

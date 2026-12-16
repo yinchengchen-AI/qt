@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import { Button, Checkbox, Empty, Skeleton, Switch, Table, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { DICT_META } from "@/lib/dict-domain";
+import { DICT_META } from "@/lib/dictionary/domain";
 
 export type DictRow = {
   id: string;

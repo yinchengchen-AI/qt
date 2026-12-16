@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Empty, Skeleton, Tree, Tag, Input, Space, Button } from "antd";
 import type { DataNode } from "antd/es/tree";
 import { PlusOutlined, SearchOutlined } from "@ant-design/icons";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 export type DictTreeNode = {
   id: string;

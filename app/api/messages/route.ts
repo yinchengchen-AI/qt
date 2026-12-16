@@ -3,7 +3,7 @@ import { runWithRequestContext } from "@/server/http/request-context";
 import { ok, err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
 import { listMessages } from "@/server/services/message";
-import { isMessageCategory } from "@/lib/message-categories";
+import { isMessageCategory } from "@/lib/message/categories";
 
 const query = z.object({
   // 兼容老客户端: page/pageSize

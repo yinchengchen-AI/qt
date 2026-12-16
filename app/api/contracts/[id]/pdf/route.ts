@@ -8,7 +8,7 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { getContract, getContractOverview } from "@/server/services/contract";
 import { prisma } from "@/server/db/prisma";
 import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
-import { serviceTypeLabel, PAYMENT_METHOD_MAP, CONTRACT_STATUS_MAP, INVOICE_STATUS_MAP, PAYMENT_STATUS_MAP, REVIEW_ACTION_MAP } from "@/lib/enum-maps";
+import { serviceTypeLabel, PAYMENT_METHOD_MAP, CONTRACT_STATUS_MAP, INVOICE_STATUS_MAP, PAYMENT_STATUS_MAP, REVIEW_ACTION_MAP } from "@/lib/shared/enum-maps";
 import {
   pfAmount,
   pfDate,
@@ -16,7 +16,7 @@ import {
   pfPercent,
   pfPerson,
   pfText,
-} from "@/lib/print-format";
+} from "@/lib/shared/print-format";
 
 export async function GET(
   req: Request,

@@ -1,10 +1,10 @@
 // 锁住前端 KNOWN_KEYS 白名单, 防止以后误删导致某个过滤条件在列表里"看起来在筛, 实际没发出去".
 // 客户列表最近一次回归就是这个: customerType 被吞, 列表和导出都按不了类型筛.
 //
-// KNOWN_KEYS 现在由 deriveKnownKeys 从 5 个 listQuerySchema 反射得到 (lib/use-list-request.ts),
+// KNOWN_KEYS 现在由 deriveKnownKeys 从 5 个 listQuerySchema 反射得到 (lib/client/use-list-request.ts),
 // 加新筛选维度只需改对应 zod schema, use-list-request 自动跟着走, 本测试也会自动覆盖.
 import { describe, it, expect } from "vitest";
-import { KNOWN_KEYS } from "@/lib/use-list-request";
+import { KNOWN_KEYS } from "@/lib/client/use-list-request";
 
 describe("use-list-request KNOWN_KEYS 白名单", () => {
   it("包含所有 list 路由实际支持的过滤键 (keyword/status/scale/customerType/...ID)", () => {

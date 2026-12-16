@@ -3,7 +3,7 @@ import { runWithRequestContext } from "@/server/http/request-context";
 import { ok, err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
 import { getRegionStatistics } from "@/server/services/statistics";
-import { resolveDateRangeQuery } from "@/lib/date-range";
+import { resolveDateRangeQuery } from "@/lib/shared/date-range";
 
 const query = z.object({
   from: z.string().optional(),

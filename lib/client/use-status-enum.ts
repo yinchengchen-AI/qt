@@ -1,5 +1,5 @@
 "use client";
-import { formatStatus, getStatusOptions, type StatusDomain } from "@/lib/status";
+import { formatStatus, getStatusOptions, type StatusDomain } from "@/lib/shared/status";
 
 /** 形如 { DRAFT: { text: '草稿', status: 'Default' } };供 ProTable valueEnum 使用 */
 export function useStatusValueEnum(domain: StatusDomain): Record<string, { text: string; status: string }> {

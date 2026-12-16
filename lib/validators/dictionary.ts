@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary-categories";
+import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
 
 export const dictCategoryEnum = z.enum(ALLOWED_DICTIONARY_CATEGORIES);
 

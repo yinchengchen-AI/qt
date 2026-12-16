@@ -1,7 +1,7 @@
 // 金额计算统一工具。所有 taxAmount / amountExcludingTax / 累计比较走 Prisma.Decimal,
 // 避免 JS number 浮点漂移导致合同侧与发票侧判定不一致。
 import { Prisma } from "@prisma/client";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 
 export type MoneyBreakdown = {
   totalAmount: Prisma.Decimal;

@@ -1,8 +1,8 @@
 "use client";
 import { Button, Input, Segmented, Space, Tag } from "antd";
 import { LockOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { DICT_META } from "@/lib/dict-domain";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { DICT_META } from "@/lib/dictionary/domain";
 
 type Props = {
   category: string;

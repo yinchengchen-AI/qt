@@ -3,7 +3,7 @@
  * 字典同步器: 把 lib/types/enums.ts 里的状态机 enum 同步到 Dictionary 表
  *
  * 用途: 避免 enum 改了之后手工同步多份 (prisma/seed.ts / scripts/shared/seed-dicts.ts / Dictionary)
- * 单点真理 = lib/types/enums.ts (编译期常量) + lib/status.ts (label 翻译)
+ * 单点真理 = lib/types/enums.ts (编译期常量) + lib/shared/status.ts (label 翻译)
  *
  * 规则:
  *   - enum 数组里有 + Dictionary 缺 → insert (isActive=true)
@@ -36,7 +36,7 @@ type SyncTarget = {
   category: string;
   /** 状态 code 数组 (单点真理) */
   codes: readonly string[];
-  /** code -> 中文 label (跟 lib/status.ts 保持一致) */
+  /** code -> 中文 label (跟 lib/shared/status.ts 保持一致) */
   labelMap: Record<string, string>;
   /** code -> sort 序号 (省略则按数组下标 +1) */
   sortMap?: Record<string, number>;

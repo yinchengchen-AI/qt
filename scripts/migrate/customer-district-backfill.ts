@@ -16,7 +16,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { config } from "dotenv";
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { DIVISIONS, ZHEJIANG_DIVISIONS, type DivisionNode } from "../../lib/china-divisions";
+import { DIVISIONS, ZHEJIANG_DIVISIONS, type DivisionNode } from "../../lib/shared/china-divisions";
 
 config();
 

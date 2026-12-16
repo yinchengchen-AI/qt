@@ -3,7 +3,7 @@ import { ProForm, ProFormText, ProFormSelect } from "@ant-design/pro-components"
 import { App as AntdApp, Button, Space, Tag, theme, Typography } from "antd";
 import { CheckCircleOutlined, EditOutlined, IdcardOutlined, MailOutlined, PhoneOutlined, StopOutlined, UserOutlined, ApartmentOutlined, ArrowRightOutlined, LockOutlined } from "@ant-design/icons";
 import { useParams, useRouter } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";

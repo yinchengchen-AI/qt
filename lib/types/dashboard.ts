@@ -1,4 +1,4 @@
-import type { DateRange } from "@/lib/date-range";
+import type { DateRange } from "@/lib/shared/date-range";
 import type { AgingBuckets } from "@/lib/types/aging";
 
 type StatusSummary = {

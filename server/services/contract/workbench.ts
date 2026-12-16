@@ -13,7 +13,7 @@ import { prisma } from "@/server/db/prisma";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { SessionUser } from "@/lib/types/session";
-import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
+import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import { computeContractRisks, RISK_LEVEL_ORDER, type ContractRisk } from "@/server/services/contract/risk-score";
 import { buildRiskReport } from "@/server/services/contract/risk-report";
 import {

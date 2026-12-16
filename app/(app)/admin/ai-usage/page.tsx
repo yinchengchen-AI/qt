@@ -9,7 +9,7 @@ import { ProTable, type ProColumns } from "@ant-design/pro-components";
 import { Card, Col, Row, Statistic, Tag, Tooltip } from "antd";
 import dayjs from "dayjs";
 import { Page } from "@/components/page";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { PageHeader } from "@/components/page-header";
 import { DateTimeCell } from "@/components/table-cells";
 

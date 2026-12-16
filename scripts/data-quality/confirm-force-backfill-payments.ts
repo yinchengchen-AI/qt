@@ -29,7 +29,7 @@
  */
 import { prisma } from "@/server/db/prisma";
 import { paymentAction } from "@/server/services/payment";
-import { SYSTEM_USER_ID } from "@/lib/system";
+import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import type { SessionUser } from "@/lib/types/session";
 
 const APPLY = process.argv.includes("--apply");

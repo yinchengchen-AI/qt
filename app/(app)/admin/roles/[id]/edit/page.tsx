@@ -9,7 +9,7 @@ import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { ErrorBox } from "@/components/callout";
 import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import { PermissionMatrix, type Permission } from "@/components/admin/permission-matrix";
 
 const { Text } = Typography;

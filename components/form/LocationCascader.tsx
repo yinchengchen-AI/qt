@@ -1,7 +1,7 @@
 "use client";
 
 import { Cascader } from "antd";
-import { DIVISIONS, type DivisionNode } from "@/lib/china-divisions";
+import { DIVISIONS, type DivisionNode } from "@/lib/shared/china-divisions";
 
 type Props = {
   /**

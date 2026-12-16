@@ -10,7 +10,7 @@
 import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { emit } from "@/server/events/bus";
-import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
+import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import { isNoInvoiceOverdue, isInvoicePaymentGap, NO_INVOICE_DAYS } from "@/server/services/contract/linkage-checks";
 import type { JobResult } from "./runner";
 

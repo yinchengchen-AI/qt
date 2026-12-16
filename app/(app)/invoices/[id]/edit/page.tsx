@@ -16,12 +16,12 @@ import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar, AmountTaxFields } from "@/components/form";
 import { FormPageSkeleton } from "@/components/form-page-skeleton";
-import { proCustomRequest } from "@/lib/upload-client";
+import { proCustomRequest } from "@/lib/client/upload-client";
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
 import { AttachmentList, type AttachmentItem } from "@/components/file/attachment-list";
 import type { AttachmentSnapshot } from "@/lib/types/entities";
 import type { Invoice as InvoiceEntity } from "@/lib/types/entities";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import { hasPermission, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { StatusTag } from "@/components/status-tag";
 

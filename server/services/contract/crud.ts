@@ -7,12 +7,12 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { ContractCreateInput, ContractUpdateInput } from "@/lib/validators/contract";
 
 import {assertRecordWritable, parseStatusList} from "@/server/auth/ownership";
-import { buildRegionWhere } from "@/lib/region";
-import { getBillingStatus } from "@/lib/contract-billing";
+import { buildRegionWhere } from "@/lib/shared/region";
+import { getBillingStatus } from "@/lib/contract/billing";
 import { Prisma } from "@prisma/client";
-import { calcTaxBreakdown } from "@/lib/money";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
-import { INVOICE_LIMIT_COUNTED_STATUSES, INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
+import { calcTaxBreakdown } from "@/lib/shared/money";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { INVOICE_LIMIT_COUNTED_STATUSES, INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import { resolveAttachmentSnapshots } from "@/lib/attachment-snapshot";
 import { softDelete } from "@/lib/soft-delete";
 import { audit } from "@/server/audit";
@@ -37,7 +37,7 @@ export async function listContracts(
     keyword?: string;
     status?: string;
     customerId?: string;
-    // 客户区域 (省/市/区/镇街): 走 customer 关系过滤, 任一非空层参与过滤 (口径见 lib/region.ts)
+    // 客户区域 (省/市/区/镇街): 走 customer 关系过滤, 任一非空层参与过滤 (口径见 lib/shared/region.ts)
     province?: string;
     city?: string;
     district?: string;

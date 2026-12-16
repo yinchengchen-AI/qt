@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 type Props = {
   children: ReactNode;

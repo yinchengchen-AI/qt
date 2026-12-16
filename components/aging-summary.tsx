@@ -4,8 +4,8 @@ import { useMemo } from "react";
 import { Card, Progress, Space, Typography } from "antd";
 import Link from "next/link";
 import { StatGrid, type StatItem } from "@/components/stat-grid";
-import { formatCurrency } from "@/lib/format";
-import { useT } from "@/lib/i18n";
+import { formatCurrency } from "@/lib/shared/format";
+import { useT } from "@/lib/shared/i18n";
 import {
   AGING_BUCKET_KEYS,
   type AgingBucketKey,

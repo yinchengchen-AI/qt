@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import useSWR from "swr";
 import { App as AntdApp, DatePicker, Form, Input, InputNumber, Modal, Select, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
-import { toIsoDateTime } from "@/lib/format";
+import { toIsoDateTime } from "@/lib/shared/format";
 
 const { Text } = Typography;
 

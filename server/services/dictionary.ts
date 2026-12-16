@@ -1,6 +1,6 @@
 // 数据字典服务
 // - 16 类白名单（不允许新建 category）
-// - 只读类目 (lib/dict-domain.ts DICT_META.readonly: 枚举/状态机约束类 + REGION) 拒写
+// - 只读类目 (lib/dictionary/domain.ts DICT_META.readonly: 枚举/状态机约束类 + REGION) 拒写
 // - 增/改/启停/重排；删除 = 软停用 isActive=false
 // - 客户/合同等业务表 code 外键悬空风险,不允许硬删
 import { prisma } from "@/server/db/prisma";
@@ -9,8 +9,8 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
-import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary-categories";
-import { DICT_META } from "@/lib/dict-domain";
+import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
+import { DICT_META } from "@/lib/dictionary/domain";
 import { audit } from "@/server/audit";
 import type { Prisma } from "@prisma/client";
 

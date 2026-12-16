@@ -7,7 +7,7 @@
 // 必须一致产出 Z 后缀 ISO,空值 / 无效值必须降级为 undefined。
 import { describe, it, expect } from "vitest";
 import dayjs from "dayjs";
-import { toIsoDateTime } from "@/lib/format";
+import { toIsoDateTime } from "@/lib/shared/format";
 
 describe("toIsoDateTime — 多入口 ISO 转换", () => {
   it("dayjs 实例 → Z 后缀 ISO(锁住 ProFormDatePicker 入口)", () => {

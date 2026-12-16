@@ -12,12 +12,12 @@ import {
 import { App as AntdApp, Space, Typography } from "antd";
 
 import { useRouter } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
-import { useDict, groupDictByLegacy } from "@/lib/dict-client";
-import { useContractTitleAutofill } from "@/lib/use-contract-title-autofill";
-import { extractOptionLabel } from "@/lib/extract-option-label";
-import { toIsoDateTime } from "@/lib/format";
-import { proCustomRequest } from "@/lib/upload-client";
+import { useGoBack } from "@/lib/client/navigation";
+import { useDict, groupDictByLegacy } from "@/lib/client/dict-client";
+import { useContractTitleAutofill } from "@/lib/client/use-contract-title-autofill";
+import { extractOptionLabel } from "@/lib/shared/extract-option-label";
+import { toIsoDateTime } from "@/lib/shared/format";
+import { proCustomRequest } from "@/lib/client/upload-client";
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
@@ -146,7 +146,7 @@ export default function NewContractPage() {
                   optionFilterProp: "label",
                   onChange: (_value: unknown, option: unknown) => {
                     // ProFormSelect 搜索后会把 option.label 改写成 React element(用来高亮匹配子串),
-                    // 原始字符串只能靠 value 在同步保存的 map 里反查,见 lib/extract-option-label.ts
+                    // 原始字符串只能靠 value 在同步保存的 map 里反查,见 lib/shared/extract-option-label.ts
                     const label = extractOptionLabel(_value, option, customerNameById);
                     setSelectedCustomerLabel(label);
                     // 客户切换时,把"负责人"预填为该客户的业务负责人; 用户后续可手动改

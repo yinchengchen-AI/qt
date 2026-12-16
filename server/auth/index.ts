@@ -17,7 +17,7 @@ import { encode as defaultJwtEncode, decode as defaultJwtDecode } from "next-aut
 import { ROLE_PERMISSIONS, setRuntimePermissions, type Action, type Permission, type Resource } from "@/lib/shared/permissions";
 import type { RoleCode } from "@/lib/types/enums";
 import { env } from "@/server/config/env";
-import { envBool } from "@/lib/env-bool";
+import { envBool } from "@/lib/shared/env-bool";
 import {
   clearUserFails,
   getUserLockState,

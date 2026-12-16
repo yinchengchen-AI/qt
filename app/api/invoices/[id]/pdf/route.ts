@@ -7,7 +7,7 @@ import {
   INVOICE_TYPE_MAP,
   INVOICE_STATUS_MAP,
   PAYMENT_STATUS_MAP,
-} from "@/lib/enum-maps";
+} from "@/lib/shared/enum-maps";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { getInvoice } from "@/server/services/invoice";
@@ -20,7 +20,7 @@ import {
   pfPercent,
   pfPerson,
   pfText,
-} from "@/lib/print-format";
+} from "@/lib/shared/print-format";
 
 const TITLE_TYPE_MAP: Record<string, string> = {
   COMPANY: "公司",

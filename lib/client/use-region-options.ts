@@ -3,7 +3,7 @@
 // (此前两页各有一份逐字复制的 fetcher, 且失败时 SWR 静默吞错, cascader 无声变空面板)
 import { useCallback, useMemo } from "react";
 import useSWR from "swr";
-import { UNKNOWN_REGION_NODE, type RegionNode } from "@/lib/region";
+import { UNKNOWN_REGION_NODE, type RegionNode } from "@/lib/shared/region";
 
 export type RegionOptions = {
   regionOptions: RegionNode[];
@@ -22,7 +22,7 @@ export function useRegionOptions(): RegionOptions {
     revalidateOnFocus: false,
     dedupingInterval: 60_000
   });
-  // 末尾追加"未知"节点: legacy 导入客户的区域兜底值不在行政区划树内, 使其可被筛出 (见 lib/region.ts)
+  // 末尾追加"未知"节点: legacy 导入客户的区域兜底值不在行政区划树内, 使其可被筛出 (见 lib/shared/region.ts)
   const regionOptions = useMemo(
     () => (data ? [...data, UNKNOWN_REGION_NODE] : []),
     [data]

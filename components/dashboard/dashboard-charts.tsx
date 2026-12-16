@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { ProCard } from "@ant-design/pro-components";
 import { Col, Row } from "antd";
 import { EmptyState } from "@/components/empty-state";
-import { CONTRACT_STATUS_MAP } from "@/lib/enum-maps";
+import { CONTRACT_STATUS_MAP } from "@/lib/shared/enum-maps";
 import type { DashboardSummary } from "@/lib/types/dashboard";
 import { buildTownChartData } from "./dashboard-view-model";
 

@@ -7,7 +7,7 @@ import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
-import { resolveDateRangeQuery } from "@/lib/date-range";
+import { resolveDateRangeQuery } from "@/lib/shared/date-range";
 import { getSignerSummary } from "@/server/services/statistics";
 
 const query = z.object({

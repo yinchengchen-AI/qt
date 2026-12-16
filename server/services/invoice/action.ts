@@ -13,8 +13,8 @@ import {assertRecordWritable} from "@/server/auth/ownership";
 import { runTransitionInTx } from "@/lib/status-machine";
 import { flushPendingKicks } from "@/server/notifications/hub";
 import { refundPaymentInTx } from "@/server/services/payment";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
-import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice-amounts";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice/amounts";
 
 // R-08 复检 (DESIGN-v3.md:393 要求 submit/issue 环节执行):
 // 确认累计开票 (含本票, 本票在 DRAFT/PENDING_FINANCE 口径内) ≤ 合同总额。

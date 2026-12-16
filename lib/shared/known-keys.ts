@@ -5,7 +5,7 @@
 // (并集, 自动跳过 page / pageSize — 这两个由 use-list-request 内置处理)。
 //
 // 加新筛选维度时, 只需在对应 listQuerySchema 加字段, use-list-request 自动跟着走,
-// 不再需要手动改 lib/use-list-request.ts:KNOWN_KEYS + 同步 tests/lib/use-list-request.test.ts.
+// 不再需要手动改 lib/client/use-list-request.ts:KNOWN_KEYS + 同步 tests/lib/use-list-request.test.ts.
 import type { ZodObject } from "zod";
 
 /**

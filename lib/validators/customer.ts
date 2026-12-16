@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CUSTOMER_SCALE, CUSTOMER_TYPE } from "@/lib/types/enums";
-import { isValidCreditCode } from "@/lib/credit-code";
+import { isValidCreditCode } from "@/lib/customer/credit-code";
 
 export const customerCreateSchema = z.object({
   name: z.string().min(2, "客户名称至少 2 个字符").max(100),

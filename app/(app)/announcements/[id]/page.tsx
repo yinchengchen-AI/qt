@@ -6,10 +6,10 @@ import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { requireSession } from "@/server/auth/session";
 import { getAnnouncement } from "@/server/services/announcement";
-import { ROLE_LABEL } from "@/lib/status";
+import { ROLE_LABEL } from "@/lib/shared/status";
 import { DateTimeCell } from "@/components/table-cells";
 import { AnnouncementReadReporter } from "@/components/notifications/announcement-read-reporter";
-import { getT } from "@/lib/i18n";
+import { getT } from "@/lib/shared/i18n";
 
 const { Paragraph, Text } = Typography;
 

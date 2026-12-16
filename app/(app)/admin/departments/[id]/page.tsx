@@ -2,8 +2,8 @@
 import { ProCard, ProDescriptions, ProTable, type ProColumns } from "@ant-design/pro-components";
 import { Button, Space, Tag, Typography } from "antd";
 import { useParams, useRouter } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useGoBack } from "@/lib/client/navigation";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import useSWR from "swr";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";

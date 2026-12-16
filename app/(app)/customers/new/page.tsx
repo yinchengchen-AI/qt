@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import { CustomerForm, type CustomerFormValues } from "@/components/customers/customer-form";
 
 export default function NewCustomerPage() {

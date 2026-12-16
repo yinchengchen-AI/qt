@@ -2,13 +2,13 @@
 import { ProCard, ProTable, type ProColumns } from "@ant-design/pro-components";
 import { Tag } from "antd";
 import { useRouter } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useGoBack } from "@/lib/client/navigation";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { useSession } from "next-auth/react";
 import { ErrorBox } from "@/components/callout";
-import { formatDate } from "@/lib/format";
+import { formatDate } from "@/lib/shared/format";
 
 type Row = {
   certificateId: string;

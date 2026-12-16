@@ -31,12 +31,12 @@ import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { StatGrid, type StatItem } from "@/components/stat-grid";
 import { AiReportCard } from "@/components/statistics/ai-report-card";
-import { downloadExcel } from "@/lib/excel-client";
-import { fetchApiData } from "@/lib/fetch-api";
-import { formatCompact, formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { downloadExcel } from "@/lib/client/excel-client";
+import { fetchApiData } from "@/lib/client/fetch-api";
+import { formatCompact, formatCurrency, formatDate, formatDateTime } from "@/lib/shared/format";
 import { ACTION, RESOURCE } from "@/lib/shared/permissions";
-import { openPrintWindow } from "@/lib/print-client";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { openPrintWindow } from "@/lib/client/print-client";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import type {
   AnnualCustomerRow,
   AnnualOwnerRow,

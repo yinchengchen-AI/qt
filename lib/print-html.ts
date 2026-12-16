@@ -8,8 +8,8 @@
 // - 支持 KV 表(主信息)、汇总卡片(财务高亮)、富表(列表/明细)、签字占位
 // - 长内容用 page-break-inside: avoid 切分,避免撑破单页
 
-import { exportFileTimestamp } from "@/lib/date-range";
-import { formatDateTime } from "@/lib/format";
+import { exportFileTimestamp } from "@/lib/shared/date-range";
+import { formatDateTime } from "@/lib/shared/format";
 
 export type PrintRow = { label: string; value: string | number | null | undefined };
 

@@ -44,7 +44,7 @@ antd `ConfigProvider.theme`:`colorPrimary=#0a1c33`,`colorInfo=#0f2a47`,`colorWar
 - **`components/qt-mark.tsx`**（未实现；登录页 Q 字标目前内联在 `app/login/login-client.tsx`，Dashboard 侧栏未加独立 Logo 组件）
   复用登录页的 Q 字标 SVG(内联),`size` 控制尺寸,放在侧栏头部和移动端品牌条。
 
-新增 `lib/status.ts`:导出每个业务域的 `STATUS_PALETTE` 和 `formatStatus(status, type)` 工具函数,供 `StatusTag` 和各页 `valueEnum` 复用,消除重复的 `STATUS_COLOR` 常量。
+新增 `lib/shared/status.ts`:导出每个业务域的 `STATUS_PALETTE` 和 `formatStatus(status, type)` 工具函数,供 `StatusTag` 和各页 `valueEnum` 复用,消除重复的 `STATUS_COLOR` 常量。
 
 ## Shell 调整(只换强调色)
 
@@ -94,7 +94,7 @@ antd `ConfigProvider.theme`:`colorPrimary=#0a1c33`,`colorInfo=#0f2a47`,`colorWar
 
 ## Key files changed
 
-- 新建:`components/page.tsx`+css、`components/page-header.tsx`+css、`components/stat-grid.tsx`+css、`components/status-tag.tsx`+css、`components/empty-state.tsx`+css、`lib/status.ts`；设计令牌落地在 `app/globals.css`
+- 新建:`components/page.tsx`+css、`components/page-header.tsx`+css、`components/stat-grid.tsx`+css、`components/status-tag.tsx`+css、`components/empty-state.tsx`+css、`lib/shared/status.ts`；设计令牌落地在 `app/globals.css`
 - 改:`app/layout.tsx`(主题 token)、`app/globals.css`(变量定义)、`app/not-found.tsx`、`components/dashboard-shell.tsx`(ProLayout token)
 - 改主要业务 page:`app/dashboard/page.tsx` + `app/{customers,contracts,invoices,payments}/page.tsx` + `app/{customers,contracts,invoices,payments}/[id]/page.tsx` + 4 个 new/edit 表单 + 4 个 statistics + `app/messages/page.tsx` + `app/announcements/page.tsx` + 4 个 admin 子页
 

@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/page-header";
 import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
 import { ErrorBox } from "@/components/callout";
 import { DateCell } from "@/components/table-cells";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import { PermissionMatrix, type Permission } from "@/components/admin/permission-matrix";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;

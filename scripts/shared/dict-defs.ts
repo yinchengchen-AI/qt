@@ -2,15 +2,15 @@
  * 数据字典唯一定义源 (单点真理)
  * 消费方: prisma/seed.ts (开发全量 seed) 与 scripts/shared/seed-dicts.ts (生产轻量 seed)
  * 注意:
- *   - 16 类白名单见 lib/dictionary-categories.ts; 新增类目需同步 3 处:
- *     lib/dictionary-categories.ts + lib/dict-domain.ts + 本文件
+ *   - 16 类白名单见 lib/dictionary/categories.ts; 新增类目需同步 3 处:
+ *     lib/dictionary/categories.ts + lib/dictionary/domain.ts + 本文件
  *   - PERSONNEL_CERT_TYPE 不在白名单 (预留给人员证书模块), 仅经 legacy ?category= 分支可读
  *   - CUSTOMER_STATUS 已下线 (v0.5.0), PROJECT_STATUS 从未进白名单, 均不再 seed
  */
 export type DictDef = { category: string; code: string; label: string; sort: number };
 
 export const DICT_DEFS: readonly DictDef[] = [
-  // 服务类型 (label 与 lib/enum-maps.ts SERVICE_TYPE_MAP 一致)
+  // 服务类型 (label 与 lib/shared/enum-maps.ts SERVICE_TYPE_MAP 一致)
   { category: "SERVICE_TYPE", code: "SAFETY_CONSULT", label: "管理咨询", sort: 1 },
   { category: "SERVICE_TYPE", code: "SAFETY_TRAIN", label: "宣传教育培训", sort: 2 },
   { category: "SERVICE_TYPE", code: "HAZARD_ANA", label: "安全隐患排查", sort: 3 },

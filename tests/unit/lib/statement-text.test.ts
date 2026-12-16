@@ -3,7 +3,7 @@
 //   - parseStatementFile: .csv / .xlsx 文件 → 行记录
 import { describe, it, expect } from "vitest";
 import ExcelJS from "exceljs";
-import { parseDelimitedText } from "@/lib/statement-text";
+import { parseDelimitedText } from "@/lib/reconciliation/statement-text";
 import { parseStatementFile } from "@/server/services/reconciliation";
 
 describe("parseDelimitedText", () => {

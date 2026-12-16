@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Card, Col, Progress, Row, Skeleton, Tooltip, Typography } from "antd";
 import { InfoCircleOutlined } from "@ant-design/icons";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text } = Typography;
 

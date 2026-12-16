@@ -28,9 +28,9 @@ import {
 import { ReloadOutlined, SearchOutlined, UndoOutlined } from "@ant-design/icons";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { DateTimeCell } from "@/components/table-cells";
-import { useT } from "@/lib/i18n";
+import { useT } from "@/lib/shared/i18n";
 
 const { Text } = Typography;
 

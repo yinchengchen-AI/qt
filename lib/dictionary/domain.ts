@@ -1,9 +1,9 @@
 // 字典域元数据: 按"业务域"分组, 标记每个类目的 UI 形态 / 是否只读 / 中文标签
-// 与 lib/dictionary-categories.ts 互补:
+// 与 lib/dictionary/categories.ts 互补:
 //   - dictionary-categories.ts: 16 类白名单 + 中文 label (service 校验用)
 //   - dict-domain.ts: 类目按域分组 + UI 形态 + 只读护栏 (前端展示 + service 拒写用)
 
-import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary-categories";
+import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
 
 export type DictShape = "table" | "tree";
 

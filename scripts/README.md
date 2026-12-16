@@ -17,7 +17,7 @@ scripts/
     ├── reset-password.ts   重置任意用户密码: pnpm reset-password
     ├── seed-roles.ts       同步 system roles: pnpm seed-roles
     ├── seed-dicts.ts       同步 8 类数据字典: pnpm seed-dicts
-    └── generate-divisions.cjs  重新生成 lib/china-divisions.ts: pnpm divisions
+    └── generate-divisions.cjs  重新生成 lib/shared/china-divisions.ts: pnpm divisions
 ```
 
 ## 常用命令
@@ -56,4 +56,4 @@ scripts/
 - `prod/backup.sh` **同时被 dev 复用**: 行为差异由 `DOCKER_PG` / `BACKUP_DIR` / `BACKUP_MIRROR_MINIO` 控制, 不需要 `backup-prod.sh` 副本。
 - `dev-up.sh` 走 `prisma migrate dev` (会改 schema), 生产部署走 `prisma migrate deploy` (只应用, 不会改 schema)。**两个命令不能混用**。
 - `audit-cleanup.sh` 默认 5 年, 详见 `lib/permissions` / 设计文档 §13。
-- `generate-divisions.cjs` 产出物 `lib/china-divisions.ts` 已在仓库, 平时不用跑; 区划数据调整 (比如杭州新增区) 时重跑一次, 把新文件 commit 进来。
+- `generate-divisions.cjs` 产出物 `lib/shared/china-divisions.ts` 已在仓库, 平时不用跑; 区划数据调整 (比如杭州新增区) 时重跑一次, 把新文件 commit 进来。

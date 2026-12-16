@@ -4,7 +4,7 @@
 // - 行级隔离: 仍调 listCustomers, SALES 用户只会导出自己负责的客户
 // - 上限 10000 行, 够用
 import { z } from "zod";
-import { exportFileTimestamp } from "@/lib/date-range";
+import { exportFileTimestamp } from "@/lib/shared/date-range";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { err } from "@/server/http/api";
 import { requireSession } from "@/server/auth/session";
@@ -13,9 +13,9 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listCustomers } from "@/server/services/customer";
 import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/lib/excel";
 import { prisma } from "@/server/db/prisma";
-import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary-categories";
-import { formatDateTime } from "@/lib/format";
-import { formatRegion } from "@/lib/region";
+import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
+import { formatDateTime } from "@/lib/shared/format";
+import { formatRegion } from "@/lib/shared/region";
 
 // 把动态字典(category+code -> label)拍平成一个查找表
 async function loadDict(): Promise<Record<string, string>> {

@@ -2,15 +2,15 @@
 import { ProForm, ProFormText, ProFormSelect } from "@ant-design/pro-components";
 import { App as AntdApp, Modal, Space, Typography, Button, Input, Alert, theme } from "antd";
 import { CheckCircleOutlined, CopyOutlined, KeyOutlined, SafetyCertificateOutlined, StopOutlined, UserOutlined, ApartmentOutlined, MailOutlined, PhoneOutlined, IdcardOutlined } from "@ant-design/icons";
-import { copyToClipboard } from "@/lib/copy";
+import { copyToClipboard } from "@/lib/client/copy";
 import { useRouter } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { FormSection, FormGrid, FormCard } from "@/components/form";
 import { DepartmentTreeSelect } from "@/components/admin/department-tree-select";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text } = Typography;
 

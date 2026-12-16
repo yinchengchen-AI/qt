@@ -11,7 +11,7 @@ import type { RiskReport } from "@/server/services/contract/risk-report";
 import { RISK_DIMENSION_LABELS } from "@/server/services/contract/risk-report";
 import { AI_FEATURE, callAiChat } from "@/server/services/ai-client";
 import { env } from "@/server/config/env";
-import { SYSTEM_USER_ID } from "@/lib/system";
+import { SYSTEM_USER_ID } from "@/lib/shared/system";
 
 export type ContractAiAnalysis = {
   summary: string;

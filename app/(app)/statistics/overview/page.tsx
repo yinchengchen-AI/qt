@@ -10,10 +10,10 @@ import { PageHeader } from "@/components/page-header";
 import { StatGrid, type StatItem } from "@/components/stat-grid";
 import { AiReportCard } from "@/components/statistics/ai-report-card";
 import { EmptyState } from "@/components/empty-state";
-import { formatCurrency } from "@/lib/format";
-import { downloadExcel } from "@/lib/excel-client";
-import { useResponsive } from "@/lib/use-breakpoint";
-import { toDateRangeQuery } from "@/lib/date-range";
+import { formatCurrency } from "@/lib/shared/format";
+import { downloadExcel } from "@/lib/client/excel-client";
+import { useResponsive } from "@/lib/client/use-breakpoint";
+import { toDateRangeQuery } from "@/lib/shared/date-range";
 
 type Series = { month: string; contractAmount: number; invoiceAmount: number; paymentAmount: number }[];
 type Overview = {

@@ -1,11 +1,11 @@
-// 前端预览计算(lib/tax.ts)单元测试
+// 前端预览计算(lib/shared/tax.ts)单元测试
 // 覆盖: calcTaxBreakdownPreview 基本用例 + 非法输入兜底
-//       与 lib/money.ts calcTaxBreakdown(Prisma.Decimal 服务端权威实现) 的 parity, 防两实现漂移
+//       与 lib/shared/money.ts calcTaxBreakdown(Prisma.Decimal 服务端权威实现) 的 parity, 防两实现漂移
 //       OVER_LIMIT_TOLERANCE 与 MONEY_TOLERANCE 对齐哨兵
 import { describe, it, expect } from "vitest";
-import { calcTaxBreakdownPreview, OVER_LIMIT_TOLERANCE } from "@/lib/tax";
-import { calcTaxBreakdown } from "@/lib/money";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { calcTaxBreakdownPreview, OVER_LIMIT_TOLERANCE } from "@/lib/shared/tax";
+import { calcTaxBreakdown } from "@/lib/shared/money";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { TAX_RATE_OPTIONS } from "@/lib/validators/_shared";
 
 describe("calcTaxBreakdownPreview", () => {

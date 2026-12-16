@@ -13,8 +13,8 @@ import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { StatGrid, type StatItem } from "@/components/stat-grid";
 import { EmptyState } from "@/components/empty-state";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/shared/format";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 
 const { Text } = Typography;
 

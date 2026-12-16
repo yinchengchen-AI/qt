@@ -8,15 +8,15 @@ import {
 import { App as AntdApp, Alert, Space, Tag, Typography } from "antd";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import { useEffect, useRef, useState } from "react";
 import dayjs from "dayjs";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar, AmountTaxFields } from "@/components/form";
-import { proCustomRequest } from "@/lib/upload-client";
-import { formatCurrency } from "@/lib/format";
-import { OVER_LIMIT_TOLERANCE } from "@/lib/tax";
+import { proCustomRequest } from "@/lib/client/upload-client";
+import { formatCurrency } from "@/lib/shared/format";
+import { OVER_LIMIT_TOLERANCE } from "@/lib/shared/tax";
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
 
 const { Text } = Typography;

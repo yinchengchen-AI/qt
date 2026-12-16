@@ -8,14 +8,14 @@ import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
-import { resolveStatsRange } from "@/lib/date-range";
+import { resolveStatsRange } from "@/lib/shared/date-range";
 import {
   getPerformanceRanking,
   getPerformanceContractDetail
 } from "@/server/services/statistics";
 import { renderPrintHtml, type PrintDoc } from "@/lib/print-html";
 import { exportMaxRows } from "@/lib/excel";
-import { pfAmount, pfDate } from "@/lib/print-format";
+import { pfAmount, pfDate } from "@/lib/shared/print-format";
 
 const query = z.object({
   dimension: z.enum(["owner", "signer", "region"]).default("owner"),

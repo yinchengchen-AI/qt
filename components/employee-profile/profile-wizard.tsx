@@ -6,11 +6,11 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { ProvinceCityDistrict } from "./province-city-district";
 import { SubtableEditor } from "./subtable-editor";
-import { useDict } from "@/lib/dict-client";
-import { uploadFileToMinIO } from "@/lib/upload-client";
+import { useDict } from "@/lib/client/dict-client";
+import { uploadFileToMinIO } from "@/lib/client/upload-client";
 import { FormSection, FormGrid } from "@/components/form";
-import { toIsoDateTime } from "@/lib/format";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { toIsoDateTime } from "@/lib/shared/format";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import type { FullEmployeeProfileDto } from "@/lib/types/employee-profile";
 
 const { Text, Title } = Typography;

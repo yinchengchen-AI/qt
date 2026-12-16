@@ -2,7 +2,7 @@
 
 import { AuditOutlined, FileTextOutlined, MoneyCollectOutlined, TeamOutlined } from "@ant-design/icons";
 import { StatGrid, type StatItem } from "@/components/stat-grid";
-import { formatCompact } from "@/lib/format";
+import { formatCompact } from "@/lib/shared/format";
 import type { DashboardSummary } from "@/lib/types/dashboard";
 
 type Props = {

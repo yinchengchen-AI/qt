@@ -10,7 +10,7 @@ import {
   dictCreateSchema,
   dictListQuerySchema,
 } from "@/lib/validators/dictionary";
-import { buildDictTree } from "@/lib/dict-tree";
+import { buildDictTree } from "@/lib/dictionary/tree";
 
 const legacyQuery = z.object({ category: z.string().min(1) });
 

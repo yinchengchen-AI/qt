@@ -7,9 +7,9 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type {InvoiceCreateInput, InvoiceUpdateInput} from "@/lib/validators/invoice";
 import { Prisma } from "@prisma/client";
 import { assertRecordWritable, parseStatusList } from "@/server/auth/ownership";
-import { calcTaxBreakdown } from "@/lib/money";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
-import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice-amounts";
+import { calcTaxBreakdown } from "@/lib/shared/money";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice/amounts";
 import { resolveAttachmentSnapshots } from "@/lib/attachment-snapshot";
 
 export async function listInvoices(

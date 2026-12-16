@@ -8,7 +8,7 @@
 //
 // 单例启动:Next.js dev hot-reload 会重新 import,globalThis 哨兵防重复启动。
 import { broadcastKickAll } from "./hub";
-import { logger } from "@/lib/logger";
+import { logger } from "@/lib/shared/logger";
 
 const KICK_INTERVAL_MS = 5_000;
 

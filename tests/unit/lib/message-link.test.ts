@@ -1,11 +1,11 @@
-// lib/message-link.ts 单测
+// lib/message/link.ts 单测
 //
 // 覆盖:
 //   - 常规 kind 翻路径
 //   - 防御性归一化:null / id 缺失 / 未知 kind / link 为空对象
 //   - 额外字段（如 kind=customer 时的 suggest）会作为 query string 拼回
 import { describe, it, expect } from "vitest";
-import { buildMessageLinkHref } from "@/lib/message-link";
+import { buildMessageLinkHref } from "@/lib/message/link";
 
 describe("buildMessageLinkHref", () => {
   it("contract → /contracts/{id}", () => {

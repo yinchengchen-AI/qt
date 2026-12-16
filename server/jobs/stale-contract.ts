@@ -21,8 +21,8 @@
 import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { emit, listAdminUserIds } from "@/server/events/bus";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
-import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import type { JobResult } from "./runner";
 
 const DAY_MS = 86_400_000;

@@ -171,9 +171,9 @@ Object keys follow `contracts/{yyyy}/{mm}/{cuid}-{slug}.{ext}`. Soft delete remo
 
 - **Server Components by default**. Add `"use client"` only for state, effects, or browser APIs.
 - **TypeScript strict** is enabled. Avoid `@ts-ignore`; prefer narrowing or safe defaults.
-- **Use existing data-fetching hooks** (`lib/use-list-request.ts`, `lib/use-action-call.ts`) instead of ad-hoc `fetch` in client components.
-- **Money calculations** use `Prisma.Decimal` or the helpers in `lib/money.ts`; never plain `number` arithmetic for business totals.
-- **Date handling** uses `dayjs` consistently; `lib/date-range.ts` has shared range helpers.
+- **Use existing data-fetching hooks** (`lib/client/use-list-request.ts`, `lib/client/use-action-call.ts`) instead of ad-hoc `fetch` in client components.
+- **Money calculations** use `Prisma.Decimal` or the helpers in `lib/shared/money.ts`; never plain `number` arithmetic for business totals.
+- **Date handling** uses `dayjs` consistently; `lib/shared/date-range.ts` has shared range helpers.
 
 ## Database Migration Rules
 

@@ -21,7 +21,7 @@ import { App as AntdApp, Button, Space, Tag, Tooltip } from "antd";
 import { DownloadOutlined, LinkOutlined, RobotOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { Page } from "@/components/page";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { PageHeader } from "@/components/page-header";
 import { StatusTag } from "@/components/status-tag";
 import {
@@ -30,11 +30,11 @@ import {
   shortAction,
   shortActionLabel,
   fieldLabel,
-} from "@/lib/operation-log-format";
+} from "@/lib/operation-log/format";
 import { DateTimeCell } from "@/components/table-cells";
-import { SYSTEM_USER_ID } from "@/lib/system";
+import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import { OperationLogDrawer } from "@/components/admin/operation-log-drawer";
-import { downloadExcel } from "@/lib/excel-client";
+import { downloadExcel } from "@/lib/client/excel-client";
 
 type Actor = {
   id: string;

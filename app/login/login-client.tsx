@@ -5,7 +5,7 @@ import { App as AntdApp, Button, Checkbox, Form, Input, Modal, message as antMes
 import { LockOutlined, UserOutlined, FileTextOutlined, TeamOutlined, BarChartOutlined } from "@ant-design/icons";
 import { signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { safeCallbackUrl } from "@/lib/safe-callback-url";
+import { safeCallbackUrl } from "@/lib/shared/safe-callback-url";
 import styles from "./login.module.css";
 
 const ERROR_MAP: Record<string, string> = {
@@ -41,8 +41,8 @@ const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "v2.0";
 
 type FormValues = { employeeNo: string; password: string };
 
-// callbackUrl 安全校验: 抽到 lib/safe-callback-url.ts, 方便单测
-// 见 lib/safe-callback-url.ts 完整注释
+// callbackUrl 安全校验: 抽到 lib/shared/safe-callback-url.ts, 方便单测
+// 见 lib/shared/safe-callback-url.ts 完整注释
 
 /** 改密表单: resetToken 来自 ?resetToken=xxx, 新密码至少 8 字符 */
 function ChangePasswordForm({ token, onDone }: { token: string; onDone: () => void }) {

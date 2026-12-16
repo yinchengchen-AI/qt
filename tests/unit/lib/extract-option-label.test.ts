@@ -7,7 +7,7 @@
 //   2) 兜底:option.name / option.title / string 类型的 option.label
 //   3) React element 形态的 label 永远不直接采用(它会绕过类型守卫)
 import { describe, it, expect } from "vitest";
-import { extractOptionLabel } from "@/lib/extract-option-label";
+import { extractOptionLabel } from "@/lib/shared/extract-option-label";
 
 // 构造一个模拟 ProFormSelect 搜索后传回的 option.label(被改写成 React element)
 const fakeReactElement = {

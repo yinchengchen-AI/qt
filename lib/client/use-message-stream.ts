@@ -9,7 +9,7 @@
 //
 // 单例 EventSource,跨多个组件共享。组件各自注册 listener,卸载时移除。
 import { useEffect, useRef } from "react";
-import type { MessageRowPayload } from "@/lib/message-types";
+import type { MessageRowPayload } from "@/lib/message/types";
 
 type KickListener = () => void;
 type NewMessageListener = (row: MessageRowPayload) => void;

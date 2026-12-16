@@ -5,7 +5,7 @@ import { EditOutlined } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
 import { Page } from "@/components/page";
-import { useResponsive } from "@/lib/use-breakpoint";
+import { useResponsive } from "@/lib/client/use-breakpoint";
 import { PageHeader } from "@/components/page-header";
 import { PermissionMatrix, type Permission } from "@/components/admin/permission-matrix";
 

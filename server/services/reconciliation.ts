@@ -12,7 +12,7 @@ import { audit } from "@/server/audit";
 import { emit } from "@/server/events/bus";
 import { listAdminUserIds } from "@/server/events/bus";
 import { flushPendingKicks } from "@/server/notifications/hub";
-import { MONEY_TOLERANCE } from "@/lib/money-tolerance";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import type { BankTransaction, Payment, Invoice, Contract, Customer } from "@prisma/client";
 import type ExcelJS from "exceljs";
 
@@ -152,7 +152,7 @@ export async function parseStatementFile(
 
   let rows: Array<Record<string, unknown>>;
   if (lower.endsWith(".csv") || lower.endsWith(".txt")) {
-    const { parseDelimitedText } = await import("@/lib/statement-text");
+    const { parseDelimitedText } = await import("@/lib/reconciliation/statement-text");
     rows = parseDelimitedText(buffer.toString("utf-8"));
   } else if (lower.endsWith(".xlsx")) {
     const { default: ExcelJS } = await import("exceljs");

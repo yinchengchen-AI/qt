@@ -1,6 +1,6 @@
 "use client";
 import { useParams } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import { useSession } from "next-auth/react";
 import useSWR from "swr";
 import { Page } from "@/components/page";

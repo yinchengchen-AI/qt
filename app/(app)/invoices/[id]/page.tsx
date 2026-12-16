@@ -2,7 +2,7 @@
 import { ProCard, ProDescriptions } from "@ant-design/pro-components";
 import { Button, Space, Modal, Input, App as AntdApp } from "antd";
 import { useParams, useRouter } from "next/navigation";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack } from "@/lib/client/navigation";
 import { hasPermission, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { AttachmentSnapshot, Invoice as InvoiceEntity } from "@/lib/types/entities";
 import useSWR from "swr";
@@ -12,12 +12,12 @@ import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
 import { DetailPageSkeleton } from "@/components/detail-page-skeleton";
 import { StatusTag } from "@/components/status-tag";
-import { useActionCall } from "@/lib/use-action-call";
+import { useActionCall } from "@/lib/client/use-action-call";
 import { CurrencyCell, DateTimeCell, PercentCell } from "@/components/table-cells";
 import { EditOutlined, FilePdfOutlined } from "@ant-design/icons";
-import { openPrintWindow } from "@/lib/print-client";
+import { openPrintWindow } from "@/lib/client/print-client";
 import { AttachmentList } from "@/components/file/attachment-list";
-import { INVOICE_TYPE_MAP, TITLE_TYPE_MAP } from "@/lib/enum-maps";
+import { INVOICE_TYPE_MAP, TITLE_TYPE_MAP } from "@/lib/shared/enum-maps";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 

@@ -15,7 +15,7 @@ import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
 import { subscribe, heartbeatFrame } from "@/server/notifications/hub";
 import "@/server/notifications/scheduler"; // 启动 5s kick 调度器
-import { logger } from "@/lib/logger";
+import { logger } from "@/lib/shared/logger";
 
 export const runtime = "nodejs";
 // 长连接;Next.js dev / Node 生产都允许 maxDuration 上调

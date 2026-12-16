@@ -5,7 +5,7 @@
 //   4. 浮点容差: invoiced == total - 0.005 → COMPLETED
 //   5. 负净额: 净额为负(red-flush 反向) → NOT_STARTED
 import { describe, it, expect } from "vitest";
-import { getBillingStatus, getPaymentStatus } from "@/lib/contract-billing";
+import { getBillingStatus, getPaymentStatus } from "@/lib/contract/billing";
 
 describe("getBillingStatus", () => {
   it("returns NOT_STARTED when invoiced is 0 (0/0 case)", () => {

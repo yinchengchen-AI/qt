@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
-import type { DateRange } from "@/lib/date-range";
-import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice-amounts";
+import type { DateRange } from "@/lib/shared/date-range";
+import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import { ownerEq, ownerViaContract } from "@/server/auth/ownership";
 import { requirePermission } from "@/server/auth/permissions";
 import { ACTION, RESOURCE } from "@/lib/shared/permissions";

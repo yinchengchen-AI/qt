@@ -403,7 +403,7 @@ dev 模式无：
 - **合同 7→3 状态机**：DRAFT / ACTIVE / CLOSED；SQL 迁移带断言 + 备份到 `_Contract_status_simplify_bak`；4668 合同一次性收敛（524 ACTIVE / 4109 CLOSED / 35 DRAFT）
 - **合同自动状态机 cron**：`contract-auto-publish`（DRAFT 字段完整+附件 → ACTIVE）+ `contract-auto-complete`（ACTIVE 开票足额 → CLOSED）
 - **企业资产库下线**（v0.3.0 末尾）：`CompanyAsset` + `Attachment.assetId/isPrimary` DROP、`RESOURCE.ASSET` 权限矩阵回收、`asset-expiring` job 拆除、`app/(app)/assets/` 等 9 个目录/文件移除、`ASSET_*` 错误码/i18n/字典白名单清理
-- **统计分析 round-2 收尾**：`lib/date-range.ts` 统一前后端日期范围、`scripts/dev/seed-customers-contracts.ts` 测试数据、4 条真实 DB 集成断言
+- **统计分析 round-2 收尾**：`lib/shared/date-range.ts` 统一前后端日期范围、`scripts/dev/seed-customers-contracts.ts` 测试数据、4 条真实 DB 集成断言
 - 部署 hotfix：Zod v4 `.partial()` 不允许在含 `.refine()` 的 schema — `announcementFields` 单点真理；`20260626_invoice_attachments_json` 加 `IF NOT EXISTS` 幂等
 
 ### A.3 v0.3.1（2026-06-26）员工档案 + 证书到期 + 资产清理后续
@@ -442,7 +442,7 @@ dev 模式无：
 - `lib/excel.ts` 新增 `attachmentHeader()`，统一 `filename=ASCII_fallback; filename*=UTF-8''<percent-encoded>` 双形式
 - 8 个导出端点（统计 4 / 合同 / 客户 / 回款 / 开票）+ `/api/files/raw/[id]` 走 `attachmentHeader`
 - 新建开票 / 登记回款 `ProFormSelect` option label 拼接 `合同号 · 合同标题 · 合同总额`
-- `lib/excel-client.ts` `downloadExcel` 解析逻辑改：优先 `filename*=UTF-8''` + `decodeURIComponent`，fallback 才退到 ASCII
+- `lib/client/excel-client.ts` `downloadExcel` 解析逻辑改：优先 `filename*=UTF-8''` + `decodeURIComponent`，fallback 才退到 ASCII
 - `tests/unit/lib/excel.test.ts` 加 4 条 `attachmentHeader` 单测
 
 ### B.3 v0.5.1+ 增量小修（2026-06-29）

@@ -1,4 +1,4 @@
-import type { StatusDomain } from "@/lib/status";
+import type { StatusDomain } from "@/lib/shared/status";
 
 /** 把 ENTITY 字符串映射成人类可读中文标签（用于表格 / 抽屉） */
 export const ENTITY_LABELS: Record<string, string> = {

@@ -1,4 +1,4 @@
-import { formatCompact } from "@/lib/format";
+import { formatCompact } from "@/lib/shared/format";
 import type { DashboardSummary } from "@/lib/types/dashboard";
 
 export function buildTownChartData(

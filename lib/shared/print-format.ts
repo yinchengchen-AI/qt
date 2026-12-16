@@ -1,6 +1,6 @@
 // 打印文档(PDF 打印页)专用字段格式化。
 // 与页面端区分: 空值统一 "—"(打印稿更正式), 金额带 ¥ 与千分位。
-// 全部基于 lib/format.ts 包装, 不重复实现格式化逻辑。
+// 全部基于 lib/shared/format.ts 包装, 不重复实现格式化逻辑。
 // 使用方: app/api/...[id]/pdf/route.ts 各打印路由。
 
 import {
@@ -8,7 +8,7 @@ import {
   formatDate,
   formatDateTime,
   formatPercent,
-} from "@/lib/format";
+} from "@/lib/shared/format";
 
 /** 打印文档空值占位符 */
 export const PRINT_EMPTY = "—";

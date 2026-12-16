@@ -37,7 +37,7 @@ $PSDefaultParameterValues[''Out-File:Encoding''] = ''utf8''
 
 ```powershell
 git log --oneline -3          # 提交信息里的中文应正常
-Get-Content lib/i18n.ts -TotalCount 3   # 文件里的中文注释应正常
+Get-Content lib/shared/i18n.ts -TotalCount 3   # 文件里的中文注释应正常
 ```
 
 **永久生效**:把下面三行加到 PowerShell profile:
@@ -135,7 +135,7 @@ WSL (Ubuntu) 用户:在 `/etc/default/locale` 里设 `LANG=en_US.UTF-8`,然后 `
 
 - `lib/excel.ts` `attachmentHeader()` 已经用 RFC 5987 的 `filename*=UTF-8''<percent-encoded>`
   发送中文 .xlsx 文件名,Chrome / Edge / Firefox / Safari 都看 `filename*`。
-- `lib/upload-client.ts` 走 Next.js proxy → `/api/files/upload/[id]`,MinIO
+- `lib/client/upload-client.ts` 走 Next.js proxy → `/api/files/upload/[id]`,MinIO
   PutObjectCommand 的 ContentType / Metadata 全程 UTF-8。
 - 所有 server action / route handler 走 `Response` / `NextResponse.json()`,Next 16
   默认带 `Content-Type: application/json; charset=utf-8`。
