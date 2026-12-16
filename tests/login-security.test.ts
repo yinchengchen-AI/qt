@@ -16,7 +16,7 @@ import {
   RESET_TOKEN_TTL_MS
 } from "@/server/auth/password-reset";
 
-describe("IP 限速 (lib/login-rate-limit)", () => {
+describe("IP 限速 (server/auth/login-rate-limit)", () => {
   it("空 bucket 时不算限速", () => {
     expect(isIpRateLimited("1.2.3.4")).toBe(false);
     expect(countIpFails("1.2.3.4")).toBe(0);

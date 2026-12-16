@@ -5,7 +5,7 @@
 // 找不到列,抛 P2022 "column does not exist" → 路由 catch 后 500。
 // 之前所有 customer-location 测试都是 grep 源码,没碰真实 DB,漏掉了运行时校验。
 //
-// 本测试在 vitest 进程内复用 lib/prisma 的 PrismaClient,对 _prisma_migrations 表
+// 本测试在 vitest 进程内复用 server/db/prisma 的 PrismaClient,对 _prisma_migrations 表
 // 与 Customer 表做最小读取,确认迁移已应用且 Prisma client 能读 district。DB 不可达时
 // skip(开发/CI 启动 docker 后再跑一次即可)。 vitest 的 skip 是在注册时求值的,
 // 不能用 describe.skipIf 包变量,这里用 try/catch + 显式 throw 让 beforeAll 失败时

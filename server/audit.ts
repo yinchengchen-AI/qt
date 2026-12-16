@@ -3,7 +3,7 @@
 //                    + userAgent / requestId / method / path / status / errorMessage
 //
 // 设计要点：
-//   - 自动从 AsyncLocalStorage (lib/request-context) 读取 IP/UA/requestId/method/path。
+//   - 自动从 AsyncLocalStorage (server/http/request-context) 读取 IP/UA/requestId/method/path。
 //     service 层调用 audit() 时无需手动塞入，由上游 runWithRequestContext 注入。
 //   - 调用方仍可显式覆盖 input.ip / input.userAgent（保持向后兼容）。
 //   - 拿不到 ctx 时（脚本 / 单元测试 / 后台 job） 新字段为 null，不影响主流程。

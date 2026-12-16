@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 /**
  * 插 5 个 system roles (ADMIN/SALES/FINANCE/OPS/EXPERT) + id="system" 的占位 user,
- * 用 lib/permissions 里的 ROLE_PERMISSIONS 作为 permissions 字段。
+ * 用 lib/shared/permissions 里的 ROLE_PERMISSIONS 作为 permissions 字段。
  *
  * 适用场景: 生产部署 (不跑 seed) 但 create-admin.ts 需要 ADMIN role 存在。
  *
