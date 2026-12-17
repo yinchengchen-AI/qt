@@ -27,6 +27,7 @@ test.describe.serial("场景 5: 会话生命周期", () => {
   });
 
   test("05.2 同一浏览器切换 admin → sales", async ({ page, context }) => {
+    test.setTimeout(90_000);
     // 清 cookies
     await context.clearCookies();
     // admin 侧使用已验证的测试会话
@@ -45,17 +46,27 @@ test.describe.serial("场景 5: 会话生命周期", () => {
     await page.waitForLoadState("networkidle");
     await page.getByPlaceholder("工号", { exact: true }).fill("sales");
     await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-    const salesResponsePromise = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/auth/callback/credentials" && response.request().method() === "POST"
-    );
-    await page.getByRole("button", { name: "登 录", exact: true }).click();
-    const salesResponse = await salesResponsePromise;
+    const submitSales = async () => {
+      const responsePromise = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === "/api/auth/callback/credentials" && response.request().method() === "POST"
+      );
+      await page.getByRole("button", { name: "登 录", exact: true }).click();
+      return responsePromise;
+    };
+    let salesResponse = await submitSales();
     console.log(`[DIAG 05.2] sales credentials status=${salesResponse.status()}`);
+    if (salesResponse.status() === 429) {
+      console.log("[DIAG 05.2] credentials rate limited; waiting 60s before one retry");
+      await page.waitForTimeout(60_000);
+      salesResponse = await submitSales();
+      console.log(`[DIAG 05.2] retry credentials status=${salesResponse.status()}`);
+    }
+    if (!salesResponse.ok()) throw new Error(`sales login failed with HTTP ${salesResponse.status()}`);
     try {
       await page.waitForURL(/dashboard/, { timeout: 10000 });
     } catch (error) {
-      console.log(`[DIAG 05.2] url=${page.url()} readyState=${await page.evaluate(() => document.readyState)}`);
-      throw error;
+      const readyState = await page.evaluate(() => document.readyState);
+      throw new Error(`sales login navigation failed after HTTP ${salesResponse.status()}; url=${page.url()} readyState=${readyState}`, { cause: error });
     }
   });
 });
