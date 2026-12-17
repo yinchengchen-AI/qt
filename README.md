@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.28.2-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.28.3-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.28.2**(2026-12-16)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.28.3**(2026-12-17)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-12-16 — 操作日志改为服务端 Excel 导出并补充字段级变更明细 -->
+<!-- 最近更新于 2026-12-17 — 源码、服务、组件、测试与文档按路由和领域分层，清理失效入口 -->
 
 ---
 
@@ -38,7 +38,7 @@
 - **状态机驱动** — 合同 / 发票 / 回款 的合法迁移路径用 switch 强制,不可逆状态受保护
 - **16 条业务校验** — R-01 到 R-16 编号化,错误码体系统一,前端 Zod 校验与后端 service 校验双保险
 - **MinIO presigned 直传** — 附件不走应用服务器,前端直传 MinIO,服务端只生成签名 URL
-- **全链路测试** — Vitest 130 个测试文件 / 1128 用例 + Playwright E2E(chromium / iPad / iPhone),CI 自动验证
+- **全链路测试** — Vitest 146 个测试文件 / 1201 用例 + Playwright E2E(chromium / iPad / iPhone),CI 自动验证
 
 > 详细架构见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户操作手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
@@ -380,22 +380,27 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 
 ## 质量基线
 
-基线刷新于 **v0.25.6(2026-09-07)**。
+基线刷新于 **v0.28.3(2026-12-17)**。
 
 | 项 | 状态 |
 |---|---|
-| `npm run typecheck` | 0 errors(实测) |
-| `npm run lint` | 0 errors / 0 warnings(实测) |
-| `npm test` | 130 个 `.test.ts`,1128 用例:最终全量运行 1128 pass / 0 fail |
-| `npm run test:e2e` | 部分运行:01.1 / 12 / 14 三项目(chromium / iPad / iPhone)全绿(沿用上轮记录) |
-| `prisma generate` + `migrate deploy` | 59 / 59 migrations,client v7.9.1 |
-| `npm run build` | 本地因 `docker-data/postgres` 目录权限未通过验证(环境限制,非代码错误) |
+| `npm run typecheck` | PASS，0 errors |
+| `npm run lint` | PASS，0 errors / 0 warnings |
+| `npm test` | 146 个测试文件 / 1201 用例全部 PASS，0 failed / 0 skipped |
+| `npm run build` | PASS |
+| `npm run test:e2e` | 327 个场景中 264 PASS / 63 intentional skipped / 0 failed / 0 did not run；Chromium 100 + 9 skipped、iPad 80 + 29 skipped、iPhone 84 + 25 skipped |
+| Prisma schema / migrations | `schema.prisma` 与历史 migrations 未改；仅新增 `20261216_certificate_expiry_notice`，含 `qt_app` GRANT |
+| `npx --yes knip@6.56.0 --no-progress` | Unused files 仅 4 个允许入口：`public/sw.js` 与三份 `scripts/data-quality/*.ts`；其余为既存 unused 报告 |
 
-> typecheck / lint / vitest 三行为 v0.25.5 本地实测;E2E 与 build 行沿用上一轮记录,未在本轮重跑。
+> 本轮均使用 Node 22 与隔离库 `qt_biz_baseline_c` 实测。E2E 保留三项目及专用认证覆盖；skipped 项来自显式 browser/viewport 条件，不计为通过。
 
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.28.3(2026-12-17)源码目录分层与验证基线收尾
+
+源码、服务、组件、测试与当前文档按路由和业务领域完成分层，删除旧通知 barrel、退役恢复脚本及 Docker 应用部署入口，保留既有业务行为与 native systemd 部署。数据库测试串行化并补齐 `CertificateExpiryNotice` migration；`schema.prisma` 与历史 migrations 不变。认证用户缓存改为同进程共享，发票详情在 session 就绪后才计算权限；E2E 基线修复覆盖真实认证、测试会话、SSE 等待和测试数据隔离。本地经营报告和脱敏恢复 runbook 保留在 ignored 的 `backups/` 归档中。
 
 ### v0.28.2(2026-12-16)操作日志 Excel 导出重做
 

@@ -2,6 +2,31 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.28.3(2026-12-17)源码目录分层与验证基线收尾
+
+按路由与业务领域重组源码、服务、组件、测试和文档，清理失效部署及恢复入口，保留现有业务行为、URL 与 API。**`schema.prisma` 与全部历史 migrations 无变化；仅新增 `20261216_certificate_expiry_notice` 基线修复 migration，创建已建模的 `CertificateExpiryNotice` 表、索引，并包含 `GRANT ALL ON TABLE "CertificateExpiryNotice" TO qt_app;`**。
+
+### 变更
+
+- **fix(baseline)**: 数据库测试改为串行执行，避免共享测试库并行污染；补齐证书到期通知去重表 migration 及 schema 回归测试。
+- **fix(auth)**: 用户身份缓存改为同一 Node 进程内由 `globalThis` 共享，确保独立 Next route bundles 共享缓存与失效操作；保留 ACTIVE、sessionVersion 校验与 2 秒 TTL，不涉及跨进程 invalidation。
+- **fix(invoice)**: 发票详情在真实 session user 就绪后才执行客户端权限计算，避免 SWR 数据先到导致空 role 触发 `.some()` 异常；不改变服务端授权。
+- **test(e2e)**: 修复真实认证覆盖与测试会话边界，辅助会话经 `/api/auth/me` 验证，专用 UI 登录保留；补齐固定 429 窗口的有界恢复、SSE 页面条件等待、当前 selector、唯一有效测试身份证与 failure-path cleanup，并保留全部业务断言。
+- **refactor(core)**: `lib/` 按 client、shared、types、validators 与业务领域分层；认证、环境、数据库和 HTTP 基础设施归入 `server/auth`、`server/config`、`server/db`、`server/http`，领域服务归入 `server/services/<domain>/`。
+- **refactor(components)**: 路由专属组件迁入对应 `_components/`，共享组件按 layout、form、file、ui、operation-log 等领域归位；同步更新源码、测试和发布脚本 import。
+- **test(structure)**: Vitest 按 unit、api、fixtures 与 source-contracts 整理，修正认证与权限测试模块路径；Playwright 三端项目和断言保持不变。
+- **docs(cleanup)**: 当前 README、AGENTS、CLAUDE、用户手册、架构、运维与脚本说明同步最终目录；消息设计和编码排障文档归入可发现的新位置，历史复盘保留时代叙述与醒目警告。
+- **chore(cleanup)**: 删除 7 个失效入口文件：旧通知 barrel、三份合同假完结恢复脚本、首次 native 切换脚本、Dockerfile 与 `.dockerignore`；生产 Compose 仅保留 PostgreSQL / MinIO 基础设施，应用继续由 native systemd 托管。
+- **chore(archive)**: 本地经营报告与脱敏恢复 runbook 分别归档到 ignored 的 `backups/reports/2026-11-26-90plus-ar-aging.md`、`backups/runbooks/2026-11-26-prod-to-local-sanitized-restore/`；`.debug-journal.md` 已删除，`.workbuddy/` 保持本地且被忽略，均未提交。
+
+### 验证
+
+- `npm run typecheck`、`npm run lint`、`git diff --check`: PASS。
+- `npm test`: 146 个测试文件、1201 个用例全部 PASS，0 failed / 0 skipped（含独立 auth module 回归；隔离库 `qt_biz_baseline_c`）。
+- `npm run build`: PASS（隔离库 `qt_biz_baseline_c`）。
+- `npm run test:e2e`: 327 个场景中 264 个 PASS、63 个按既有 browser/viewport 规则跳过，0 failed / 0 did not run；Chromium 100 + 9 skipped、iPad 80 + 29 skipped、iPhone 84 + 25 skipped。
+- `npx --yes knip@6.56.0 --no-progress`: Unused files 仅 `public/sw.js` 与三份 `scripts/data-quality/*.ts` 人工确认入口；旧 alias 在源码及当前文档中无残留。
+
 ## v0.28.2(2026-12-16)操作日志 Excel 导出重做
 
 操作日志导出改为服务端同步生成 Excel，沿用当前筛选与排序，并补充字段级变更明细。**DB schema / migrations: 新增 `20261216_operation_log_export_permission`，仅更新 ADMIN 角色的 `Role.permissions` JSON，无表结构变化**。
