@@ -60,7 +60,7 @@ export default function InvoiceDetailPage() {
   // 行级隔离同口径 (server/auth/ownership.ts isRowRestricted): SALES/EXPERT 仅能操作自己合同下的发票
   const isRestricted = roleCode === "SALES" || roleCode === "EXPERT";
   // 与 server/services/invoice/crud.ts:130 的状态机门控保持一致: 非 admin 仅 DRAFT 可改, admin 任意态
-  const canUpdate = hasPermission(roleCode, RESOURCE.INVOICE, ACTION.UPDATE);
+  const canUpdate = session?.user ? hasPermission(roleCode, RESOURCE.INVOICE, ACTION.UPDATE) : false;
   const status = invoice?.status;
   const canTouch = isAdmin || ((status === "DRAFT" || status === "REJECTED") && (!isRestricted || invoice.contract?.ownerUserId === me));
   // 红冲票 (负数票) 服务端禁止作废/再红冲, 前端同步隐藏按钮
