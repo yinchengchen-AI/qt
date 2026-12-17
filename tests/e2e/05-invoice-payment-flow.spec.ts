@@ -1,24 +1,16 @@
 // 场景 5：admin 发票 + 回款完整 UI 链路
 // 用 API 快速准备客户/合同并发布，核心发票/回款动作走 UI，覆盖按钮权限与金额校验。
 import { test, expect } from "@playwright/test";
-import { DEV_PASSWORD } from "./_dev-credentials";
+import { loginCookiesOnce } from "./_auth";
 
 const stamp = Date.now();
 const customerName = `E2E开票客户-${stamp}`;
 const contractNo = `E2E-HT-${stamp}`;
 const contractTitle = `E2E开票合同-${stamp}`;
 
-async function ensureLoggedIn(page: import("@playwright/test").Page, employeeNo: string, password: string) {
-  // 先到 dashboard；未登录会被重定向到登录页，已登录则直接留下
-  await page.goto("/dashboard");
-  await expect(page.getByRole("heading", { name: /业务总览|欢迎登录/ })).toBeVisible();
-  if (page.url().includes("/login")) {
-    await expect(page.getByPlaceholder("工号", { exact: true })).toHaveCount(1);
-    await page.getByPlaceholder("工号", { exact: true }).fill(employeeNo);
-    await page.getByPlaceholder("密码", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "登 录", exact: true }).click();
-    await page.waitForURL(/dashboard/, { timeout: 10000 });
-  }
+async function ensureLoggedIn(page: import("@playwright/test").Page, employeeNo: string) {
+  const cookies = await loginCookiesOnce(page.context().browser()!, employeeNo);
+  await page.context().addCookies(cookies);
 }
 
 async function createCustomer(page: import("@playwright/test").Page) {
@@ -74,14 +66,14 @@ test.describe("场景 5: admin 发票 + 回款完整 UI 链路", () => {
   let paymentId = "";
 
   test("5.1 登录并准备客户/合同", async ({ page }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
     const customerId = await createCustomer(page);
     contractId = await createAndPublishContract(page, customerId);
     expect(contractId).toBeTruthy();
   });
 
   test("5.2 从 UI 新建开票", async ({ page }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
     await page.goto("/invoices/new");
 
     // 选合同（combobox 定位）
@@ -109,7 +101,7 @@ test.describe("场景 5: admin 发票 + 回款完整 UI 链路", () => {
   });
 
   test("5.3 发票详情提交并开票", async ({ page }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
     await page.goto(`/invoices/${invoiceId}`);
 
     // admin 可见提交按钮
@@ -136,7 +128,7 @@ test.describe("场景 5: admin 发票 + 回款完整 UI 链路", () => {
   });
 
   test("5.4 从 UI 登记回款", async ({ page }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
     await page.goto(`/payments/new?contractId=${contractId}&invoiceId=${invoiceId}`);
 
     await expect(page.getByLabel("金额")).toBeVisible();
@@ -151,7 +143,7 @@ test.describe("场景 5: admin 发票 + 回款完整 UI 链路", () => {
   });
 
   test("5.5 回款详情确认并对账", async ({ page }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
     await page.goto(`/payments/${paymentId}`);
 
     const confirmBtn = page.getByRole("button", { name: /财务确认/ });

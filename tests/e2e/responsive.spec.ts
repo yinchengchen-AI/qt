@@ -3,9 +3,7 @@
 // 2. 关键交互可用(汉堡 Drawer、列表滚动、表单填得开)
 // 3. 没有页面级横向滚动条
 import { test, expect, type Page, type ViewportSize } from "@playwright/test";
-import { DEV_PASSWORD } from "./_dev-credentials";
-
-const ADMIN = { employeeNo: "admin", password: DEV_PASSWORD };
+import { loginCookiesOnce } from "./_auth";
 const PAGE_TITLES: Record<string, string> = {
   "/customers": "客户管理",
   "/contracts": "合同管理",
@@ -18,13 +16,9 @@ function isPhoneViewport(viewport: ViewportSize | null): boolean {
 }
 
 async function login(page: Page) {
-  await page.goto("/login");
-  await page.waitForLoadState("networkidle");
-  await page.getByPlaceholder("工号", { exact: true }).fill(ADMIN.employeeNo);
-  await page.getByPlaceholder("密码", { exact: true }).fill(ADMIN.password);
-  await page.getByRole("button", { name: "登 录", exact: true }).click();
-  // 登录后应跳到 /dashboard
-  await page.waitForURL(/dashboard/, { timeout: 20000 });
+  const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
+  await page.context().addCookies(cookies);
+  await page.goto("/dashboard");
 }
 
 test.describe("Shell", () => {

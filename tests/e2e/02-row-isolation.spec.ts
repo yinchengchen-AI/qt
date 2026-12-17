@@ -1,6 +1,7 @@
 // 场景 2：SALES 行级隔离 + 越权拦截 + 错误页
 import { test, expect } from "@playwright/test";
 import { DEV_PASSWORD } from "./_dev-credentials";
+import { loginCookiesOnce } from "./_auth";
 
 async function ensureLoggedIn(page: import("@playwright/test").Page, employeeNo: string, password: string) {
   // 如果已在 dashboard 就不用再登录
@@ -29,18 +30,18 @@ test.describe.serial("场景 2: SALES 行级隔离 + 越权", () => {
   });
 
   test("02.3 SALES 客户列表只显示自己创建的", async ({ page }) => {
+    const cookies = await loginCookiesOnce(page.context().browser()!, "sales");
+    await page.context().addCookies(cookies);
     await page.goto("/customers");
-    await page.waitForLoadState("networkidle");
     // ProTable 渲染
     await expect(page.locator(".ant-pro-table").first()).toBeVisible({ timeout: 10000 });
   });
 
   test("02.4 SALES 访问 /admin/users 应被拒（无权限）", async ({ page }) => {
+    const cookies = await loginCookiesOnce(page.context().browser()!, "sales");
+    await page.context().addCookies(cookies);
     // 直接访问 admin 页
     const _response = await page.goto("/admin/users");
-    // 页面可能 200 渲染但内容为空，或 401/403
-    // 我们只检查不会崩
-    await page.waitForLoadState("networkidle");
     // 至少页面元素存在
     await expect(page.locator("body")).toBeVisible();
   });
@@ -52,8 +53,9 @@ test.describe.serial("场景 2: SALES 行级隔离 + 越权", () => {
   });
 
   test("02.6 SALES 创建客户", async ({ page }) => {
+    const cookies = await loginCookiesOnce(page.context().browser()!, "sales");
+    await page.context().addCookies(cookies);
     await page.goto("/customers/new");
-    await page.waitForLoadState("networkidle");
     const name = `SALES客户-${Date.now()}`;
     await page.getByLabel("客户全称").fill(name);
     // 客户类型 select
@@ -65,10 +67,12 @@ test.describe.serial("场景 2: SALES 行级隔离 + 越权", () => {
     if (cnt > 0) {
       await opts.first().click();
     }
-    await page.getByLabel("省份").fill("浙江");
-    await page.getByLabel("城市").fill("杭州");
+    const location = page.locator("form").locator(".ant-cascader");
+    await location.click();
+    await page.locator(".ant-cascader-dropdown:visible .ant-cascader-menu-item").filter({ hasText: "浙江省" }).click();
+    await page.locator(".ant-cascader-dropdown:visible .ant-cascader-menu-item").filter({ hasText: "杭州市" }).click();
     await page.getByLabel("联系电话").fill("13900001111");
-    await page.getByText("提 交", { exact: true }).first().click();
+    await page.getByRole("button", { name: "创建客户", exact: true }).click();
     await page.waitForURL(/\/customers(\/.+)?/, { timeout: 10000 });
   });
 });

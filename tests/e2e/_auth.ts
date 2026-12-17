@@ -1,43 +1,98 @@
-// E2E 共享登录态 (进程内缓存)
-//
-// 约束: proxy.ts 对 /api/auth/callback/credentials 限流 5 次/分钟/IP。
-// 每个 spec 文件 × 每个 project 各自 beforeAll 登录会爆限额 (3 projects × N 文件)。
-// playwright.config workers=1 → 全部测试同进程串行, 模块级缓存可跨文件/跨 project 复用
-// 同一个 JWT cookie (服务器签发, 与浏览器 context 无关)。
+// 非认证专项测试使用 test-issued NextAuth JWT，避免消耗生产 credentials 限流。
+// 专用登录、错误密码、登出、快速重登和 session revocation 测试仍走真实 UI/credentials。
 import type { Browser, Cookie } from "@playwright/test";
+import { encode } from "next-auth/jwt";
 import * as fs from "node:fs";
 import path from "node:path";
-import { DEV_PASSWORD } from "./_dev-credentials";
+import { prisma } from "@/server/db/prisma";
+import type { RoleCode } from "@/lib/types/enums";
 
+const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
+const SESSION_COOKIE = "next-auth.session-token";
 const cache = new Map<string, Promise<Cookie[]>>();
 
-/** 全进程共享一次登录; 同一 employeeNo 只打一次 credentials 端点 */
-export function loginCookiesOnce(browser: Browser, employeeNo: string): Promise<Cookie[]> {
-  let p = cache.get(employeeNo);
-  if (!p) {
-    p = (async () => {
-      const ctx = await browser.newContext();
-      const page = await ctx.newPage();
-      await page.goto("/login");
-      await page.waitForLoadState("networkidle");
-      await page.getByPlaceholder("工号", { exact: true }).fill(employeeNo);
-      await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-      const respPromise = page.waitForResponse(
-        (r) => r.url().includes("/api/auth/callback/credentials"),
-        { timeout: 30000 }
-      );
-      await page.getByRole("button", { name: "登 录", exact: true }).click();
-      const resp = await respPromise;
-      if (!resp.ok()) throw new Error(`login failed for ${employeeNo}: ${resp.status()}`);
-      const cookies = await ctx.cookies();
-      await ctx.close();
-      return cookies;
-    })();
-    // 失败不缓存, 让下一次调用重试
-    p.catch(() => cache.delete(employeeNo));
-    cache.set(employeeNo, p);
+type AuthMeBody = {
+  data?: { user?: { id?: string; employeeNo?: string } | null } | null;
+} | null;
+
+async function verifySessionCookies(
+  browser: Browser,
+  employeeNo: string,
+  cookies: Cookie[],
+  expectedUserId?: string
+): Promise<boolean> {
+  const context = await browser.newContext();
+  try {
+    await context.addCookies(cookies);
+    const response = await context.request.get("/api/auth/me");
+    const body = await response.json().catch(() => null) as AuthMeBody;
+    const user = body?.data?.user;
+    return response.ok() && user?.employeeNo === employeeNo && (!expectedUserId || user.id === expectedUserId);
+  } finally {
+    await context.close();
   }
-  return p;
+}
+
+async function mintSessionCookies(browser: Browser, employeeNo: string): Promise<Cookie[]> {
+  const user = await prisma.user.findFirst({
+    where: { employeeNo, deletedAt: null, status: "ACTIVE", isSystem: false },
+    select: {
+      id: true,
+      employeeNo: true,
+      role: { select: { code: true } },
+      roleVersion: true,
+      mustChangePassword: true,
+      sessionVersion: true
+    }
+  });
+  if (!user) throw new Error(`active test user not found: ${employeeNo}`);
+
+  const now = Math.floor(Date.now() / 1000);
+  const secret = process.env.NEXTAUTH_SECRET;
+  if (!secret) throw new Error("NEXTAUTH_SECRET is required for test sessions");
+  const value = await encode({
+    token: {
+      uid: user.id,
+      employeeNo: user.employeeNo,
+      roleCode: user.role.code as RoleCode,
+      roleVersion: user.roleVersion,
+      mustChangePassword: user.mustChangePassword,
+      sessionVersion: user.sessionVersion,
+      remember: true,
+      iat: now,
+      exp: now + SESSION_MAX_AGE
+    },
+    secret,
+    maxAge: SESSION_MAX_AGE
+  });
+  const cookies: Cookie[] = [{
+    name: SESSION_COOKIE,
+    value,
+    domain: "localhost",
+    path: "/",
+    httpOnly: true,
+    secure: false,
+    sameSite: "Lax",
+    expires: now + SESSION_MAX_AGE
+  }];
+  if (!(await verifySessionCookies(browser, employeeNo, cookies, user.id))) {
+    throw new Error(`test session verification failed: ${employeeNo}`);
+  }
+  return cookies;
+}
+
+export async function loginCookiesOnce(browser: Browser, employeeNo: string): Promise<Cookie[]> {
+  const cached = cache.get(employeeNo);
+  if (cached) {
+    const cookies = await cached;
+    if (await verifySessionCookies(browser, employeeNo, cookies)) return cookies;
+    cache.delete(employeeNo);
+  }
+
+  const pending = mintSessionCookies(browser, employeeNo);
+  cache.set(employeeNo, pending);
+  pending.catch(() => cache.delete(employeeNo));
+  return pending;
 }
 
 export async function ensureValidStorageState(browser: Browser, employeeNo: string, storageStatePath: string): Promise<void> {
@@ -46,28 +101,21 @@ export async function ensureValidStorageState(browser: Browser, employeeNo: stri
     if (existing) {
       try {
         const response = await existing.request.get("/api/auth/me");
-        const body = await response.json().catch(() => null) as {
-          data?: { user?: { employeeNo?: string } | null } | null;
-        } | null;
+        const body = await response.json().catch(() => null) as AuthMeBody;
         if (response.ok() && body?.data?.user?.employeeNo === employeeNo) return;
       } catch {
-        // Invalid state falls through to fresh login.
+        // Invalid state falls through to a verified test session.
       } finally {
         await existing.close();
       }
     }
   }
 
+  const cookies = await loginCookiesOnce(browser, employeeNo);
   fs.mkdirSync(path.dirname(storageStatePath), { recursive: true });
   const context = await browser.newContext();
   try {
-    const page = await context.newPage();
-    await page.goto("/login");
-    await page.waitForLoadState("networkidle");
-    await page.getByPlaceholder("工号", { exact: true }).fill(employeeNo);
-    await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-    await page.getByRole("button", { name: "登 录", exact: true }).click();
-    await page.waitForURL(/dashboard/, { timeout: 20000 });
+    await context.addCookies(cookies);
     await context.storageState({ path: storageStatePath });
   } finally {
     await context.close();

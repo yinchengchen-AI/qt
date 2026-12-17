@@ -8,21 +8,14 @@
 //
 // 跑法: npm run dev:setup 起来后, npm run test:e2e -- 07-contract-deliverable-attachments
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
-import { DEV_PASSWORD } from "./_dev-credentials";
+import { loginCookiesOnce } from "./_auth";
 
 const stamp = Date.now();
 const contractNo = `E2E-DELIV-${stamp}`;
 
-async function ensureLoggedIn(page: Page, employeeNo: string, password: string) {
-  if (page.url().includes("/dashboard")) return;
-  if (!page.url().includes("/login")) {
-    await page.goto("/login");
-    await page.waitForLoadState("networkidle");
-  }
-  await page.getByPlaceholder("工号", { exact: true }).fill(employeeNo);
-  await page.getByPlaceholder("密码", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "登 录", exact: true }).click();
-  await page.waitForURL(/dashboard/, { timeout: 10000 });
+async function ensureLoggedIn(page: Page, employeeNo: string) {
+  const cookies = await loginCookiesOnce(page.context().browser()!, employeeNo);
+  await page.context().addCookies(cookies);
 }
 
 // 通过 API 创建一个简单 DRAFT 合同 (无 deliverables 字段)
@@ -67,34 +60,40 @@ test.describe.serial("07 - 合同交付物附件", () => {
   let testContractId = "";
 
   test("07.0 admin 通过 API 创建 DRAFT 合同 (无结构化 deliverables)", async ({ page, request }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
     const cookie = await getSessionCookie(page);
     testContractId = await createContractViaApi(request, cookie);
     expect(testContractId).toBeTruthy();
   });
 
   test("07.1 admin 打开合同详情, 交付物 tab 渲染空状态 + 上传按钮", async ({ page }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
+    const detailResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === `/api/contracts/${testContractId}` && response.request().method() === "GET"
+    );
     await page.goto(`/contracts/${testContractId}`);
-    await page.waitForLoadState("networkidle");
+    await detailResponse;
     // 切到"交付物" tab
     await page.getByRole("tab", { name: /交付物/ }).click();
     // 看到空状态文案
     await expect(page.getByText(/暂无上传文件/)).toBeVisible({ timeout: 10000 });
     // 看到"上传"按钮 (admin 永远能管)
-    const uploadButtons = page.getByRole("button", { name: /^上传$/ });
+    const uploadButtons = page.getByRole("button", { name: /单击上传/ });
     expect(await uploadButtons.count()).toBeGreaterThanOrEqual(1);
   });
 
   test("07.2 finance 看不到上传按钮 (只读 + 权限提示)", async ({ page }) => {
-    await ensureLoggedIn(page, "finance", DEV_PASSWORD);
+    await ensureLoggedIn(page, "finance");
+    const detailResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === `/api/contracts/${testContractId}` && response.request().method() === "GET"
+    );
     await page.goto(`/contracts/${testContractId}`);
-    await page.waitForLoadState("networkidle");
+    await detailResponse;
     // finance 没有 CONTRACT.UPDATE, 详情页会 403
     const tab = page.getByRole("tab", { name: /交付物/ });
     if (await tab.count() > 0 && await tab.first().isVisible().catch(() => false)) {
       await tab.first().click();
-      const uploadButtons = page.getByRole("button", { name: /^上传$/ });
+      const uploadButtons = page.getByRole("button", { name: /单击上传/ });
       // 不应该有"上传"按钮
       expect(await uploadButtons.count()).toBe(0);
       // 应看到权限提示

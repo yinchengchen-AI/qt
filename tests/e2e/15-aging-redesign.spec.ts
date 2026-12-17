@@ -44,7 +44,7 @@ test.describe.serial("场景 15: 账龄重设计 E2E", () => {
     await expect(page.getByText("应收账龄分析")).toBeVisible({ timeout: 10000 });
     // 筛选卡片 (QueryFilter 含账龄基准 / 客户 / 负责人 等)
     await expect(page.getByText("账龄基准")).toBeVisible();
-    const bucketFilter = page.getByText("账龄段", { exact: true });
+    const bucketFilter = page.getByRole("combobox", { name: /^账龄段\s*:?$/ });
     if (!(await bucketFilter.isVisible())) {
       await page.getByText("展开", { exact: true }).click();
     }

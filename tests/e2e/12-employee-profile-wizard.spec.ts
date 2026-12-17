@@ -1,7 +1,7 @@
 // 场景 12: 员工档案向导 + Anchor 详情 + 证书到期 cron
 // 登录 → 用户列表 → 新建用户 → 两段式补档案 → 5 步向导 → 详情页 Anchor 验证 → cron 触发
 import { test, expect } from "@playwright/test";
-import { DEV_PASSWORD } from "./_dev-credentials";
+import { loginCookiesOnce } from "./_auth";
 
 const stamp = Date.now();
 const employeeNo = `E2E${stamp.toString().slice(-6)}`;
@@ -10,13 +10,10 @@ const userEmail = `e2e-profile-${stamp}@qt.local`;
 
 test.describe("场景 12: 员工档案向导与详情", () => {
   test("admin 完整链路:登录 → 新建 → 5 步向导 → 详情 Anchor → cron", async ({ page }) => {
-    // 1. 登录 admin
-    await page.goto("/login");
-    await page.waitForLoadState("networkidle");
-    await page.getByPlaceholder("工号", { exact: true }).fill("admin");
-    await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-    await page.getByRole("button", { name: "登 录", exact: true }).click();
-    await page.waitForURL(/dashboard/, { timeout: 10000 });
+    // 1. 使用已验证的测试 admin session
+    const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
+    await page.context().addCookies(cookies);
+    await page.goto("/dashboard");
     await expect(page).toHaveURL(/dashboard/);
 
     // 2. 新建用户

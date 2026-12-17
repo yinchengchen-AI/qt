@@ -52,15 +52,17 @@ test.describe.serial("场景 1: admin 完整主链路", () => {
   });
 
   test("01.5 客户列表页加载 + 显示 admin 已有数据", async ({ page }) => {
+    const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
+    await page.context().addCookies(cookies);
     await page.goto("/customers");
-    await page.waitForLoadState("networkidle");
     // ProTable 应该渲染（找列头）
     await expect(page.getByRole("columnheader", { name: "客户名称" })).toBeVisible({ timeout: 10000 });
   });
 
   test("01.6 创建客户（form 提交）", async ({ page }) => {
+    const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
+    await page.context().addCookies(cookies);
     await page.goto("/customers/new");
-    await page.waitForLoadState("networkidle");
     await page.getByLabel("客户全称").fill(customerName);
     // 客户类型 - 找 select
     // 客户类型 select
@@ -72,17 +74,20 @@ test.describe.serial("场景 1: admin 完整主链路", () => {
     if (cnt > 0) {
       await opts.first().click();
     }
-    await page.getByLabel("省份").fill("浙江");
-    await page.getByLabel("城市").fill("杭州");
+    const location = page.locator("form").locator(".ant-cascader");
+    await location.click();
+    await page.locator(".ant-cascader-dropdown:visible .ant-cascader-menu-item").filter({ hasText: "浙江省" }).click();
+    await page.locator(".ant-cascader-dropdown:visible .ant-cascader-menu-item").filter({ hasText: "杭州市" }).click();
     await page.getByLabel("联系电话").fill("13812345678");
-    await page.getByText("提 交", { exact: true }).first().click();
+    await page.getByRole("button", { name: "创建客户", exact: true }).click();
     // 成功后跳到列表或详情
     await page.waitForURL(/\/customers(\/.+)?/, { timeout: 10000 });
   });
 
   test("01.7 客户列表中能找到新建客户", async ({ page }) => {
+    const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
+    await page.context().addCookies(cookies);
     await page.goto("/customers");
-    await page.waitForLoadState("networkidle");
     await page.waitForTimeout(3000);
     // 不依赖搜索，直接看表内是否有该客户（之前测试可能已创建过同名）
     // 用 link role（ProTable 客户名称是 Link）
@@ -90,7 +95,7 @@ test.describe.serial("场景 1: admin 完整主链路", () => {
     const found = allLinks.some((t) => t.includes("E2E客户"));
     if (!found) {
       // 如果没找到，搜索一次
-      const nameInput = page.getByPlaceholder("请输入").first();
+      const nameInput = page.getByRole("textbox", { name: /^关键词/ });
       await nameInput.fill("E2E客户");
       await page.waitForTimeout(3000);
     }
@@ -131,8 +136,9 @@ test.describe.serial("场景 1: admin 完整主链路", () => {
   });
 
   test("01.9 统计页加载", async ({ page }) => {
+    const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
+    await page.context().addCookies(cookies);
     await page.goto("/statistics/overview");
-    await page.waitForLoadState("networkidle");
     await page.waitForTimeout(1000);
     // ProCard split="vertical" 渲染
     await expect(page.locator(".ant-pro-card").first()).toBeVisible({ timeout: 10000 });

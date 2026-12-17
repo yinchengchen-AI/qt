@@ -4,17 +4,15 @@
 // 区域用 seed:dev-customers 的固定 tier (余杭区/瓶窑镇 — 与 china-divisions 树一致,cascader 可解析);
 // 不用 networkidle(消息轮询等长连接不 settle),改等具体响应。
 import { test, expect, type Page, type Browser } from "@playwright/test";
-import { DEV_PASSWORD } from "./_dev-credentials";
+import { loginCookiesOnce } from "./_auth";
 
 const DISTRICT = "余杭区";
 const TOWN = "瓶窑镇";
 
 async function login(page: Page, user: string) {
-  await page.goto("/login");
-  await page.getByPlaceholder("工号", { exact: true }).fill(user);
-  await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-  await page.getByRole("button", { name: "登 录", exact: true }).click();
-  await page.waitForURL(/dashboard/, { timeout: 20000 });
+  const cookies = await loginCookiesOnce(page.context().browser()!, user);
+  await page.context().addCookies(cookies);
+  await page.goto("/dashboard");
   // 登录后可能弹「更新日志 / 公告」Modal 挡住后续点击,统一关掉
   const modal = page.locator(".ant-modal-wrap").first();
   if (await modal.isVisible().catch(() => false)) {

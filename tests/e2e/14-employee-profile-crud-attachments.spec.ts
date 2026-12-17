@@ -68,7 +68,6 @@ test.describe.serial("14 - 员工档案 CRUD + 附件上传", () => {
     });
 
     await page.goto(`/admin/users/${testUserId}/edit-profile`);
-    await page.waitForLoadState("networkidle");
     await expect(page.getByText("基础").first()).toBeVisible({ timeout: 15000 });
 
     // 头像上传 (第一个 file input)
@@ -168,14 +167,11 @@ test.describe.serial("14 - 员工档案 CRUD + 附件上传", () => {
     await submitBtn.click();
 
     await expect(page).toHaveURL(new RegExp(`/admin/users/${testUserId}/?$`), { timeout: 20000 });
-    await page.waitForLoadState("networkidle");
   });
 
   // ---------- 14.2 read: 详情页 5 分组 ----------
   test("14.2 详情页渲染 5 个分组 + 证书数据", async ({ page }) => {
     await page.goto(`/admin/users/${testUserId}`);
-    await page.waitForLoadState("networkidle");
-
     await expect(page.locator("#basic")).toBeVisible({ timeout: 10000 });
     await expect(page.locator("#position")).toBeVisible();
     await expect(page.locator("#sensitive")).toBeVisible();
@@ -201,7 +197,6 @@ test.describe.serial("14 - 员工档案 CRUD + 附件上传", () => {
   // ---------- 14.3 update: 编辑向导 ----------
   test("14.3 admin 走向导更新 profile (改岗位 / 薪资 / 新增证书)", async ({ page }) => {
     await page.goto(`/admin/users/${testUserId}/edit-profile`);
-    await page.waitForLoadState("networkidle");
     await expect(page.getByText("基础").first()).toBeVisible({ timeout: 15000 });
 
     // 跳过基础, 改 Step 2 岗位
@@ -234,13 +229,11 @@ test.describe.serial("14 - 员工档案 CRUD + 附件上传", () => {
     await expect(submitBtn).toBeVisible({ timeout: 5000 });
     await submitBtn.click();
     await expect(page).toHaveURL(new RegExp(`/admin/users/${testUserId}/?$`), { timeout: 20000 });
-    await page.waitForLoadState("networkidle");
   });
 
   // ---------- 14.4 验证更新 ----------
   test("14.4 详情页验证更新 (新岗位 / 新薪资 / 新证书)", async ({ page }) => {
     await page.goto(`/admin/users/${testUserId}`);
-    await page.waitForLoadState("networkidle");
     await expect(page.locator("#position")).toBeVisible({ timeout: 10000 });
     await expect(page.locator("#sensitive")).toBeVisible();
     await expect(page.locator("#certs")).toBeVisible();
@@ -264,7 +257,7 @@ test.describe.serial("14 - 员工档案 CRUD + 附件上传", () => {
   // ---------- 14.6 验证删除 ----------
   test("14.6 用户列表看不到已删除用户", async ({ page }) => {
     await page.goto("/admin/users");
-    await page.waitForLoadState("networkidle");
+    await expect(page.locator(".ant-pro-table").first()).toBeVisible({ timeout: 10000 });
 
     const searchInput = page.getByPlaceholder(/搜索/);
     if (await searchInput.count() > 0) {

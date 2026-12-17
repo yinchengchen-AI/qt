@@ -6,21 +6,14 @@
 //
 // 跑法: npm run dev:setup 起来后, npm run test:e2e -- 08-contract-edit-permission
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
-import { DEV_PASSWORD } from "./_dev-credentials";
+import { loginCookiesOnce } from "./_auth";
 
 const stamp = Date.now();
 const contractNo = `E2E-EDIT-PERM-${stamp}`;
 
-async function ensureLoggedIn(page: Page, employeeNo: string, password: string) {
-  if (page.url().includes("/dashboard")) return;
-  if (!page.url().includes("/login")) {
-    await page.goto("/login");
-    await page.waitForLoadState("networkidle");
-  }
-  await page.getByPlaceholder("工号", { exact: true }).fill(employeeNo);
-  await page.getByPlaceholder("密码", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "登 录", exact: true }).click();
-  await page.waitForURL(/dashboard/, { timeout: 10000 });
+async function ensureLoggedIn(page: Page, employeeNo: string) {
+  const cookies = await loginCookiesOnce(page.context().browser()!, employeeNo);
+  await page.context().addCookies(cookies);
 }
 
 async function getSessionCookie(page: Page): Promise<string> {
@@ -72,20 +65,20 @@ test.describe.serial("08 - 合同编辑权限", () => {
   let testContractId = "";
 
   test("08.0 admin 创建并发布合同", async ({ page, request }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
     const cookie = await getSessionCookie(page);
     testContractId = await createAndPublishContract(request, cookie);
     expect(testContractId).toBeTruthy();
   });
 
   test("08.1 admin 详情页显示编辑按钮", async ({ page }) => {
-    await ensureLoggedIn(page, "admin", DEV_PASSWORD);
+    await ensureLoggedIn(page, "admin");
     await page.goto(`/contracts/${testContractId}`);
     await expect(page.getByRole("button", { name: /编\s*辑/ })).toBeVisible({ timeout: 10000 });
   });
 
   test("08.2 SALES 打开编辑页看到不可编辑提示", async ({ page }) => {
-    await ensureLoggedIn(page, "sales", DEV_PASSWORD);
+    await ensureLoggedIn(page, "sales");
     await page.goto(`/contracts/${testContractId}/edit`);
     // 非负责人 SALES 打开他人合同时展示无权编辑提示
     await expect(page.getByText("无权编辑他人合同, 仅合同负责人或管理员可编辑。", { exact: true })).toBeVisible({ timeout: 10000 });
