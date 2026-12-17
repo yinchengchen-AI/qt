@@ -71,12 +71,18 @@ test.describe.serial("14 - 员工档案 CRUD + 附件上传", () => {
     await expect(page.getByText("基础").first()).toBeVisible({ timeout: 15000 });
 
     // 头像上传 (第一个 file input)
+    const avatarUploadResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname.startsWith("/api/files/upload/") && response.request().method() === "PUT"
+    );
+    const avatarName = `e2e14-avatar-${stamp}.png`;
     const avatarInput = page.locator(".ant-upload input[type='file']").first();
     await avatarInput.setInputFiles({
-      name: `e2e14-avatar-${stamp}.png`,
+      name: avatarName,
       mimeType: "image/png",
       buffer: Buffer.from(TINY_PNG_BASE64, "base64")
     });
+    expect((await avatarUploadResponse).ok()).toBe(true);
+    await expect(page.locator(".ant-upload-list-item").filter({ hasText: avatarName })).toHaveClass(/done/);
 
     // Step 1: 基础
     await page.getByLabel("性别").first().click();
@@ -155,12 +161,18 @@ test.describe.serial("14 - 员工档案 CRUD + 附件上传", () => {
     await page.getByLabel(/到期日/).last().press("Enter");
 
     // 证书附件 (第二个 file input, 第一个是头像)
+    const certUploadResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname.startsWith("/api/files/upload/") && response.request().method() === "PUT"
+    );
+    const certName = `e2e14-cert-${stamp}.png`;
     const certAttachmentInput = page.locator(".ant-upload input[type='file']").nth(1);
     await certAttachmentInput.setInputFiles({
-      name: `e2e14-cert-${stamp}.png`,
+      name: certName,
       mimeType: "image/png",
       buffer: Buffer.from(TINY_PNG_BASE64, "base64")
     });
+    expect((await certUploadResponse).ok()).toBe(true);
+    await expect(page.locator(".ant-upload-list-item").filter({ hasText: certName })).toHaveClass(/done/);
 
     const submitBtn = page.getByRole("button", { name: /提\s*交/ });
     await expect(submitBtn).toBeVisible({ timeout: 5000 });

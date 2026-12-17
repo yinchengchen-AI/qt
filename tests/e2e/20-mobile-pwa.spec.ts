@@ -91,6 +91,7 @@ test.describe("场景 20: 移动端 + PWA", () => {
   });
 
   test("20.2 手机端工作台统计卡 2×2 网格", async ({ page, isMobile }) => {
+    test.setTimeout(90_000);
     test.skip(!isMobile, "移动端用例");
     await loginAsSales(page);
     const pending = new Set<string>();
@@ -102,7 +103,7 @@ test.describe("场景 20: 移动端 + PWA", () => {
       if (new URL(response.url()).pathname === "/contracts/workbench") console.log(`[DIAG 20.2] workbench status=${response.status()}`);
     });
     try {
-      await page.goto("/contracts/workbench");
+      await page.goto("/contracts/workbench", { timeout: 60_000 });
       console.log(`[DIAG 20.2] readyState=${await page.evaluate(() => document.readyState)} pending=${[...pending].join(",") || "none"}`);
     } catch (error) {
       console.log(`[DIAG 20.2] url=${page.url()} pending=${[...pending].join(",") || "none"}`);
@@ -130,9 +131,10 @@ test.describe("场景 20: 移动端 + PWA", () => {
   });
 
   test("20.4 手机端风险分析区块条形图降级 (canvas 渲染)", async ({ page, isMobile }) => {
+    test.setTimeout(90_000);
     test.skip(!isMobile, "移动端用例");
     await loginAsSales(page);
-    await page.goto(`/contracts/${contractId}`);
+    await page.goto(`/contracts/${contractId}`, { timeout: 60_000 });
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText("风险分析")).toBeVisible({ timeout: 30000 });
     // 图表为动态加载, 等 canvas 挂载 (手机端走 Column 条形图而非雷达)

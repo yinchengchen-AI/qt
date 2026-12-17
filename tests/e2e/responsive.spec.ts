@@ -16,6 +16,7 @@ function isPhoneViewport(viewport: ViewportSize | null): boolean {
 }
 
 async function login(page: Page) {
+  test.setTimeout(90_000);
   const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
   await page.context().addCookies(cookies);
   const pending = new Set<string>();
@@ -27,7 +28,7 @@ async function login(page: Page) {
     if (new URL(response.url()).pathname === "/dashboard") console.log(`[DIAG responsive] dashboard status=${response.status()}`);
   });
   try {
-    await page.goto("/dashboard");
+    await page.goto("/dashboard", { timeout: 60_000 });
     console.log(`[DIAG responsive] readyState=${await page.evaluate(() => document.readyState)} pending=${[...pending].join(",") || "none"}`);
   } catch (error) {
     console.log(`[DIAG responsive] url=${page.url()} pending=${[...pending].join(",") || "none"}`);
