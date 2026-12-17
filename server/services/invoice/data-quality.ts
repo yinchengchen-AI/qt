@@ -5,6 +5,31 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { ownerViaContract } from "@/server/auth/ownership";
 import type { Prisma } from "@prisma/client";
+import { DQ_AGING_EXCLUDED_CODES } from "@/lib/invoice/data-quality";
+
+/** 读取指定发票中仍处于 OPEN 且应隔离的问题, 返回 invoiceId -> issueCodes。 */
+export async function getOpenAgingExcludedIssues(
+  invoiceIds: string[]
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  if (invoiceIds.length === 0) return map;
+
+  const rows = await prisma.invoiceDataQualityIssue.findMany({
+    where: {
+      invoiceId: { in: invoiceIds },
+      status: "OPEN",
+      issueCode: { in: [...DQ_AGING_EXCLUDED_CODES] }
+    },
+    select: { invoiceId: true, issueCode: true }
+  });
+
+  for (const row of rows) {
+    const codes = map.get(row.invoiceId) ?? [];
+    codes.push(row.issueCode);
+    map.set(row.invoiceId, codes);
+  }
+  return map;
+}
 
 export type InvoiceDataQualityQuery = {
   issueCode?: string;

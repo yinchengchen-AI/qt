@@ -7,7 +7,7 @@ import { Prisma } from "@prisma/client";
 import { isRowRestricted, ownerEq, ownerViaContract } from "@/server/auth/ownership";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import type { DateRange } from "@/lib/shared/date-range";
-import { getOpenAgingExcludedIssues } from "@/lib/invoice/data-quality";
+import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
 import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
   AGING_BUCKET_KEYS,

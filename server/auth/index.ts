@@ -127,7 +127,7 @@ export function invalidateAuthCache(uid: string): void {
 // ---- 角色权限缓存 (DB 真源, 2s TTL) ----
 // 与 userCache 同寿命: session callback 每次请求把当前 DB Role.permissions 灌进
 // lib/shared/permissions.ts 的 runtimeCache, service 层 requirePermission 优先查那里.
-// service/role.ts#updateRole 写完新权限后, 本进程下个请求自然刷新 (DB → 缓存).
+// server/services/admin/role.ts#updateRole 写完新权限后, 本进程下个请求自然刷新 (DB → 缓存).
 type CachedRolePerms = { value: Permission[] };
 const ROLE_PERM_CACHE_TTL_MS = 2_000;
 const rolePermCache = new Map<string, { value: CachedRolePerms; expiresAt: number }>();

@@ -8,9 +8,19 @@ import { ACTION, RESOURCE } from "@/lib/shared/permissions";
 import type { SessionUser } from "@/lib/types/session";
 import { calcGrowthRate } from "@/lib/statistics/ui";
 import type { AnnualSummaryData } from "@/lib/types/annual-summary";
-import { assertAnnualYear } from "@/lib/validators/annual-summary";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import { getAnnualDimensions } from "@/server/services/statistics/annual-dimensions";
 import { getAnnualAgingAt, getOverview, getTimeSeries } from "@/server/services/statistics";
+
+export function assertAnnualYear(year: number, now: Date = new Date()): void {
+  if (!Number.isInteger(year) || year < 2000) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "年度必须是不早于 2000 的整数", 400);
+  }
+  if (year > now.getFullYear()) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "年度不能超过当前年", 400);
+  }
+}
 
 const HISTORICAL_NOTE = "本报告基于当前业务记录回算；合同状态、负责人、客户区域、红冲/退款及数据质量标记取当前值，不是历史快照。";
 

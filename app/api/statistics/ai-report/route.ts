@@ -3,7 +3,8 @@ import { err, ok } from "@/server/http/api";
 import { resolveStatsRange } from "@/lib/shared/date-range";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";
-import { annualSummaryQuerySchema, assertAnnualYear } from "@/lib/validators/annual-summary";
+import { annualSummaryQuerySchema } from "@/lib/validators/annual-summary";
+import { assertAnnualYear } from "@/server/services/statistics/annual-summary";
 import { generateBusinessReport } from "@/server/services/ai/report-generation";
 import {
   collectAnnualBusinessReportData,

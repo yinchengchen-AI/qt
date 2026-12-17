@@ -3,9 +3,9 @@ import { resolveAnnualRange } from "@/lib/shared/date-range";
 import { calcGrowthRate } from "@/lib/statistics/ui";
 import {
   annualSummaryQuerySchema,
-  assertAnnualYear,
   createAnnualSummaryQuerySchema
 } from "@/lib/validators/annual-summary";
+import { assertAnnualYear } from "@/server/services/statistics/annual-summary";
 
 describe("resolveAnnualRange", () => {
   it("当前年统计到当前时刻，同比截止上年同月同日同时刻", () => {

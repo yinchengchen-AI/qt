@@ -7,7 +7,7 @@
 import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
-import { getOpenAgingExcludedIssues } from "@/lib/invoice/data-quality";
+import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
 
 export type AgingSnapshotResult = {
   upserted: number;

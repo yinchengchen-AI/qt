@@ -131,7 +131,7 @@ Services generally accept `prisma` or a transaction client `tx` so they can be c
 
 - NextAuth v4 with Credentials provider and JWT strategy (no PrismaAdapter).
 - Session maxAge is 7 days if "remember me" is checked, otherwise 8 hours. This is implemented via a custom `jwt.encode` in `server/auth/index.ts`.
-- `server/auth/index.ts` also caches active-user lookups for 5 seconds.
+- `server/auth/index.ts` also caches active-user lookups for 2 seconds.
 - Roles are hardcoded: `ADMIN`, `SALES`, `FINANCE`, `OPS`, `EXPERT`.
 - Permissions are defined in `lib/shared/permissions.ts` as a resource × action × role matrix; server-side guards are in `server/auth/permissions.ts`.
 - `SALES` and `EXPERT` have row-level isolation: use `isRowRestricted(user)` / `ownerEq(user)` / `ownerViaContract(user)` from `server/auth/ownership.ts` when querying customers/contracts/invoices/payments.
