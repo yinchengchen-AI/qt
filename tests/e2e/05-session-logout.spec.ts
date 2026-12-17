@@ -1,16 +1,14 @@
 // 场景 5：会话生命周期 + 登出 + 多用户切换
 import { test } from "@playwright/test";
 import { DEV_PASSWORD } from "./_dev-credentials";
+import { loginCookiesOnce } from "./_auth";
 
 test.describe.serial("场景 5: 会话生命周期", () => {
   test("05.1 登出后再访问 dashboard 应跳回登录", async ({ page }) => {
-    // 登录
-    await page.goto("/login");
-    await page.waitForLoadState("networkidle");
-    await page.getByPlaceholder("工号", { exact: true }).fill("admin");
-    await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-    await page.getByRole("button", { name: "登 录", exact: true }).click();
-    await page.waitForURL(/dashboard/, { timeout: 10000 });
+    // 辅助 admin 登录使用已验证的测试会话
+    const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
+    await page.context().addCookies(cookies);
+    await page.goto("/dashboard");
 
     // 找登出按钮（右上角下拉）
     // ProLayout 通常在 user dropdown
@@ -31,13 +29,10 @@ test.describe.serial("场景 5: 会话生命周期", () => {
   test("05.2 同一浏览器切换 admin → sales", async ({ page, context }) => {
     // 清 cookies
     await context.clearCookies();
-    // admin 登录
-    await page.goto("/login");
-    await page.waitForLoadState("networkidle");
-    await page.getByPlaceholder("工号", { exact: true }).fill("admin");
-    await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-    await page.getByRole("button", { name: "登 录", exact: true }).click();
-    await page.waitForURL(/dashboard/, { timeout: 10000 });
+    // admin 侧使用已验证的测试会话
+    const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
+    await context.addCookies(cookies);
+    await page.goto("/dashboard");
     // 退出
     await page.goto("/api/auth/signout");
     const signoutBtn = page.getByRole("button", { name: /Sign out|登出|注销/ });

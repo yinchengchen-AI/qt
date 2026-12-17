@@ -2,14 +2,39 @@
 // 登录 → 用户列表 → 新建用户 → 两段式补档案 → 5 步向导 → 详情页 Anchor 验证 → cron 触发
 import { test, expect } from "@playwright/test";
 import { loginCookiesOnce } from "./_auth";
+import { prisma } from "@/server/db/prisma";
 
 const stamp = Date.now();
 const employeeNo = `E2E${stamp.toString().slice(-6)}`;
 const userName = `E2E档案${stamp.toString().slice(-4)}`;
 const userEmail = `e2e-profile-${stamp}@qt.local`;
+let generatedUserId = "";
+
+function buildIdCard(projectName: string): string {
+  const projectIndex = ["chromium", "ipad-portrait", "iphone-13"].indexOf(projectName);
+  const sequence = String((stamp % 90) * 10 + Math.max(0, projectIndex)).padStart(3, "0");
+  const base = `33010219900520${sequence}`;
+  const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+  const sum = [...base].reduce((total, digit, index) => total + Number(digit) * weights[index]!, 0);
+  return `${base}${"10X98765432"[sum % 11]!}`;
+}
 
 test.describe("场景 12: 员工档案向导与详情", () => {
+  test.afterAll(async () => {
+    try {
+      if (generatedUserId) {
+        await prisma.$transaction([
+          prisma.message.deleteMany({ where: { receiverUserId: generatedUserId } }),
+          prisma.user.delete({ where: { id: generatedUserId } })
+        ]);
+      }
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+
   test("admin 完整链路:登录 → 新建 → 5 步向导 → 详情 Anchor → cron", async ({ page }) => {
+    generatedUserId = "";
     // 1. 使用已验证的测试 admin session
     const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
     await page.context().addCookies(cookies);
@@ -34,6 +59,12 @@ test.describe("场景 12: 员工档案向导与详情", () => {
     page.on("response", async (resp) => {
       if (resp.url().includes("/api/users") && resp.request().method() === "POST") {
         const body = await resp.text().catch(() => "");
+        try {
+          const parsed = JSON.parse(body) as { code?: number; data?: { id?: string } };
+          if (parsed.code === 0 && parsed.data?.id) generatedUserId = parsed.data.id;
+        } catch {
+          // Non-JSON error responses leave generatedUserId empty.
+        }
         console.log("[CREATE USER RESPONSE]", resp.status(), body.slice(0, 500));
       }
       if (resp.url().match(/\/api\/users\/[^/]+\/with-profile/) && resp.request().method() === "PATCH") {
@@ -79,7 +110,7 @@ test.describe("场景 12: 员工档案向导与详情", () => {
 
     await page.getByLabel("生日").fill("1990-05-20");
     await page.getByLabel("生日").press("Enter");
-    await page.getByLabel("身份证号").fill("330102199005201238");
+    await page.getByLabel("身份证号").fill(buildIdCard(test.info().project.name));
 
     await page.getByRole("combobox", { name: "最高学历" }).click();
     await page.locator(".ant-select-dropdown").last().locator(".ant-select-item-option", { hasText: "本科" }).click();
