@@ -79,7 +79,11 @@ type CachedUser = {
   mustChangePassword: boolean;
   sessionVersion: number;
 };
-const userCache = new Map<string, { value: CachedUser | null; expiresAt: number }>();
+const globalForAuth = globalThis as unknown as {
+  authUserCache?: Map<string, { value: CachedUser | null; expiresAt: number }>;
+};
+const userCache = globalForAuth.authUserCache ?? new Map<string, { value: CachedUser | null; expiresAt: number }>();
+globalForAuth.authUserCache = userCache;
 
 async function loadActiveUser(uid: string): Promise<CachedUser | null> {
   const now = Date.now();
