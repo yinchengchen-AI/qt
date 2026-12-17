@@ -8,7 +8,7 @@
 // 用 dev 数据库; 测试数据用 stamp 后缀避免污染.
 // 用 storage state 共享 admin 登录态避免多次登录触发 NextAuth 限流.
 import { test, expect } from "@playwright/test";
-import { DEV_PASSWORD } from "./_dev-credentials";
+import { ensureValidStorageState } from "./_auth";
 
 const stamp = Date.now();
 const employeeNo = `E2E14${stamp.toString().slice(-6)}`;
@@ -25,19 +25,7 @@ const TINY_PNG_BASE64 =
 const STORAGE_STATE_PATH = "tests/e2e/.auth/14-admin.json";
 
 test.beforeAll(async ({ browser }) => {
-  const fs = await import("node:fs");
-  fs.mkdirSync("tests/e2e/.auth", { recursive: true });
-  if (fs.existsSync(STORAGE_STATE_PATH)) return; // 已登录过, 跳过
-  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-  const page = await ctx.newPage();
-  await page.goto("/login");
-  await page.waitForLoadState("networkidle");
-  await page.getByPlaceholder("工号", { exact: true }).fill("admin");
-  await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-  await page.getByRole("button", { name: "登 录", exact: true }).click();
-  await page.waitForURL(/dashboard/, { timeout: 20000 });
-  await ctx.storageState({ path: STORAGE_STATE_PATH });
-  await ctx.close();
+  await ensureValidStorageState(browser, "admin", STORAGE_STATE_PATH);
 });
 
 test.use({ storageState: STORAGE_STATE_PATH });

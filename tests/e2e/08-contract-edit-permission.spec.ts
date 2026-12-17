@@ -81,16 +81,14 @@ test.describe.serial("08 - 合同编辑权限", () => {
   test("08.1 admin 详情页显示编辑按钮", async ({ page }) => {
     await ensureLoggedIn(page, "admin", DEV_PASSWORD);
     await page.goto(`/contracts/${testContractId}`);
-    await page.waitForLoadState("networkidle");
-    await expect(page.getByRole("button", { name: "编辑" })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: /编\s*辑/ })).toBeVisible({ timeout: 10000 });
   });
 
   test("08.2 SALES 打开编辑页看到不可编辑提示", async ({ page }) => {
     await ensureLoggedIn(page, "sales", DEV_PASSWORD);
     await page.goto(`/contracts/${testContractId}/edit`);
-    await page.waitForLoadState("networkidle");
-    // 编辑页在非 admin / 非 DRAFT 状态下会展示状态不可编辑的提示
-    await expect(page.getByText(/当前状态.*不可编辑/)).toBeVisible({ timeout: 10000 });
+    // 非负责人 SALES 打开他人合同时展示无权编辑提示
+    await expect(page.getByText("无权编辑他人合同, 仅合同负责人或管理员可编辑。", { exact: true })).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole("button", { name: "保存修改" })).not.toBeVisible();
   });
 });

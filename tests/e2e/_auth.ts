@@ -5,6 +5,8 @@
 // playwright.config workers=1 → 全部测试同进程串行, 模块级缓存可跨文件/跨 project 复用
 // 同一个 JWT cookie (服务器签发, 与浏览器 context 无关)。
 import type { Browser, Cookie } from "@playwright/test";
+import * as fs from "node:fs";
+import path from "node:path";
 import { DEV_PASSWORD } from "./_dev-credentials";
 
 const cache = new Map<string, Promise<Cookie[]>>();
@@ -36,4 +38,38 @@ export function loginCookiesOnce(browser: Browser, employeeNo: string): Promise<
     cache.set(employeeNo, p);
   }
   return p;
+}
+
+export async function ensureValidStorageState(browser: Browser, employeeNo: string, storageStatePath: string): Promise<void> {
+  if (fs.existsSync(storageStatePath)) {
+    const existing = await browser.newContext({ storageState: storageStatePath }).catch(() => null);
+    if (existing) {
+      try {
+        const response = await existing.request.get("/api/auth/me");
+        const body = await response.json().catch(() => null) as {
+          data?: { user?: { employeeNo?: string } | null } | null;
+        } | null;
+        if (response.ok() && body?.data?.user?.employeeNo === employeeNo) return;
+      } catch {
+        // Invalid state falls through to fresh login.
+      } finally {
+        await existing.close();
+      }
+    }
+  }
+
+  fs.mkdirSync(path.dirname(storageStatePath), { recursive: true });
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto("/login");
+    await page.waitForLoadState("networkidle");
+    await page.getByPlaceholder("工号", { exact: true }).fill(employeeNo);
+    await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
+    await page.getByRole("button", { name: "登 录", exact: true }).click();
+    await page.waitForURL(/dashboard/, { timeout: 20000 });
+    await context.storageState({ path: storageStatePath });
+  } finally {
+    await context.close();
+  }
 }
