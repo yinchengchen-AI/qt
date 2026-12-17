@@ -93,7 +93,21 @@ test.describe("场景 20: 移动端 + PWA", () => {
   test("20.2 手机端工作台统计卡 2×2 网格", async ({ page, isMobile }) => {
     test.skip(!isMobile, "移动端用例");
     await loginAsSales(page);
-    await page.goto("/contracts/workbench");
+    const pending = new Set<string>();
+    page.on("request", (request) => pending.add(new URL(request.url()).pathname));
+    const finish = (request: import("@playwright/test").Request) => pending.delete(new URL(request.url()).pathname);
+    page.on("requestfinished", finish);
+    page.on("requestfailed", finish);
+    page.on("response", (response) => {
+      if (new URL(response.url()).pathname === "/contracts/workbench") console.log(`[DIAG 20.2] workbench status=${response.status()}`);
+    });
+    try {
+      await page.goto("/contracts/workbench");
+      console.log(`[DIAG 20.2] readyState=${await page.evaluate(() => document.readyState)} pending=${[...pending].join(",") || "none"}`);
+    } catch (error) {
+      console.log(`[DIAG 20.2] url=${page.url()} pending=${[...pending].join(",") || "none"}`);
+      throw error;
+    }
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText("我的活跃合同")).toBeVisible({ timeout: 30000 });
     // mobileColumns=2 → ant-col-xs-12 (半宽); 4 张卡都应是半宽

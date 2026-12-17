@@ -45,7 +45,17 @@ test.describe.serial("场景 5: 会话生命周期", () => {
     await page.waitForLoadState("networkidle");
     await page.getByPlaceholder("工号", { exact: true }).fill("sales");
     await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
+    const salesResponsePromise = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/auth/callback/credentials" && response.request().method() === "POST"
+    );
     await page.getByRole("button", { name: "登 录", exact: true }).click();
-    await page.waitForURL(/dashboard/, { timeout: 10000 });
+    const salesResponse = await salesResponsePromise;
+    console.log(`[DIAG 05.2] sales credentials status=${salesResponse.status()}`);
+    try {
+      await page.waitForURL(/dashboard/, { timeout: 10000 });
+    } catch (error) {
+      console.log(`[DIAG 05.2] url=${page.url()} readyState=${await page.evaluate(() => document.readyState)}`);
+      throw error;
+    }
   });
 });

@@ -18,7 +18,21 @@ function isPhoneViewport(viewport: ViewportSize | null): boolean {
 async function login(page: Page) {
   const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
   await page.context().addCookies(cookies);
-  await page.goto("/dashboard");
+  const pending = new Set<string>();
+  page.on("request", (request) => pending.add(new URL(request.url()).pathname));
+  const finish = (request: import("@playwright/test").Request) => pending.delete(new URL(request.url()).pathname);
+  page.on("requestfinished", finish);
+  page.on("requestfailed", finish);
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/dashboard") console.log(`[DIAG responsive] dashboard status=${response.status()}`);
+  });
+  try {
+    await page.goto("/dashboard");
+    console.log(`[DIAG responsive] readyState=${await page.evaluate(() => document.readyState)} pending=${[...pending].join(",") || "none"}`);
+  } catch (error) {
+    console.log(`[DIAG responsive] url=${page.url()} pending=${[...pending].join(",") || "none"}`);
+    throw error;
+  }
 }
 
 test.describe("Shell", () => {
