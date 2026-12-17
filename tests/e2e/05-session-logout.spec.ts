@@ -1,7 +1,7 @@
 // 场景 5：会话生命周期 + 登出 + 多用户切换
 import { test } from "@playwright/test";
 import { DEV_PASSWORD } from "./_dev-credentials";
-import { loginCookiesOnce } from "./_auth";
+import { loginCookiesOnce, loginWithCredentials } from "./_auth";
 
 test.describe.serial("场景 5: 会话生命周期", () => {
   test("05.1 登出后再访问 dashboard 应跳回登录", async ({ page }) => {
@@ -42,31 +42,6 @@ test.describe.serial("场景 5: 会话生命周期", () => {
     }
     await page.waitForTimeout(500);
     // sales 登录
-    await page.goto("/login");
-    await page.waitForLoadState("networkidle");
-    await page.getByPlaceholder("工号", { exact: true }).fill("sales");
-    await page.getByPlaceholder("密码", { exact: true }).fill(DEV_PASSWORD);
-    const submitSales = async () => {
-      const responsePromise = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/auth/callback/credentials" && response.request().method() === "POST"
-      );
-      await page.getByRole("button", { name: "登 录", exact: true }).click();
-      return responsePromise;
-    };
-    let salesResponse = await submitSales();
-    console.log(`[DIAG 05.2] sales credentials status=${salesResponse.status()}`);
-    if (salesResponse.status() === 429) {
-      console.log("[DIAG 05.2] credentials rate limited; waiting 60s before one retry");
-      await page.waitForTimeout(60_000);
-      salesResponse = await submitSales();
-      console.log(`[DIAG 05.2] retry credentials status=${salesResponse.status()}`);
-    }
-    if (!salesResponse.ok()) throw new Error(`sales login failed with HTTP ${salesResponse.status()}`);
-    try {
-      await page.waitForURL(/dashboard/, { timeout: 10000 });
-    } catch (error) {
-      const readyState = await page.evaluate(() => document.readyState);
-      throw new Error(`sales login navigation failed after HTTP ${salesResponse.status()}; url=${page.url()} readyState=${readyState}`, { cause: error });
-    }
+    await loginWithCredentials(page, "sales", DEV_PASSWORD);
   });
 });

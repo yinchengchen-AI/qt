@@ -1,6 +1,6 @@
 // 非认证专项测试使用 test-issued NextAuth JWT，避免消耗生产 credentials 限流。
 // 专用登录、错误密码、登出、快速重登和 session revocation 测试仍走真实 UI/credentials。
-import type { Browser, Cookie } from "@playwright/test";
+import type { Browser, Cookie, Page } from "@playwright/test";
 import { encode } from "next-auth/jwt";
 import * as fs from "node:fs";
 import path from "node:path";
@@ -119,5 +119,37 @@ export async function ensureValidStorageState(browser: Browser, employeeNo: stri
     await context.storageState({ path: storageStatePath });
   } finally {
     await context.close();
+  }
+}
+
+export async function loginWithCredentials(page: Page, employeeNo: string, password: string): Promise<void> {
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  await page.getByPlaceholder("工号", { exact: true }).fill(employeeNo);
+  await page.getByPlaceholder("密码", { exact: true }).fill(password);
+
+  const submit = async () => {
+    const responsePromise = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/auth/callback/credentials" && response.request().method() === "POST"
+    );
+    await page.getByRole("button", { name: "登 录", exact: true }).click();
+    return responsePromise;
+  };
+
+  let response = await submit();
+  console.log(`[credentials ${employeeNo}] status=${response.status()}`);
+  if (response.status() === 429) {
+    console.log(`[credentials ${employeeNo}] rate limited; waiting 60s before one retry`);
+    await page.waitForTimeout(60_000);
+    response = await submit();
+    console.log(`[credentials ${employeeNo}] retry status=${response.status()}`);
+  }
+  if (!response.ok()) throw new Error(`credentials login failed with HTTP ${response.status()}`);
+
+  try {
+    await page.waitForURL(/dashboard/, { timeout: 10000 });
+  } catch (error) {
+    const readyState = await page.evaluate(() => document.readyState);
+    throw new Error(`credentials navigation failed after HTTP ${response.status()}; url=${page.url()} readyState=${readyState}`, { cause: error });
   }
 }

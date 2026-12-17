@@ -1,30 +1,18 @@
 // 场景 2：SALES 行级隔离 + 越权拦截 + 错误页
 import { test, expect } from "@playwright/test";
 import { DEV_PASSWORD } from "./_dev-credentials";
-import { loginCookiesOnce } from "./_auth";
-
-async function ensureLoggedIn(page: import("@playwright/test").Page, employeeNo: string, password: string) {
-  // 如果已在 dashboard 就不用再登录
-  if (page.url().includes("/dashboard")) return;
-  // 如果不是登录页就跳过去
-  if (!page.url().includes("/login")) {
-    await page.goto("/login");
-    await page.waitForLoadState("networkidle");
-  }
-  await page.getByPlaceholder("工号", { exact: true }).fill(employeeNo);
-  await page.getByPlaceholder("密码", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "登 录", exact: true }).click();
-  await page.waitForURL(/dashboard/, { timeout: 10000 });
-}
+import { loginCookiesOnce, loginWithCredentials } from "./_auth";
 
 test.describe.serial("场景 2: SALES 行级隔离 + 越权", () => {
   test("02.1 SALES 登录", async ({ page }) => {
-    await ensureLoggedIn(page, "sales", DEV_PASSWORD);
+    test.setTimeout(90_000);
+    await loginWithCredentials(page, "sales", DEV_PASSWORD);
     await expect(page).toHaveURL(/dashboard/);
   });
 
   test("02.2 SALES 业务总览正常显示", async ({ page }) => {
-    await ensureLoggedIn(page, "sales", DEV_PASSWORD);
+    test.setTimeout(90_000);
+    await loginWithCredentials(page, "sales", DEV_PASSWORD);
     await expect(page.getByRole("heading", { name: "业务总览" })).toBeVisible({ timeout: 10000 });
     await expect(page.getByText("客户总数", { exact: true })).toBeVisible({ timeout: 10000 });
   });
