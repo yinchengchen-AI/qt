@@ -37,7 +37,7 @@
     "seed-roles": "tsx scripts/shared/seed-roles.ts",
     "start": "next start",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project=chromium && playwright test --project=ipad-portrait && playwright test --project=iphone-13",
     "typecheck": "tsc --noEmit",
     "migrate:legacy:dry": "node scripts/migrate/legacy-fineui.mjs --dry-run",
     "migrate:legacy": "node scripts/migrate/legacy-fineui.mjs",

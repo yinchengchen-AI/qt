@@ -103,13 +103,12 @@ test.describe("场景 20: 移动端 + PWA", () => {
       if (new URL(response.url()).pathname === "/contracts/workbench") console.log(`[DIAG 20.2] workbench status=${response.status()}`);
     });
     try {
-      await page.goto("/contracts/workbench", { timeout: 60_000 });
+      await page.goto("/contracts/workbench", { timeout: 60_000, waitUntil: "domcontentloaded" });
       console.log(`[DIAG 20.2] readyState=${await page.evaluate(() => document.readyState)} pending=${[...pending].join(",") || "none"}`);
     } catch (error) {
       console.log(`[DIAG 20.2] url=${page.url()} pending=${[...pending].join(",") || "none"}`);
       throw error;
     }
-    await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText("我的活跃合同")).toBeVisible({ timeout: 30000 });
     // mobileColumns=2 → ant-col-xs-12 (半宽); 4 张卡都应是半宽
     const halfCols = page.locator(".ant-col-xs-12");
@@ -117,11 +116,11 @@ test.describe("场景 20: 移动端 + PWA", () => {
   });
 
   test("20.3 手机端底部导航可见且消息项可跳转", async ({ page, isMobile }) => {
+    test.setTimeout(90_000);
     // 底部导航仅 isPhone (<576px) 渲染; ipad project (820px) 虽是 isMobile 但走侧边栏
     test.skip(!isMobile || (page.viewportSize()?.width ?? 999) >= 600, "仅手机断点");
     await loginAsSales(page);
-    await page.goto("/contracts/workbench");
-    await page.waitForLoadState("domcontentloaded");
+    await page.goto("/contracts/workbench", { timeout: 60_000, waitUntil: "domcontentloaded" });
     const nav = page.locator("nav").last();
     await expect(nav.getByText("工作台")).toBeVisible({ timeout: 30000 });
     await expect(nav.getByText("合同", { exact: true })).toBeVisible();
@@ -134,8 +133,7 @@ test.describe("场景 20: 移动端 + PWA", () => {
     test.setTimeout(90_000);
     test.skip(!isMobile, "移动端用例");
     await loginAsSales(page);
-    await page.goto(`/contracts/${contractId}`, { timeout: 60_000 });
-    await page.waitForLoadState("domcontentloaded");
+    await page.goto(`/contracts/${contractId}`, { timeout: 60_000, waitUntil: "domcontentloaded" });
     await expect(page.getByText("风险分析")).toBeVisible({ timeout: 30000 });
     // 图表为动态加载, 等 canvas 挂载 (手机端走 Column 条形图而非雷达)
     const chartCard = page.locator(".ant-pro-card", { hasText: "风险分析" });
@@ -143,10 +141,10 @@ test.describe("场景 20: 移动端 + PWA", () => {
   });
 
   test("20.5 非手机断点不渲染底部导航", async ({ page, isMobile }) => {
+    test.setTimeout(90_000);
     test.skip(Boolean(isMobile) && (page.viewportSize()?.width ?? 999) < 600, "仅平板/桌面");
     await loginAsSales(page);
-    await page.goto("/contracts/workbench");
-    await page.waitForLoadState("domcontentloaded");
+    await page.goto("/contracts/workbench", { timeout: 60_000, waitUntil: "domcontentloaded" });
     await expect(page.getByText("我的活跃合同")).toBeVisible({ timeout: 30000 });
     // 桌面/平板由侧边栏承担导航, 底部固定导航不渲染
     const navLinks = page.locator("nav").last().getByRole("link", { name: "我的" });

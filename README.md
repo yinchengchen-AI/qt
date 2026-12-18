@@ -300,7 +300,7 @@ qt-biz/
 | 命令 | 用途 |
 |---|---|
 | `npm test` | Vitest(unit + API) |
-| `npm run test:e2e` | Playwright(`chromium` + `ipad-portrait` + `iphone-13`,自动起 dev) |
+| `npm run test:e2e` | Playwright 三 project 顺序独立进程运行，各自自动启停隔离 dev server |
 
 ### 发布与部署
 

@@ -11,7 +11,7 @@
 - **fix(baseline)**: 数据库测试改为串行执行，避免共享测试库并行污染；补齐证书到期通知去重表 migration 及 schema 回归测试。
 - **fix(auth)**: 用户身份缓存改为同一 Node 进程内由 `globalThis` 共享，确保独立 Next route bundles 共享缓存与失效操作；保留 ACTIVE、sessionVersion 校验与 2 秒 TTL，不涉及跨进程 invalidation。
 - **fix(invoice)**: 发票详情在真实 session user 就绪后才执行客户端权限计算，避免 SWR 数据先到导致空 role 触发 `.some()` 异常；不改变服务端授权。
-- **test(e2e)**: 修复真实认证覆盖与测试会话边界，辅助会话经 `/api/auth/me` 验证，专用 UI 登录保留；补齐固定 429 窗口的有界恢复、SSE 页面条件等待、当前 selector、唯一有效测试身份证与 failure-path cleanup，并保留全部业务断言。
+- **test(e2e)**: 修复真实认证覆盖与测试会话边界，辅助会话经 `/api/auth/me` 验证，专用 UI 登录保留；补齐固定 429 窗口的有界恢复、SSE 页面条件等待、当前 selector、唯一有效测试身份证与 failure-path cleanup；三个 project 改为顺序独立进程，各自由 Playwright 启停隔离 dev server，保留全部项目、测试与业务断言。
 - **refactor(core)**: `lib/` 按 client、shared、types、validators 与业务领域分层；认证、环境、数据库和 HTTP 基础设施归入 `server/auth`、`server/config`、`server/db`、`server/http`，领域服务归入 `server/services/<domain>/`。
 - **refactor(components)**: 路由专属组件迁入对应 `_components/`，共享组件按 layout、form、file、ui、operation-log 等领域归位；同步更新源码、测试和发布脚本 import。
 - **test(structure)**: Vitest 按 unit、api、fixtures 与 source-contracts 整理，修正认证与权限测试模块路径；Playwright 三端项目和断言保持不变。

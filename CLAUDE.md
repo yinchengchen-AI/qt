@@ -60,7 +60,7 @@ npx vitest run tests/api/contract-create-validation.test.ts
 # Watch mode
 npx vitest
 
-# E2E (Playwright; auto-starts dev server)
+# E2E (sequential project processes; each auto-starts/stops its own dev server)
 npm run test:e2e
 
 # Run a single e2e spec
