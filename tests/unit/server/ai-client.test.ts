@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.hoisted(() => {
   process.env.DEEPSEEK_API_KEY = "test-key";
+  delete process.env.DEEPSEEK_MODEL;
 });
 
 const db = vi.hoisted(() => ({
@@ -126,8 +127,15 @@ describe("computeCacheKey / normalizePayload", () => {
 });
 
 describe("estimateCostUsd", () => {
-  it("按刊例单价估算 (1M 输入 + 1M 输出 = 0.27 + 1.10)", () => {
-    expect(estimateCostUsd(1_000_000, 1_000_000)).toBeCloseTo(1.37, 6);
+  it("deepseek-flash 按高峰刊例估算 (1M 输入 + 1M 输出 = 0.30 + 1.20)", () => {
+    expect(estimateCostUsd(1_000_000, 1_000_000)).toBeCloseTo(1.5, 6);
+    expect(estimateCostUsd(1_000_000, 1_000_000, "deepseek-flash")).toBeCloseTo(1.5, 6);
+  });
+  it("deepseek-v4-pro 按高峰刊例估算 (1M 输入 + 1M 输出 = 1.32 + 3.96)", () => {
+    expect(estimateCostUsd(1_000_000, 1_000_000, "deepseek-v4-pro")).toBeCloseTo(5.28, 6);
+  });
+  it("未收录模型回退 flash 单价", () => {
+    expect(estimateCostUsd(1_000_000, 1_000_000, "unknown-model")).toBeCloseTo(1.5, 6);
   });
   it("tokens 为 0 → 成本 0", () => {
     expect(estimateCostUsd(0, 0)).toBe(0);
@@ -137,12 +145,14 @@ describe("estimateCostUsd", () => {
 describe("callAiChat 缓存行为", () => {
   it("缓存未命中 → 调 fetch + 写缓存 + 写 SUCCESS 日志", async () => {
     const fn = mockFetchOnce(200, {
+      model: "deepseek-flash",
       choices: [{ message: { content: '{"summary":"s"}' } }],
       usage: { prompt_tokens: 100, completion_tokens: 50 }
     });
     const r = await callOnce();
     expect(r.cached).toBe(false);
     expect(r.result).toEqual({ summary: "s" });
+    expect(r.model).toBe("deepseek-flash");
     expect(fn).toHaveBeenCalledTimes(1);
     expect(db.upsertCalls).toBe(1);
     expect(db.logs).toHaveLength(1);
@@ -152,16 +162,31 @@ describe("callAiChat 缓存行为", () => {
       promptTokens: 100,
       completionTokens: 50,
       userId: "u1",
-      model: "deepseek-chat"
+      model: "deepseek-flash"
     });
     expect(db.logs[0]!.costEstimate).toBeCloseTo(estimateCostUsd(100, 50), 6);
+  });
+
+  it("默认请求 deepseek-flash 且显式关闭思考模式, 上游返回真实模型名优先于请求别名", async () => {
+    const fn = mockFetchOnce(200, {
+      model: "deepseek-flash",
+      choices: [{ message: { content: '{"summary":"s"}' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 }
+    });
+    const r = await callOnce();
+    expect(r.model).toBe("deepseek-flash");
+    const body = JSON.parse(String(fn.mock.calls[0]![1]?.body));
+    expect(body.model).toBe("deepseek-flash");
+    expect(body.thinking).toEqual({ type: "disabled" });
+    expect(body.temperature).toBe(0.3);
+    expect(body.response_format).toEqual({ type: "json_object" });
   });
 
   it("缓存命中 (未过期) → 不调 fetch, hitCount++, 日志 cacheHit=true/tokens=0", async () => {
     const fn = mockFetchOnce(200, {});
     db.cacheRow = {
       id: "c1",
-      cacheKey: computeCacheKey(AI_FEATURE.CONTRACT_RISK_ANALYSIS, "deepseek-chat", { contractNo: "QT-2026-001" }),
+      cacheKey: computeCacheKey(AI_FEATURE.CONTRACT_RISK_ANALYSIS, "deepseek-flash", { contractNo: "QT-2026-001" }),
       feature: AI_FEATURE.CONTRACT_RISK_ANALYSIS,
       response: { summary: "缓存的摘要" },
       hitCount: 3,

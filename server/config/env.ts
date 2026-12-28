@@ -31,7 +31,8 @@ export const env = createEnv({
     // key 只在服务端使用 (spec §10), 不落库不前端可见
     DEEPSEEK_API_KEY: z.string().min(1).optional(),
     DEEPSEEK_BASE_URL: z.string().url().default("https://api.deepseek.com"),
-    DEEPSEEK_MODEL: z.string().min(1).default("deepseek-chat"),
+    // deepseek-chat / deepseek-reasoner 旧别名已停止维护; 官方现行模型 ID 为 deepseek-flash / deepseek-v4-pro
+    DEEPSEEK_MODEL: z.string().min(1).default("deepseek-flash"),
   },
   client: {},
   runtimeEnv: {

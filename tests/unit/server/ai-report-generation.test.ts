@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   process.env.DEEPSEEK_API_KEY = "test-key";
+  delete process.env.DEEPSEEK_MODEL;
 });
 
 vi.mock("@/server/db/prisma", () => ({
@@ -73,7 +74,7 @@ describe("AI 经营报告", () => {
     expect(prompt).not.toContain("topRanking");
     expect(prompt).not.toContain("PRIVATE-001");
     expect(prompt).not.toContain("i-private");
-    expect(report).toMatchObject({ source: "AI", model: "deepseek-chat", cached: false });
+    expect(report).toMatchObject({ source: "AI", model: "deepseek-flash", cached: false });
   });
 
   it("同一日历区间仅当前时刻不同仍产生相同缓存 payload", () => {

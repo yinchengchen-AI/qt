@@ -129,7 +129,7 @@ export async function generateLLMReport(
     throw new ApiError(ERROR_CODES.INTERNAL_ERROR, "AI 报表生成未配置 (DEEPSEEK_API_KEY 未设置)", 503);
   }
   const payload = buildBusinessReportPayload(data);
-  const { result, cached, generatedAt } = await callAiChat({
+  const { result, cached, generatedAt, model } = await callAiChat({
     feature: AI_FEATURE.BUSINESS_REPORT,
     userId: opts.userId,
     cacheScope: opts.cacheScope,
@@ -146,7 +146,7 @@ export async function generateLLMReport(
     ...result,
     generatedAt,
     source: "AI",
-    model: env.DEEPSEEK_MODEL,
+    model,
     cached,
     notice: null
   };

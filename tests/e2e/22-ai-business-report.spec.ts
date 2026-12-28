@@ -28,7 +28,7 @@ test("工作台不自动请求, 点击后生成且切换区间清空旧结果", 
         recommendations: ["建议一"],
         generatedAt: "2026-11-01T00:00:00.000Z",
         source: "AI",
-        model: "deepseek-chat",
+        model: "deepseek-flash",
         cached: false,
         notice: null
       }

@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.28.3-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.28.4-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.28.3**(2026-12-17)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.28.4**(2026-12-28)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-12-17 — 源码、服务、组件、测试与文档按路由和领域分层，清理失效入口 -->
+<!-- 最近更新于 2026-12-28 — DeepSeek 模型切换为官方现行 deepseek-flash (V4.1 Flash) -->
 
 ---
 
@@ -326,6 +326,7 @@ qt-biz/
 | `FORCE_HTTPS` | 否 | 生产设 `true`,启用 Secure Cookie |
 | `SKIP_ENV_VALIDATION` | 否 | 仅构建期(CI 生产构建冒烟用) |
 | `MINIO_*` | 否 | 端点 / 端口 / 凭证 / bucket / 公开 base URL,见 `.env.example` |
+| `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` | 否 | DeepSeek AI 配置;不配 Key 时经营解读降级为规则摘要、合同 AI 分析返回 503。`DEEPSEEK_MODEL` 默认 `deepseek-flash`(最新 V4.1 Flash),可选 `deepseek-v4-pro` |
 | `DEV_QUICK_FILL_PASSWORD` | 否 | `seed:dev-users` 测试账号密码,**生产不要设置** |
 
 ### 环境对比
@@ -397,6 +398,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.28.4(2026-12-28)DeepSeek 切换最新模型 deepseek-flash
+
+经营解读、合同风险 AI 分析与每周经营周报统一改用 DeepSeek 官方现行模型 `deepseek-flash`（当前为 DeepSeek-V4.1-Flash-1214），替换已停止维护的旧别名 `deepseek-chat`。请求显式关闭 V4 默认思考模式以维持低延迟 JSON 输出；返回与用量日志记录上游真实模型名；成本估算单价同步更新为现行刊例。无 DB 变更；生产需同步更新 `.env` 的 `DEEPSEEK_MODEL` 并重启服务生效。
 
 ### v0.28.3(2026-12-17)源码目录分层与验证基线收尾
 

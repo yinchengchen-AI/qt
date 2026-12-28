@@ -36,9 +36,9 @@ beforeAll(async () => {
 
   await prisma.aiUsageLog.createMany({
     data: [
-      { feature: FEATURE, userId: adminRow.id, model: "deepseek-chat", cacheHit: false, promptTokens: 100, completionTokens: 50, costEstimate: 0.000082, latencyMs: 1200, status: "SUCCESS" },
-      { feature: FEATURE, userId: salesRow.id, model: "deepseek-chat", cacheHit: true, promptTokens: 0, completionTokens: 0, costEstimate: null, latencyMs: 0, status: "SUCCESS" },
-      { feature: FEATURE, userId: adminRow.id, model: "deepseek-chat", cacheHit: false, promptTokens: 0, completionTokens: 0, costEstimate: null, latencyMs: 300, status: "FAILURE", errorMessage: "AI 服务异常 (HTTP 500)" }
+      { feature: FEATURE, userId: adminRow.id, model: "deepseek-flash", cacheHit: false, promptTokens: 100, completionTokens: 50, costEstimate: 0.00009, latencyMs: 1200, status: "SUCCESS" },
+      { feature: FEATURE, userId: salesRow.id, model: "deepseek-flash", cacheHit: true, promptTokens: 0, completionTokens: 0, costEstimate: null, latencyMs: 0, status: "SUCCESS" },
+      { feature: FEATURE, userId: adminRow.id, model: "deepseek-flash", cacheHit: false, promptTokens: 0, completionTokens: 0, costEstimate: null, latencyMs: 300, status: "FAILURE", errorMessage: "AI 服务异常 (HTTP 500)" }
     ]
   });
 });
@@ -99,7 +99,7 @@ describe("AI 用量统计 (真实 DB)", () => {
     expect(r.summary.failureCount).toBe(1);
     expect(r.summary.promptTokens).toBe(100);
     expect(r.summary.completionTokens).toBe(50);
-    expect(r.summary.costEstimate).toBeCloseTo(0.000082, 6);
+    expect(r.summary.costEstimate).toBeCloseTo(0.00009, 6);
     expect(r.summary.avgLatencyMs).toBe(500); // (1200 + 0 + 300) / 3
     // 行内补用户信息
     const hit = r.list.find((x) => x.cacheHit);

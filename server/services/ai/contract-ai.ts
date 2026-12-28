@@ -10,7 +10,6 @@
 import type { RiskReport } from "@/server/services/contract/risk-report";
 import { RISK_DIMENSION_LABELS } from "@/server/services/contract/risk-report";
 import { AI_FEATURE, callAiChat } from "@/server/services/ai/client";
-import { env } from "@/server/config/env";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
 
 export type ContractAiAnalysis = {
@@ -96,7 +95,7 @@ export async function analyzeContractRisk(
   }
 ): Promise<ContractAiAnalysis> {
   const payload = buildPromptPayload(report, context);
-  const { result, cached, generatedAt } = await callAiChat({
+  const { result, cached, generatedAt, model } = await callAiChat({
     feature: AI_FEATURE.CONTRACT_RISK_ANALYSIS,
     userId: opts?.userId ?? SYSTEM_USER_ID,
     payload,
@@ -107,5 +106,5 @@ export async function analyzeContractRisk(
     parse: parseAiJson,
     force: opts?.force
   });
-  return { ...result, model: env.DEEPSEEK_MODEL, cached, generatedAt };
+  return { ...result, model, cached, generatedAt };
 }

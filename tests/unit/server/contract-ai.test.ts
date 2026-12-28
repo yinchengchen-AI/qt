@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // 否则 CI (无 .env) 下所有用例都会走"未配置 503"分支; vi.hoisted 保证先于 import 执行
 vi.hoisted(() => {
   process.env.DEEPSEEK_API_KEY = "test-key";
+  delete process.env.DEEPSEEK_MODEL;
 });
 
 vi.mock("@/server/db/prisma", () => ({
@@ -95,7 +96,7 @@ describe("analyzeContractRisk", () => {
     const r = await analyzeContractRisk(REPORT, CONTEXT);
     expect(r.summary).toBe("该合同逾期严重");
     expect(r.talkTracks).toEqual(["请尽快回款", "建议约谈"]);
-    expect(r.model).toBe("deepseek-chat");
+    expect(r.model).toBe("deepseek-flash");
     expect(r.cached).toBe(false);
 
     const [url, init] = fn.mock.calls[0]!;
@@ -103,7 +104,8 @@ describe("analyzeContractRisk", () => {
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toMatch(/^Bearer /);
     const body = JSON.parse(init.body);
-    expect(body.model).toBe("deepseek-chat");
+    expect(body.model).toBe("deepseek-flash");
+    expect(body.thinking).toEqual({ type: "disabled" });
     expect(body.response_format).toEqual({ type: "json_object" });
     const userMsg = body.messages[1].content;
     expect(userMsg).toContain("QT-2026-001");

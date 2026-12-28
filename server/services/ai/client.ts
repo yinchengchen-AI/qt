@@ -28,11 +28,16 @@ export const AI_CALL_STATUS = { SUCCESS: "SUCCESS", FAILURE: "FAILURE" } as cons
 export type AiCallStatus = (typeof AI_CALL_STATUS)[keyof typeof AI_CALL_STATUS];
 
 // 成本估算口径 (估算用, 非账单依据):
-//   deepseek-chat 官方刊例 (deepseek.com 定价页, 2025-02 起长期价):
-//   输入 $0.27 / 1M tokens (缓存未命中), 输出 $1.10 / 1M tokens。
-//   官方还有缓存命中输入折扣价, 本系统日志无法感知上游缓存, 统一按未命中价估算。
-const PRICE_USD_PER_1M_PROMPT_TOKENS = 0.27;
-const PRICE_USD_PER_1M_COMPLETION_TOKENS = 1.1;
+//   DeepSeek 官方 Models & Pricing (2026-12) 高峰时段刊例 (输入按缓存未命中):
+//   - deepseek-flash (V4.1 Flash, 当前快照 1214): 输入 $0.30 / 1M, 输出 $1.20 / 1M
+//   - deepseek-v4-pro (V4 Pro): 输入 $1.32 / 1M, 输出 $3.96 / 1M
+//   官方错峰时段半价, 且日志无法感知上游缓存命中折扣, 统一按高峰未命中价保守估算。
+const MODEL_PRICE_USD_PER_1M: Record<string, { prompt: number; completion: number }> = {
+  "deepseek-flash": { prompt: 0.3, completion: 1.2 },
+  "deepseek-chat": { prompt: 0.3, completion: 1.2 },
+  "deepseek-v4-pro": { prompt: 1.32, completion: 3.96 }
+};
+const DEFAULT_MODEL_PRICE = MODEL_PRICE_USD_PER_1M["deepseek-flash"]!;
 
 const TIMEOUT_MS = 20_000;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -61,6 +66,8 @@ export type AiChatResult<T> = {
   cached: boolean;
   /** 本次生成时间; 缓存命中时为缓存条目生成时间 */
   generatedAt: string;
+  /** 实际模型名 (优先上游响应的 model; 缓存命中或上游未返回时为请求的 DEEPSEEK_MODEL) */
+  model: string;
 };
 
 /** 规范化 payload: 对象 key 递归排序, 保证语义相同的书写顺序产生相同的 JSON */
@@ -84,15 +91,17 @@ export function computeCacheKey(feature: AiFeature, model: string, payload: unkn
 }
 
 type ChatCompletion = {
+  model?: string;
   choices?: Array<{ message?: { content?: string } }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 };
 
 /** 估算单次调用成本 (USD, 6 位小数); tokens 缺失按 0 */
-export function estimateCostUsd(promptTokens: number, completionTokens: number): number {
+export function estimateCostUsd(promptTokens: number, completionTokens: number, model = "deepseek-flash"): number {
+  const price = MODEL_PRICE_USD_PER_1M[model] ?? DEFAULT_MODEL_PRICE;
   const cost =
-    (promptTokens / 1_000_000) * PRICE_USD_PER_1M_PROMPT_TOKENS +
-    (completionTokens / 1_000_000) * PRICE_USD_PER_1M_COMPLETION_TOKENS;
+    (promptTokens / 1_000_000) * price.prompt +
+    (completionTokens / 1_000_000) * price.completion;
   return Math.round(cost * 1_000_000) / 1_000_000;
 }
 
@@ -148,7 +157,7 @@ export async function callAiChat<T>(params: CallAiChatParams<T>): Promise<AiChat
           latencyMs: 0,
           status: AI_CALL_STATUS.SUCCESS
         });
-        return { result: hit.response as T, cached: true, generatedAt: hit.createdAt.toISOString() };
+        return { result: hit.response as T, cached: true, generatedAt: hit.createdAt.toISOString(), model };
       }
     } catch (e) {
       // 缓存读失败不阻塞主流程, 直接走真实调用
@@ -184,6 +193,9 @@ export async function callAiChat<T>(params: CallAiChatParams<T>): Promise<AiChat
         model,
         messages: params.messages,
         response_format: { type: "json_object" },
+        // V4 系列默认开启思考模式 (reasoning_effort=high), 会忽略 temperature 并增加延迟与输出 token;
+        // 这里显式关闭思考, 保持原 deepseek-chat (非思考) 的低延迟 JSON 摘要行为。
+        thinking: { type: "disabled" },
         temperature: 0.3
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS)
@@ -225,6 +237,7 @@ export async function callAiChat<T>(params: CallAiChatParams<T>): Promise<AiChat
   const latencyMs = Date.now() - startedAt;
   const promptTokens = body.usage?.prompt_tokens ?? 0;
   const completionTokens = body.usage?.completion_tokens ?? 0;
+  const resolvedModel = body.model || model;
 
   try {
     await prisma.aiResponseCache.upsert({
@@ -247,14 +260,14 @@ export async function callAiChat<T>(params: CallAiChatParams<T>): Promise<AiChat
   await safeLog({
     feature: params.feature,
     userId: params.userId,
-    model,
+    model: resolvedModel,
     cacheHit: false,
     promptTokens,
     completionTokens,
-    costEstimate: estimateCostUsd(promptTokens, completionTokens),
+    costEstimate: estimateCostUsd(promptTokens, completionTokens, resolvedModel),
     latencyMs,
     status: AI_CALL_STATUS.SUCCESS
   });
 
-  return { result: parsed, cached: false, generatedAt: new Date().toISOString() };
+  return { result: parsed, cached: false, generatedAt: new Date().toISOString(), model: resolvedModel };
 }

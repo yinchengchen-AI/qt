@@ -32,7 +32,7 @@ vi.mock("@/server/services/contract/workbench", async (importOriginal) => {
 });
 
 const aiHolder = vi.hoisted(() => ({
-  result: { summary: "摘要", talkTracks: ["话术"], model: "deepseek-chat", cached: false, generatedAt: "2026-08-19T00:00:00.000Z" } as unknown,
+  result: { summary: "摘要", talkTracks: ["话术"], model: "deepseek-flash", cached: false, generatedAt: "2026-08-19T00:00:00.000Z" } as unknown,
   error: null as Error | null,
   lastOpts: undefined as { userId?: string; force?: boolean } | undefined
 }));
@@ -84,7 +84,7 @@ beforeEach(() => {
   riskHolder.detail = null;
   aiHolder.error = null;
   aiHolder.lastOpts = undefined;
-  aiHolder.result = { summary: "摘要", talkTracks: ["话术"], model: "deepseek-chat", cached: false, generatedAt: "2026-08-19T00:00:00.000Z" };
+  aiHolder.result = { summary: "摘要", talkTracks: ["话术"], model: "deepseek-flash", cached: false, generatedAt: "2026-08-19T00:00:00.000Z" };
 });
 
 describe("GET /api/contracts/[id]/ai-analysis", () => {
@@ -103,7 +103,7 @@ describe("GET /api/contracts/[id]/ai-analysis", () => {
     expect(j.code).toBe(0);
     expect(j.data.summary).toBe("摘要");
     expect(j.data.talkTracks).toEqual(["话术"]);
-    expect(j.data.model).toBe("deepseek-chat");
+    expect(j.data.model).toBe("deepseek-flash");
   });
 
   it("服务降级 (无 key 503) → 503 透传", async () => {
@@ -117,7 +117,7 @@ describe("GET /api/contracts/[id]/ai-analysis", () => {
 
   it("透传 userId 与 cached 字段; 默认不 force", async () => {
     riskHolder.detail = makeDetail();
-    aiHolder.result = { summary: "s", talkTracks: ["t"], model: "deepseek-chat", cached: true, generatedAt: "2026-10-20T00:00:00.000Z" };
+    aiHolder.result = { summary: "s", talkTracks: ["t"], model: "deepseek-flash", cached: true, generatedAt: "2026-10-20T00:00:00.000Z" };
     const res = await call("c1");
     expect(res.status).toBe(200);
     const j = await res.json();

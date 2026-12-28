@@ -172,7 +172,7 @@ beforeEach(() => {
     ...localReportFixture,
     summary: "本周经营解读",
     source: "AI",
-    model: "deepseek-chat"
+    model: "deepseek-flash"
   });
 });
 

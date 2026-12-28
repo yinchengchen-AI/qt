@@ -2,6 +2,23 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.28.4(2026-12-28)DeepSeek 切换最新模型 deepseek-flash
+
+经营解读、合同风险 AI 分析与经营周报统一从已停止维护的旧别名 `deepseek-chat` 切换到 DeepSeek 官方现行模型 ID `deepseek-flash`（当前指向最新 DeepSeek-V4.1-Flash-1214）。**DB schema / migrations 无变化**。
+
+### 变更
+
+- **feat(ai)**: `DEEPSEEK_MODEL` 默认值与 `.env.example` 由 `deepseek-chat` 改为 `deepseek-flash`（如需 Pro 旗舰可配置 `deepseek-v4-pro`）；请求显式携带 `thinking: { type: "disabled" }`，关闭 V4 系列默认开启的思考模式，保持原有低延迟非思考 JSON 输出与 `temperature: 0.3` 行为。
+- **feat(ai)**: 经营解读与合同风险分析的返回模型名、`AiUsageLog.model` 及成本估算优先采用上游响应返回的真实 `model`，缓存命中时记录请求模型名，避免别名路由下展示与实际执行模型不一致。
+- **fix(ai)**: 成本估算单价由旧 V3.2 的 $0.27 / $1.10 更新为现行高峰未命中刊例：`deepseek-flash` 输入 $0.30 / 输出 $1.20（每 1M tokens），`deepseek-v4-pro` 输入 $1.32 / 输出 $3.96（错峰半价与缓存命中折扣未计入，仍为估算上限）。
+- **chore(deploy)**: 同步将生产 `/opt/qt/.env` 的 `DEEPSEEK_MODEL` 更新为 `"deepseek-flash"`（生产由 systemd `EnvironmentFile` 注入该变量，仅改代码默认值不会覆盖）。缓存键含模型名，切换后旧模型缓存自动不再命中，无需清库。
+
+### 验证
+
+- `npm run typecheck`、`npm run lint`、`git diff --check`: PASS。
+- `npm test`: 146 个测试文件、1204 个用例全部 PASS，0 failed / 0 skipped（隔离库 `qt_biz_ds_v0284`）。
+- 生产 DeepSeek Key 直连实测：`GET /models` 仅返回 `deepseek-flash`（V4.1-Flash-1214）与 `deepseek-v4-pro`；旧别名 `deepseek-chat` 上游实际返回 `model: "deepseek-flash"`；`deepseek-flash` + `thinking.type=disabled` JSON 输出正常。
+
 ## v0.28.3(2026-12-17)源码目录分层与验证基线收尾
 
 按路由与业务领域重组源码、服务、组件、测试和文档，清理失效部署及恢复入口，保留现有业务行为、URL 与 API。**`schema.prisma` 与全部历史 migrations 无变化；仅新增 `20261216_certificate_expiry_notice` 基线修复 migration，创建已建模的 `CertificateExpiryNotice` 表、索引，并包含 `GRANT ALL ON TABLE "CertificateExpiryNotice" TO qt_app;`**。
