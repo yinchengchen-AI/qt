@@ -9,7 +9,7 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
 import { RESOURCE, ACTION, hasPermission, type Action } from "@/lib/shared/permissions";
 import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
-import { isDictEditable } from "@/lib/dictionary/registry";
+import { isDictEditable, getDictSpec, DICT_CATEGORY_SPECS, type DictGroup } from "@/lib/dictionary/registry";
 import { audit } from "@/server/audit";
 import type { Prisma } from "@prisma/client";
 
@@ -69,7 +69,234 @@ export async function listAll(
     }),
     prisma.dictionary.count({ where })
   ]);
-  return { list, total, page, pageSize };
+  if (category && isDictEditable(category)) {
+    const counts = await countUsagesByCode(category, list.map((r) => r.code));
+    return {
+      list: list.map((r) => ({ ...r, usageCount: counts[r.code] ?? 0 })),
+      total,
+      page,
+      pageSize,
+    };
+  }
+  return {
+    list: list.map((r) => ({ ...r, usageCount: null })),
+    total,
+    page,
+    pageSize,
+  };
+}
+
+export type DictSummaryItem = {
+  category: string;
+  label: string;
+  group: DictGroup;
+  readonly: boolean;
+  deprecated: boolean;
+  total: number;
+  activeCount: number;
+};
+
+/** 17 个类目汇总（含系统/归档类目），单次 groupBy 聚合避免 N+1 */
+export async function getDictSummary(user: SessionUser): Promise<DictSummaryItem[]> {
+  await requireDictManage(user, ACTION.READ);
+  const groups = await prisma.dictionary.groupBy({
+    by: ["category", "isActive"],
+    _count: { _all: true },
+  });
+  const stats = new Map<string, { total: number; activeCount: number }>();
+  for (const g of groups) {
+    const cur = stats.get(g.category) ?? { total: 0, activeCount: 0 };
+    cur.total += g._count._all;
+    if (g.isActive) cur.activeCount += g._count._all;
+    stats.set(g.category, cur);
+  }
+  return Object.values(DICT_CATEGORY_SPECS).map((spec) => {
+    const s = stats.get(spec.category) ?? { total: 0, activeCount: 0 };
+    return {
+      category: spec.category,
+      label: spec.label,
+      group: spec.group,
+      readonly: spec.readonly,
+      deprecated: Boolean(spec.deprecated),
+      total: s.total,
+      activeCount: s.activeCount,
+    };
+  });
+}
+
+function mergeGroupCounts(rows: Array<Record<string, unknown>>, field: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const row of rows) {
+    const code = row[field];
+    if (typeof code !== "string") continue;
+    const count = (row._count as { _all?: number } | undefined)?._all ?? 0;
+    out[code] = (out[code] ?? 0) + count;
+  }
+  return out;
+}
+
+/** 按绑定模型统计各字典 code 的业务引用数（排除软删记录；员工档案额外排除已删用户） */
+export async function countUsagesByCode(
+  category: string,
+  codes: string[],
+): Promise<Record<string, number>> {
+  const binding = getDictSpec(category)?.binding;
+  if (!binding || codes.length === 0) return {};
+
+  if (binding.model === "customer") {
+    const groups = await prisma.customer.groupBy({
+      by: [binding.field] as Prisma.CustomerScalarFieldEnum[],
+      where: { [binding.field]: { in: codes }, deletedAt: null } as Prisma.CustomerWhereInput,
+      _count: { _all: true },
+    });
+    return mergeGroupCounts(groups, binding.field);
+  }
+  if (binding.model === "contract") {
+    const groups = await prisma.contract.groupBy({
+      by: [binding.field] as Prisma.ContractScalarFieldEnum[],
+      where: { [binding.field]: { in: codes }, deletedAt: null } as Prisma.ContractWhereInput,
+      _count: { _all: true },
+    });
+    return mergeGroupCounts(groups, binding.field);
+  }
+  const groups = await prisma.employeeProfile.groupBy({
+    by: [binding.field] as Prisma.EmployeeProfileScalarFieldEnum[],
+    where: {
+      [binding.field]: { in: codes },
+      deletedAt: null,
+      user: { deletedAt: null },
+    } as Prisma.EmployeeProfileWhereInput,
+    _count: { _all: true },
+  });
+  return mergeGroupCounts(groups, binding.field);
+}
+
+export type DictUsageItem = { id: string; title: string; subtitle: string; href: string };
+
+const CONTRACT_STATUS_LABELS: Record<string, string> = {
+  DRAFT: "草稿",
+  ACTIVE: "生效中",
+  CLOSED: "已完结",
+};
+
+/** 查询某字典项在绑定业务表中的引用明细（分页 + 跳转链接） */
+export async function getDictUsages(
+  user: SessionUser,
+  id: string,
+  params: { page: number; pageSize: number },
+): Promise<{ total: number; list: DictUsageItem[] }> {
+  await requireDictManage(user, ACTION.READ);
+  const dictRow = await prisma.dictionary.findUnique({ where: { id } });
+  if (!dictRow) throw new ApiError(ERROR_CODES.NOT_FOUND, "字典项不存在", 404);
+  const binding = getDictSpec(dictRow.category)?.binding;
+  if (!binding) return { total: 0, list: [] };
+
+  const { page, pageSize } = params;
+  const skip = (page - 1) * pageSize;
+  const take = pageSize;
+
+  if (binding.model === "customer") {
+    const where = { [binding.field]: dictRow.code, deletedAt: null } as Prisma.CustomerWhereInput;
+    const [rows, total] = await Promise.all([
+      prisma.customer.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
+      prisma.customer.count({ where }),
+    ]);
+    return {
+      total,
+      list: rows.map((r) => ({
+        id: r.id,
+        title: r.name,
+        subtitle: "客户编号 " + r.code,
+        href: "/customers/" + r.id,
+      })),
+    };
+  }
+
+  if (binding.model === "contract") {
+    const where = { [binding.field]: dictRow.code, deletedAt: null } as Prisma.ContractWhereInput;
+    const [rows, total] = await Promise.all([
+      prisma.contract.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
+      prisma.contract.count({ where }),
+    ]);
+    return {
+      total,
+      list: rows.map((r) => ({
+        id: r.id,
+        title: r.contractNo + " · " + r.title,
+        subtitle: "合同状态 " + (CONTRACT_STATUS_LABELS[r.status] ?? r.status),
+        href: "/contracts/" + r.id,
+      })),
+    };
+  }
+
+  const where = {
+    [binding.field]: dictRow.code,
+    deletedAt: null,
+    user: { deletedAt: null },
+  } as Prisma.EmployeeProfileWhereInput;
+  const [rows, total] = await Promise.all([
+    prisma.employeeProfile.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip,
+      take,
+      include: { user: { select: { id: true, name: true, employeeNo: true } } },
+    }),
+    prisma.employeeProfile.count({ where }),
+  ]);
+  const list: DictUsageItem[] = [];
+  for (const r of rows) {
+    const u = r.user as { id: string; name: string; employeeNo: string } | null | undefined;
+    if (!u) continue;
+    list.push({
+      id: u.id,
+      title: u.name,
+      subtitle: "工号 " + u.employeeNo,
+      href: "/admin/users/" + u.id,
+    });
+  }
+  return { total, list };
+}
+
+/** 批量启用/停用：仅限同一可维护类目，事务内更新并写审计，任一项不合规整体拒绝 */
+export async function batchSetDictStatus(
+  actor: SessionUser,
+  ids: string[],
+  isActive: boolean,
+): Promise<{ updated: number; isActive: boolean }> {
+  await requireDictManage(actor, ACTION.UPDATE);
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length === 0 || uniqueIds.length > 200) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "批量操作 ID 数量须为 1-200 条", 400);
+  }
+  const rows = await prisma.dictionary.findMany({
+    where: { id: { in: uniqueIds } },
+    select: { id: true, category: true, code: true },
+  });
+  const categories = new Set(rows.map((r) => r.category));
+  if (
+    rows.length !== uniqueIds.length ||
+    categories.size !== 1 ||
+    rows.some((r) => !isDictEditable(r.category))
+  ) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "仅支持同一可维护类目下的字典项批量启停", 400);
+  }
+  const category = rows[0]!.category;
+  const res = await prisma.$transaction(async (tx) => {
+    const r = await tx.dictionary.updateMany({
+      where: { id: { in: uniqueIds } },
+      data: { isActive },
+    });
+    await audit(tx, {
+      actorId: actor.id,
+      action: isActive ? "DICT_BATCH_ENABLE" : "DICT_BATCH_DISABLE",
+      entity: "Dictionary",
+      entityId: category,
+      after: { category, isActive, count: r.count },
+    });
+    return r;
+  });
+  return { updated: res.count, isActive };
 }
 
 export async function getDict(user: SessionUser, id: string) {

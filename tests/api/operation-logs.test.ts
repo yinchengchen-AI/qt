@@ -187,8 +187,8 @@ describe("operation-log service", () => {
         action: `${TAG}_ACTION_A`,
       });
       expect(r2.list[0]!.entityDisplay).toBe(`${TAG}-d1`);
-      // Dictionary 有详情路径(静态映射), href 非空
-      expect(r2.list[0]!.entityHref).toBe(`/admin/dictionaries/${TAG}-d1`);
+      // Dictionary 无独立详情页，entityHref 固定跳字典列表页避免拼出 404 路由
+      expect(r2.list[0]!.entityHref).toBe("/admin/dictionaries");
     }),
   );
 

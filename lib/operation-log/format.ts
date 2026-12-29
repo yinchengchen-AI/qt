@@ -7,13 +7,17 @@ export const ENTITY_LABELS: Record<string, string> = {
   Asset: "企业资产",
   AssetImport: "资产导入",
   Attachment: "附件",
+  ArchiveBatch: "日志归档批次",
+  AiTask: "AI 任务",
   Contract: "合同",
   Customer: "客户",
   Department: "部门",
   Dictionary: "字典",
   Invoice: "开票",
+  JobRun: "任务执行记录",
   Payment: "回款",
   Role: "角色",
+  SystemConfig: "系统参数",
   User: "用户",
 };
 
@@ -35,6 +39,7 @@ export function entityLabel(entity: string): string {
 }
 
 export function entityHref(entity: string, entityId: string): string | null {
+  if (entity === "Dictionary") return "/admin/dictionaries";
   const base = ENTITY_PATHS[entity];
   return base ? `${base}/${entityId}` : null;
 }
@@ -88,12 +93,34 @@ const ACTION_META: Record<string, { label: string; tone: ActionTone }> = {
   DELETE: { label: "删除", tone: "error" },
 };
 
+/** 完整 action 精确映射：优先于短名 ACTION_META，避免跨业务域同短名（如 UPDATE/RESTORE）误配 */
+const FULL_ACTION_META: Record<string, { label: string; tone: ActionTone }> = {
+  DICTIONARY_CREATE: { label: "字典新建", tone: "success" },
+  DICTIONARY_UPDATE: { label: "字典修改", tone: "default" },
+  DICTIONARY_DISABLE: { label: "字典停用", tone: "warning" },
+  DICTIONARY_ENABLE: { label: "字典启用", tone: "success" },
+  DICTIONARY_REORDER: { label: "字典排序", tone: "default" },
+  DICT_BATCH_ENABLE: { label: "批量启用", tone: "success" },
+  DICT_BATCH_DISABLE: { label: "批量停用", tone: "warning" },
+  DICT_IMPORT: { label: "字典导入", tone: "success" },
+  SYSTEM_CONFIG_UPDATE: { label: "修改系统参数", tone: "default" },
+  SYSTEM_CONFIG_RESET: { label: "恢复默认参数", tone: "warning" },
+  JOB_TRIGGER_MANUAL: { label: "手动触发任务", tone: "processing" },
+  TRASH_RESTORE: { label: "回收站恢复", tone: "success" },
+  ACCOUNT_UNLOCK: { label: "解锁登录账号", tone: "success" },
+  AUDIT_LOG_ARCHIVE: { label: "日志归档清理", tone: "warning" },
+  ARCHIVE_DOWNLOAD: { label: "下载日志归档", tone: "default" },
+  AI_TASK_RETRY: { label: "重试 AI 任务", tone: "processing" },
+  AI_TASK_DRAIN_MANUAL: { label: "手动唤醒 AI 队列", tone: "processing" },
+  AI_BUDGET_WARNING: { label: "AI 预算预警", tone: "warning" },
+};
+
 export function shortActionLabel(action: string): string {
-  return ACTION_META[shortAction(action)]?.label ?? shortAction(action);
+  return FULL_ACTION_META[action]?.label ?? ACTION_META[shortAction(action)]?.label ?? shortAction(action);
 }
 
 export function shortActionTone(action: string): ActionTone {
-  return ACTION_META[shortAction(action)]?.tone ?? "default";
+  return FULL_ACTION_META[action]?.tone ?? ACTION_META[shortAction(action)]?.tone ?? "default";
 }
 
 /** diff 字段名 -> 中文标签（覆盖各实体高频字段；未命中时回退原始字段名） */
@@ -165,6 +192,14 @@ export const FIELD_LABELS: Record<string, string> = {
   departmentId: "部门",
   isActive: "是否启用",
   permissions: "权限",
+  // 字典 / 系统参数 / 任务 / 归档
+  category: "字典类目",
+  label: "名称",
+  sort: "排序",
+  sorts: "排序映射",
+  value: "参数值",
+  count: "条数",
+  reason: "原因",
 };
 
 export function fieldLabel(key: string): string {
