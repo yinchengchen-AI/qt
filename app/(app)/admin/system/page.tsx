@@ -19,7 +19,7 @@ export default async function SystemOverviewPage() {
   return (
     <Page>
       <PageHeader title="系统概览" subtitle="应用健康、备份状态与定时任务运行情况" />
-      {/* SYSTEM_OVERVIEW_PLACEHOLDER */}
+      {/* SYSTEM_OVERVIEW_PLACEHOLDER: Batch 6 Task 7 替换为完整客户端看板组件 */}
     </Page>
   );
 }
