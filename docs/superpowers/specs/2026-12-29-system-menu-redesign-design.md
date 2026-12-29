@@ -159,7 +159,8 @@
    - `date String @db.VarChar(10)`（东八区业务日 `YYYY-MM-DD`，用 `lib/shared/business-date.ts` 的 `businessIsoDate` / `businessDayStart`）
    - `feature String @db.VarChar(64)`、`model String @db.VarChar(64)`、`userId String`
    - `callCount Int @default(0)`、`successCount Int @default(0)`、`cacheHitCount Int @default(0)`
-   - `promptTokens Int @default(0)`、`completionTokens Int @default(0)`、`reasoningTokens Int @default(0)`
+   - `promptTokens Int @default(0)`、`completionTokens Int @default(0)`、`reasoningTokens Int @default(0)`、`promptCacheHitTokens Int @default(0)`、`billedPages Int @default(0)`
+   - `nonCacheCount Int @default(0)`、`nonCacheSuccessCount Int @default(0)`（用于精确还原现有 `AiUsageSummary` 的 `nonCacheSuccessRate` 等全部 13 项指标，与实时明细口径零偏差）
    - `costEstimate Decimal @default(0) @db.Decimal(14, 6)`
    - `latencySumMs Int @default(0)`（平均耗时口径固定为 `latencySumMs / callCount`）
    - `helpfulCount Int @default(0)`、`inaccurateCount Int @default(0)`
@@ -347,10 +348,10 @@ export type ConfigSpec = {
 | --- | --- | --- | --- | --- | --- |
 | `contract.expireRemindDays` | `system` / 业务提醒 | 合同到期提醒档位 | `[30, 7, 1]` / 无 | `daysList`：1～5 个整数，每个 1～365，去重降序；`SYSTEM_CONFIG.UPDATE` | `server/jobs/runner.ts` `contractExpiringJob` 的 `const targets = [30, 7, 1]` |
 | `invoice.overdueRemindDays` | `system` / 业务提醒 | 发票逾期提醒天数 | `30` / 无 | 整数 1～365；`SYSTEM_CONFIG.UPDATE` | `server/jobs/runner.ts` `invoiceOverdueJob` 的 `cutoff`（`now - N 天`） |
-| `certificate.expireRemindDays` | `system` / 业务提醒 | 证书临期提醒档位 | `[30, 15, 7]` / 无 | `daysList`：1～5 个整数，每个 1～365；`SYSTEM_CONFIG.UPDATE` | `server/jobs/certificate-expiry-check.ts` 30/15/7 三档扫描与去重（先读源码确认去重键写法，改为按配置天数数组循环） |
-| `linkage.noInvoiceDays` | `system` / 业务提醒 | 生效后未开票提醒天数 | `30` / 无 | 整数 1～365；`SYSTEM_CONFIG.UPDATE` | `server/jobs/daily-linkage-check.ts` 与 `server/services/contract/workbench.ts` 的 `NO_INVOICE_GRACE_DAYS = 30`（核对口径统一替换） |
-| `linkage.invoicePaymentGapDays` | `system` / 业务提醒 | 开票后回款缺口提醒天数 | `30` / 无 | 整数 1～365；`SYSTEM_CONFIG.UPDATE` | `server/jobs/daily-linkage-check.ts` 中"最新发票开具超 30 天"阈值 |
-| `contract.renewalRemindCooldownDays` | `system` / 业务提醒 | 续签提醒冷却天数 | `14` / 无 | 整数 1～90；`SYSTEM_CONFIG.UPDATE` | `server/jobs/contract-renewal-remind.ts` 的 14 天冷却常量 |
+| `certificate.expireRemindDays` | `system` / 业务提醒 | 证书临期提醒档位 | `[30, 15, 7]` / 无 | `daysList`：1～5 个整数，每个 1～365；`SYSTEM_CONFIG.UPDATE` | `server/jobs/certificate-expiry-check.ts` 的 `THRESHOLDS` 与查询窗口 `horizon`（`horizon` 改为 `now + max(...thresholds) 天`，循环 `thresholds.filter(t => daysLeft <= t)` 逻辑不变，`CertificateExpiryNotice` 去重表不变） |
+| `linkage.noInvoiceDays` | `system` / 业务提醒 | 生效后未开票提醒天数 | `30` / 无 | 整数 1～365；`SYSTEM_CONFIG.UPDATE` | `server/services/contract/linkage-checks.ts` 的 `isNoInvoiceOverdue`（增加可选 `daysOverride` 参数默认用原常量 30 保持纯函数；服务端调用方 `daily-linkage-check.ts` 与 `contract/overview.ts` 先 `ensureConfigFresh` 后传配置值） |
+| `linkage.invoicePaymentGapDays` | `system` / 业务提醒 | 开票后回款缺口提醒天数 | `30` / 无 | 整数 1～365；`SYSTEM_CONFIG.UPDATE` | `server/services/contract/linkage-checks.ts` 的 `isInvoicePaymentGap`（增加可选 `daysOverride` 参数默认用 `GAP_MIN_INVOICE_AGE_DAYS` 30，服务端调用方传配置值） |
+| `reminder.cooldownDays` | `system` / 业务提醒 | 提醒冷却天数 | `14` / 无 | 整数 1～90；`SYSTEM_CONFIG.UPDATE` | `server/jobs/notification-cooldown.ts` 的 `shouldSendWithCooldown`（增加可选第 4 参 `cooldownMs`，未传时读 `getConfig("reminder.cooldownDays")` 默认 14 天；续签提醒与联动补盲共用此冷却函数同步生效） |
 | `message.archiveAfterReadDays` | `system` / 消息留存 | 已读自动归档天数 | `90` / `MESSAGE_ARCHIVE_AFTER_DAYS` | 整数 7～3650；`SYSTEM_CONFIG.UPDATE` | `server/jobs/message-archive.ts`（去掉模块级冻结常量，改为每次执行 `getConfig`） |
 | `message.purgeDeletedAfterDays` | `system` / 消息留存 | 软删消息自动清除天数 | `30` / `MESSAGE_RECYCLE_PURGE_DAYS` | 整数 1～3650；`SYSTEM_CONFIG.UPDATE` | `server/jobs/message-recycle-purge.ts`（同上） |
 | `security.userLockMinutes` | `system` / 安全策略 | 账号锁定时长 | `15` / 无 | 整数 5～1440（分钟）；`SYSTEM_CONFIG.UPDATE` | `server/auth/login-rate-limit.ts` `recordUserFail` 中 `USER_LOCK_MS`（首次锁定时长；重锁加重规则保持 `Math.max(60, minutes * 4)` 分钟语义并同步注释与测试） |
@@ -363,7 +364,8 @@ export type ConfigSpec = {
 | `ai.reviewHourlyLimit` | `ai` / AI 调用限额 | 研判每小时限额 | `20` / 无 | 整数 1～1000；`AI_USAGE.UPDATE` | `orchestrator.ts` `REVIEW_HOURLY_LIMIT`（同上） |
 | `ai.modelPricesUsdPer1M` | `ai` / 模型单价 | 模型 Token 单价表 | 当前 `PEAK_PRICE_USD_PER_1M` 全部值 | JSON map：key 为模型名，value `{ cacheHit: string, cacheMiss: string, completion: string }`，数值字符串 ≥0 且 ≤1000；`AI_USAGE.UPDATE` | `pricing.ts` `estimateTokenCostUsd`：将配置 map 覆盖合并到内置 map 上查找（只改某一档不丢其它模型），再回退默认模型价 |
 | `ai.ocrPriceUsdPerPage` | `ai` / 模型单价 | OCR 每页单价 (USD) | `"0.000225"` / 无 | 十进制字符串 ≥0 且 ≤10；`AI_USAGE.UPDATE` | `pricing.ts` `estimateOcrCostUsd`（`OCR_USD_PER_PAGE` 常量保留导出供测试兼容，计算函数改读配置） |
-| `ai.monthlyBudgetUsd` | `ai` / 月度预算 | 月度预算上限 (USD) | `null`（不限） / 无 | `nullableDecimal`：`null` 或十进制字符串 >0 且 ≤1,000,000；`AI_USAGE.UPDATE` | `server/services/ai/budget.ts` |
+| `ai.dailyCostLimitUsd` | `ai` / 月度预算 | 每日成本上限护栏 (USD) | `"5"` / `AI_DAILY_COST_LIMIT_USD` | `decimal`：>0 且 ≤100,000 十进制字符串；`AI_USAGE.UPDATE` | `client.ts` `dailyLimitUsd()` / `assertAiReady` 现有每日护栏改读配置（展示在 AI 策略"预算控制"小节，让现有每日 $5 护栏对管理员可见可调） |
+| `ai.monthlyBudgetUsd` | `ai` / 月度预算 | 月度预算上限 (USD) | `null`（不限） / 无 | `nullableDecimal`：`null` 或十进制字符串 >0 且 ≤1,000,000；`AI_USAGE.UPDATE` | `client.ts` `assertAiReady` 月度硬拦截与 `budget.ts` 告警状态 |
 | `ai.budgetMode` | `ai` / 月度预算 | 超预算处理模式 | `"WARN"` / 无 | `"WARN"` 或 `"BLOCK"`；`AI_USAGE.UPDATE` | `budget.ts` |
 | `ai.budgetWarnPercent` | `ai` / 月度预算 | 预算预警比例 | `80` / 无 | 整数 50～100（%）；`AI_USAGE.UPDATE` | `budget.ts` 与看板进度条变色 |
 | `ai.usageDetailRetentionDays` | `ai` / 明细留存 | AI 用量明细保留天数 | `180` / 无 | 整数 30～730；写权限 `AI_USAGE.UPDATE` | `server/jobs/ai-maintenance.ts` 的 `180 * DAY_MS`（展示在 AI 策略 Tab 的"明细留存"小节，不在业务参数 Tab 重复出现） |
