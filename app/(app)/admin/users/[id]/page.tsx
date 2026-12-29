@@ -13,7 +13,8 @@ import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
 import { ErrorBox } from "@/components/ui/callout";
 import { AttachmentList } from "@/components/file/attachment-list";
 import { ExpiryBadge } from "@/app/(app)/admin/users/[id]/_components/expiry-badge";
-import { useDict } from "@/lib/client/dict-client";
+import { useDictLabelMap } from "@/lib/client/dict-client";
+import { resolveDictLabel } from "@/lib/shared/dict-options";
 import { formatGender, formatEmploymentType, formatDate, formatCurrency, maskIdCard, maskBankAccount, maskPhone } from "@/lib/shared/format";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { FullEmployeeProfileDto } from "@/lib/types/employee-profile";
@@ -55,8 +56,8 @@ export default function UserDetailPage() {
     `/api/users/${id}/with-profile`
   );
   const { data: userResp, error: userError, mutate: mutateUser } = useSWR<User>(`/api/users/${id}`);
-  const educationDict = useDict("EDUCATION_LEVEL");
-  const contractTypeDict = useDict("CONTRACT_TYPE");
+  const educationLabelMap = useDictLabelMap("EDUCATION_LEVEL");
+  const contractTypeLabelMap = useDictLabelMap("CONTRACT_TYPE");
 
   if (error || userError) {
     if (profileForbidden) {
@@ -160,9 +161,9 @@ export default function UserDetailPage() {
   const { profile, educations, workExperiences, certificates, skills, emergencyContacts, avatar } = full;
 
   const educationLabel = (code: string | null) =>
-    code ? educationDict.find((d) => d.code === code)?.label ?? code : "—";
+    resolveDictLabel(code, educationLabelMap);
   const contractTypeLabel = (code: string | null) =>
-    code ? contractTypeDict.find((d) => d.code === code)?.label ?? code : "—";
+    resolveDictLabel(code, contractTypeLabelMap);
   const fullAddress = profile.province || profile.city || profile.district || profile.addressDetail
     ? `${profile.province ?? ""} ${profile.city ?? ""} ${profile.district ?? ""} ${profile.addressDetail ?? ""}`.trim()
     : null;

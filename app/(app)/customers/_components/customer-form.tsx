@@ -9,7 +9,8 @@ import {
   ProFormTextArea
 } from "@ant-design/pro-components";
 import { App as AntdApp, Form, Input } from "antd";
-import { useDict } from "@/lib/client/dict-client";
+import { useDict, useDictLabelMap } from "@/lib/client/dict-client";
+import { withInactiveCurrentOption } from "@/lib/shared/dict-options";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar } from "@/components/form";
@@ -59,6 +60,8 @@ export function CustomerForm(props: Props) {
   const industryDict = useDict("CUSTOMER_INDUSTRY");
   const sourceDict = useDict("CUSTOMER_SOURCE");
   const scaleDict = useDict("CUSTOMER_SCALE");
+  const industryLabelMap = useDictLabelMap("CUSTOMER_INDUSTRY");
+  const sourceLabelMap = useDictLabelMap("CUSTOMER_SOURCE");
 
 useEffect(() => {
     if (!initialValues) return;
@@ -160,23 +163,19 @@ const handleCascadeChange = (value: string[], labels: string[]) => {
                 allowClear
                 fieldProps={{ size: "large" }}
               />
-              <ProFormSelect
+              <CustomerDictSelect
                 name="industry"
                 label="行业"
                 placeholder="请选择所属行业（选填）"
                 options={industryDict.map((d) => ({ value: d.code, label: d.label }))}
-                showSearch
-                allowClear
-                fieldProps={{ size: "large" }}
+                labelMap={industryLabelMap}
               />
-              <ProFormSelect
+              <CustomerDictSelect
                 name="sourceChannel"
                 label="客户来源"
                 placeholder="请选择客户来源（选填）"
                 options={sourceDict.map((d) => ({ value: d.code, label: d.label }))}
-                showSearch
-                allowClear
-                fieldProps={{ size: "large" }}
+                labelMap={sourceLabelMap}
               />
             </FormGrid>
 
@@ -248,5 +247,28 @@ const handleCascadeChange = (value: string[], labels: string[]) => {
       </ProForm>
       )}
     </Page>
+  );
+}
+
+// 在 ProForm 上下文内读取当前选中值: 若原值已停用不在启用下拉中, 追加 disabled 中文展示项保证回显与保存
+function CustomerDictSelect(props: {
+  name: "industry" | "sourceChannel";
+  label: string;
+  placeholder: string;
+  options: Array<{ value: string; label: string }>;
+  labelMap: Record<string, string>;
+}) {
+  const form = Form.useFormInstance<CustomerFormValues>();
+  const currentValue = Form.useWatch(props.name, form);
+  return (
+    <ProFormSelect
+      name={props.name}
+      label={props.label}
+      placeholder={props.placeholder}
+      options={withInactiveCurrentOption(props.options, currentValue, props.labelMap)}
+      showSearch
+      allowClear
+      fieldProps={{ size: "large" }}
+    />
   );
 }

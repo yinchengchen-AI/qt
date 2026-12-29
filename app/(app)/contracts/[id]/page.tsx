@@ -23,6 +23,8 @@ import { AttachmentList, type AttachmentItem } from "@/components/file/attachmen
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
 import { proCustomRequest } from "@/lib/client/upload-client";
 import { useUserName } from "@/lib/client/user-lookup";
+import { useDictLabelMap } from "@/lib/client/dict-client";
+import { resolveDictLabel } from "@/lib/shared/dict-options";
 import { PAYMENT_METHOD_MAP, BILLING_STATUS_MAP, PAYMENT_PROGRESS_STATUS_MAP, serviceTypeLabel } from "@/lib/shared/enum-maps";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { useT } from "@/lib/shared/i18n";
@@ -208,6 +210,7 @@ const handleDelete = () => {
   });
 };
   const [activeTab, setActiveTab] = useState("info");
+  const serviceTypeLabelMap = useDictLabelMap("SERVICE_TYPE");
 
   if (error) {
     return (
@@ -448,7 +451,7 @@ const handleDelete = () => {
             { title: "标题", dataIndex: "title" },
             { title: "客户", dataIndex: "customerName" },
             { title: "负责人", dataIndex: "ownerUserId", render: (_, r) => r.ownerName || "—" },
-            { title: "服务类型", dataIndex: "serviceType", render: (v: unknown) => serviceTypeLabel(v) },
+            { title: "服务类型", dataIndex: "serviceType", render: (v: unknown) => resolveDictLabel(v as string, serviceTypeLabelMap, (c) => serviceTypeLabel(c)) },
             { title: "签订日", dataIndex: "signDate", valueType: "date", render: (_, r) => <DateTimeCell value={r.signDate as string} /> },
             { title: "起期", dataIndex: "startDate", valueType: "date", render: (_, r) => <DateTimeCell value={r.startDate as string} /> },
             { title: "止期", dataIndex: "endDate", valueType: "date", render: (_, r) => <DateTimeCell value={r.endDate as string} /> },

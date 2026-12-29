@@ -12,7 +12,8 @@ import { useStatusValueEnum } from "@/lib/client/use-status-enum";
 import { makeListRequest } from "@/lib/client/use-list-request";
 import { useRegionOptions } from "@/lib/client/use-region-options";
 import { formatRegion, splitRegionPath } from "@/lib/shared/region";
-import { useDict } from "@/lib/client/dict-client";
+import { useDict, useDictLabelMap } from "@/lib/client/dict-client";
+import { resolveDictLabel } from "@/lib/shared/dict-options";
 import { downloadExcel } from "@/lib/client/excel-client";
 import { CurrencyCell, DateCell } from "@/components/ui/table-cells";
 import { useResponsive } from "@/lib/client/use-breakpoint";
@@ -47,6 +48,7 @@ export default function ContractsPage() {
   const { isMobile } = useResponsive();
   const statusEnum = useStatusValueEnum("contract");
   const serviceTypeDict = useDict("SERVICE_TYPE");
+  const serviceTypeLabelMap = useDictLabelMap("SERVICE_TYPE");
   const serviceTypeEnum = Object.fromEntries(
     serviceTypeDict.map((d) => [d.code, { text: d.label }])
   );
@@ -171,7 +173,7 @@ export default function ContractsPage() {
             search: false,
             width: 120,
             valueEnum: serviceTypeEnum,
-            render: (_, r) => serviceTypeDict.find((d) => d.code === r.serviceType)?.label ?? r.serviceType
+            render: (_, r) => resolveDictLabel(r.serviceType, serviceTypeLabelMap)
           },
           { title: "签订日", dataIndex: "signDate", search: false, valueType: "date", width: 120, render: (_, r) => <DateCell value={r.signDate} /> },
           { title: "总额(元)", dataIndex: "totalAmount", search: false, width: 140, render: (_, r) => <CurrencyCell value={r.totalAmount} /> },

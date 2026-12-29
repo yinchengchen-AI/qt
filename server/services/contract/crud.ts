@@ -215,10 +215,14 @@ async function assertActiveUser(userId: string, label: string): Promise<void> {
   }
 }
 
-// Dictionary 兜底: 防止 zod 放行后写入任意 serviceType (create/update 共用)
-async function assertServiceTypeInDict(code: string): Promise<void> {
+// Dictionary 兜底: 防止 zod 放行后写入任意/已停用 serviceType (create/update 共用;
+// 编辑保留原 serviceType 原值放行, 变更或新建必须选启用项)
+async function assertServiceTypeInDict(code: string, previousCode?: string): Promise<void> {
   const st = await prisma.dictionary.findUnique({ where: { category_code: { category: "SERVICE_TYPE", code } } });
-  if (!st) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `serviceType ${code} not in dictionary`, 400);
+  if (!st) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "服务类型不存在", 400);
+  if (!st.isActive && code !== previousCode) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `服务类型「${st.label}」已停用，新建或变更时不可选用`, 400);
+  }
 }
 
 // updateContract 审计 diff 的对比字段 (与事务内 locked select 对齐;
@@ -371,9 +375,9 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
   delete safeInput.aiProposalTaskId;
   delete safeInput.aiAppliedFields;
 
-  // Dictionary 兜底 (与 create 同口径): PATCH 改 serviceType 时同样校验
+  // Dictionary 兜底: PATCH 改 serviceType 时校验启用状态, 传原值允许保存
   if (input.serviceType !== undefined) {
-    await assertServiceTypeInDict(input.serviceType);
+    await assertServiceTypeInDict(input.serviceType, existing.serviceType);
   }
   // 负责人变更:
   //   - 仅 ADMIN 可把负责人变更为他人 (转交); 非 admin 显式传入与现值不同的

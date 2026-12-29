@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client";
 import { isRowRestricted, ownerEq, ownerViaContract } from "@/server/auth/ownership";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import type { DateRange } from "@/lib/shared/date-range";
+import { SERVICE_TYPE_MAP } from "@/lib/shared/enum-maps";
 import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
 import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
@@ -1169,10 +1170,10 @@ export async function getSignerContractDetail(
 
   if (contracts.length === 0) return [];
 
-  // 一次性查 serviceType -> 中文 label (内存映射,免 N+1)
+  // 一次性查 serviceType -> 中文 label (含已停用项,内存映射,免 N+1)
   // 优先 Dictionary(category=SERVICE_TYPE) 实时拉,fallback 到 SERVICE_TYPE_MAP 静态表
   const dictRows = await prisma.dictionary.findMany({
-    where: { category: "SERVICE_TYPE", isActive: true },
+    where: { category: "SERVICE_TYPE" },
     select: { code: true, label: true }
   });
   const dictMap = new Map(dictRows.map((d) => [d.code, d.label]));
@@ -1203,7 +1204,7 @@ export async function getSignerContractDetail(
       "未填写";
     const amount = round2(c.totalAmount);
     const svcCode = c.serviceType;
-    const svcLabel = dictMap.get(svcCode) ?? svcCode;
+    const svcLabel = dictMap.get(svcCode) ?? SERVICE_TYPE_MAP[svcCode] ?? svcCode;
     g.rows.push({
       contractId: c.id,
       contractNo: c.contractNo,
@@ -1662,9 +1663,9 @@ export async function getPerformanceContractDetail(
   });
   if (contracts.length === 0) return [];
 
-  // serviceType -> 中文 label (内存映射, 免 N+1), 与 getSignerContractDetail 同款
+  // serviceType -> 中文 label (含已停用项, 内存映射, 免 N+1), 与 getSignerContractDetail 同款
   const dictRows = await prisma.dictionary.findMany({
-    where: { category: "SERVICE_TYPE", isActive: true },
+    where: { category: "SERVICE_TYPE" },
     select: { code: true, label: true }
   });
   const dictMap = new Map(dictRows.map((d) => [d.code, d.label]));
@@ -1683,7 +1684,7 @@ export async function getPerformanceContractDetail(
       contractNo: c.contractNo,
       region,
       customerName: c.customerName,
-      serviceTypeLabel: dictMap.get(c.serviceType) ?? c.serviceType,
+      serviceTypeLabel: dictMap.get(c.serviceType) ?? SERVICE_TYPE_MAP[c.serviceType] ?? c.serviceType,
       ownerName: c.owner?.name ?? "",
       signerName: c.signer?.name ?? "",
       signDate: c.signDate.toISOString(),

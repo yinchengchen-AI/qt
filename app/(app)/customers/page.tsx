@@ -9,7 +9,8 @@ import useSWR from "swr";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { DateCell } from "@/components/ui/table-cells";
-import { useDict } from "@/lib/client/dict-client";
+import { useDict, useDictLabelMap } from "@/lib/client/dict-client";
+import { resolveDictLabel } from "@/lib/shared/dict-options";
 import { makeListRequest } from "@/lib/client/use-list-request";
 import { useRegionOptions } from "@/lib/client/use-region-options";
 import { formatRegion, splitRegionPath } from "@/lib/shared/region";
@@ -42,6 +43,7 @@ export default function CustomersPage() {
   const customerTypeDict = useDict("CUSTOMER_TYPE");
   const customerScaleDict = useDict("CUSTOMER_SCALE");
   const industryDict = useDict("CUSTOMER_INDUSTRY");
+  const industryLabelMap = useDictLabelMap("CUSTOMER_INDUSTRY");
   // 负责人筛选: 拉一次全员 (pageSize=100 够用), 失败时回落到空 options, 控件仍可下拉但没有可选项
   const usersFetcher = useCallback(async (url: string) => {
     const res = await fetch(url, { credentials: "include" });
@@ -249,7 +251,8 @@ export default function CustomersPage() {
             hideInTable: true,
             valueType: "select",
             valueEnum: Object.fromEntries(industryDict.map((d) => [d.code, { text: d.label }])),
-            fieldProps: { placeholder: "全部", allowClear: true }
+            fieldProps: { placeholder: "全部", allowClear: true },
+            render: (_, r) => resolveDictLabel(r.industry, industryLabelMap)
           },
           {
             // 负责人筛选: options 来自 /api/users?pageSize=100 (ownerEnum); owner 加载失败时空 options

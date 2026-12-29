@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { ProvinceCityDistrict } from "./province-city-district";
 import { SubtableEditor } from "./subtable-editor";
-import { useDict } from "@/lib/client/dict-client";
+import { useDict, useDictLabelMap } from "@/lib/client/dict-client";
+import { withInactiveCurrentOption } from "@/lib/shared/dict-options";
 import { uploadFileToMinIO } from "@/lib/client/upload-client";
 import { FormSection, FormGrid } from "@/components/form";
 import { toIsoDateTime } from "@/lib/shared/format";
@@ -63,6 +64,8 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
   const formRef = useRef<unknown>(null);
   const educationDict = useDict("EDUCATION_LEVEL");
   const contractTypeDict = useDict("CONTRACT_TYPE");
+  const educationLabelMap = useDictLabelMap("EDUCATION_LEVEL");
+  const contractTypeLabelMap = useDictLabelMap("CONTRACT_TYPE");
 
   function handleAddressChange(v: { province?: string; city?: string; district?: string }) {
     // 通过 formRef 写入,避免 document.activeElement 黑魔法
@@ -363,12 +366,11 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
                   width="md"
                   rules={[{ pattern: /^[0-9]{17}[0-9Xx]$/, message: "身份证号格式不正确(18 位)" }]}
                 />
-                <ProFormSelect
-                  name={["profile", "education"]}
+                <ProfileDictSelect
+                  name="education"
                   label="最高学历"
                   options={educationDict.map((d) => ({ value: d.code, label: d.label }))}
-                  width="md"
-                  allowClear
+                  labelMap={educationLabelMap}
                 />
                 <ProFormDatePicker name={["profile", "entryDate"]} label="入职日期" width="md" />
               </FormGrid>
@@ -423,12 +425,11 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
 
           <FormSection title="合同信息" description="类型与起止" icon={<FileProtectOutlined />} gap={0}>
             <FormGrid columns={2}>
-              <ProFormSelect
-                name={["profile", "contractType"]}
+              <ProfileDictSelect
+                name="contractType"
                 label="合同类型"
                 options={contractTypeDict.map((d) => ({ value: d.code, label: d.label }))}
-                width="md"
-                allowClear
+                labelMap={contractTypeLabelMap}
               />
               <div /> {/* 占位,让日期单独一行更整齐 */}
               <ProFormDatePicker name={["profile", "contractStartDate"]} label="合同开始" width="md" />
@@ -570,6 +571,26 @@ function AddressCascader({ onChange }: { onChange: (v: { province?: string; city
         district: (district as string | null | undefined) ?? undefined
       }}
       onChange={onChange}
+    />
+  );
+}
+
+// 在 StepForm 上下文内读取当前值: 若已停用项不在启用 options 中, 追加 disabled 展示项以中文回显
+function ProfileDictSelect(props: {
+  name: "education" | "contractType";
+  label: string;
+  options: Array<{ value: string; label: string }>;
+  labelMap: Record<string, string>;
+}) {
+  const form = Form.useFormInstance();
+  const currentValue = Form.useWatch(["profile", props.name], form) as string | null | undefined;
+  return (
+    <ProFormSelect
+      name={["profile", props.name]}
+      label={props.label}
+      options={withInactiveCurrentOption(props.options, currentValue, props.labelMap)}
+      width="md"
+      allowClear
     />
   );
 }

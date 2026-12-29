@@ -13,7 +13,8 @@ import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
 import { ErrorBox } from "@/components/ui/callout";
 import { StatGrid } from "@/components/ui/stat-grid";
 import { StatusTag } from "@/components/ui/status-tag";
-import { useDict } from "@/lib/client/dict-client";
+import { useDict, useDictLabelMap } from "@/lib/client/dict-client";
+import { resolveDictLabel } from "@/lib/shared/dict-options";
 import { CurrencyCell, DateCell, DateTimeCell } from "@/components/ui/table-cells";
 import { openPrintWindow } from "@/lib/client/print-client";
 import { useResponsive } from "@/lib/client/use-breakpoint";
@@ -46,9 +47,10 @@ export default function CustomerDetailPage() {
   const { isMobile } = useResponsive();
   const { data: session } = useSession();
   const customerType = useDict("CUSTOMER_TYPE");
-  const industryDict = useDict("CUSTOMER_INDUSTRY");
-  const sourceDict = useDict("CUSTOMER_SOURCE");
+  const industryLabelMap = useDictLabelMap("CUSTOMER_INDUSTRY");
+  const sourceLabelMap = useDictLabelMap("CUSTOMER_SOURCE");
   const scaleDict = useDict("CUSTOMER_SCALE");
+  const serviceTypeLabelMap = useDictLabelMap("SERVICE_TYPE");
   const me = (session?.user as { id?: string } | undefined)?.id;
   const isAdmin = (session?.user as { roleCode?: string } | undefined)?.roleCode === "ADMIN";
   const { data, error, isLoading, mutate } = useSWR<Customer>(`/api/customers/${id}`);
@@ -76,8 +78,8 @@ export default function CustomerDetailPage() {
     );
   }
   const typeLabel = customerType.find((d) => d.code === data.customerType)?.label ?? data.customerType;
-  const industryLabel = data.industry ? (industryDict.find((d) => d.code === data.industry)?.label ?? data.industry) : "—";
-  const sourceLabel = data.sourceChannel ? (sourceDict.find((d) => d.code === data.sourceChannel)?.label ?? data.sourceChannel) : "—";
+  const industryLabel = resolveDictLabel(data.industry, industryLabelMap);
+  const sourceLabel = resolveDictLabel(data.sourceChannel, sourceLabelMap);
   const scaleLabel = data.scale ? (scaleDict.find((d) => d.code === data.scale)?.label ?? data.scale) : "—";
   const t = overview?.totals;
   const fmtWan = (v: number) => (v / 10000).toFixed(1);
@@ -146,7 +148,7 @@ export default function CustomerDetailPage() {
             columns={[
               { title: "合同号", dataIndex: "contractNo", width: 180 },
               { title: "标题", dataIndex: "title" },
-              { title: "服务类型", dataIndex: "serviceType", width: 120, render: (v: unknown) => serviceTypeLabel(v) },
+              { title: "服务类型", dataIndex: "serviceType", width: 120, render: (v: unknown) => resolveDictLabel(v as string, serviceTypeLabelMap, (c) => serviceTypeLabel(c)) },
               { title: "签订日", dataIndex: "signDate", width: 120, render: (_, r) => <DateCell value={r.signDate as string} /> },
               { title: "总额", dataIndex: "totalAmount", width: 140, render: (_, r) => <CurrencyCell value={r.totalAmount as string} /> },
               { title: "状态", dataIndex: "status", width: 100, render: (_, r) => <StatusTag status={r.status as string} domain="contract" /> }

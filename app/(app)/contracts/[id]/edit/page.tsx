@@ -8,7 +8,7 @@ import {
   ProFormSelect,
   ProFormDatePicker
 } from "@ant-design/pro-components";
-import { App as AntdApp, Button, Space, Tooltip, Typography } from "antd";
+import { App as AntdApp, Button, Form, Space, Tooltip, Typography } from "antd";
 import { FileSearchOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { StatusTag } from "@/components/ui/status-tag";
@@ -16,7 +16,8 @@ import { useSession } from "next-auth/react";
 import { useParams, useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
-import { useDict, groupDictByLegacy } from "@/lib/client/dict-client";
+import { useDict, useDictLabelMap, groupDictByLegacy } from "@/lib/client/dict-client";
+import { appendDisabledOptionToGroups } from "@/lib/shared/dict-options";
 import { useContractTitleAutofill } from "@/lib/client/use-contract-title-autofill";
 import { toIsoDateTime } from "@/lib/shared/format";
 import { useUserName } from "@/lib/client/user-lookup";
@@ -58,6 +59,7 @@ export default function EditContractPage() {
   const signerName = useUserName((data as { signerId?: string } | undefined)?.signerId);
   const serviceType = useDict("SERVICE_TYPE");
   const serviceTypeOptions = useMemo(() => groupDictByLegacy(serviceType), [serviceType]);
+  const serviceTypeLabelMap = useDictLabelMap("SERVICE_TYPE");
   const { tryAutoFill, syncFromInitial, setAutoFilledBaseline } = useContractTitleAutofill({
     formRef,
     serviceType,
@@ -223,16 +225,10 @@ export default function EditContractPage() {
                 ]}
                 fieldProps={{ size: "large" }}
               />
-              <ProFormSelect
-                name="serviceType"
-                label="服务类型"
+              <ServiceTypeFormSelect
                 options={serviceTypeOptions}
-                showSearch
-                rules={[{ required: true, message: "请选择服务类型（必填）" }]}
-                fieldProps={{
-                  size: "large",
-                  onChange: () => tryAutoFill()
-                }}
+                labelMap={serviceTypeLabelMap}
+                onAutoFill={() => tryAutoFill()}
               />
               <ProFormText
                 name="title"
@@ -439,5 +435,31 @@ export default function EditContractPage() {
         }}
       />
     </Page>
+  );
+}
+
+function ServiceTypeFormSelect({
+  options,
+  labelMap,
+  onAutoFill
+}: {
+  options: ReturnType<typeof groupDictByLegacy>;
+  labelMap: Record<string, string>;
+  onAutoFill: () => void;
+}) {
+  const form = Form.useFormInstance();
+  const currentServiceType = Form.useWatch("serviceType", form) as string | undefined;
+  return (
+    <ProFormSelect
+      name="serviceType"
+      label="服务类型"
+      options={appendDisabledOptionToGroups(options, labelMap, currentServiceType)}
+      showSearch
+      rules={[{ required: true, message: "请选择服务类型（必填）" }]}
+      fieldProps={{
+        size: "large",
+        onChange: onAutoFill
+      }}
+    />
   );
 }
