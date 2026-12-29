@@ -19,7 +19,7 @@ const mockState = vi.hoisted(() => ({
 vi.mock("@/server/db/prisma", () => ({
   prisma: {
     dictionary: {
-      findUnique: vi.fn(async () => ({ id: "dict-1" })) // serviceType 校验通过
+      findUnique: vi.fn(async () => ({ id: "dict-1", label: "其他", isActive: true })) // serviceType 校验通过
     },
     customer: {
       findFirst: vi.fn(async () => mockState.customerReturned)
