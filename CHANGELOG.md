@@ -2,6 +2,43 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.29.0(2026-12-29)DeepSeek 应用重规划：合同原件智能与低效推送治理
+
+DeepSeek 应用从“低采用的通用摘要与周报推送”重构为“合同原件理解 + 可核验经营解读 + 确定性规则兜底”。生产基线核查发现旧 AI 上线两个月仅 2 个用户使用（27 条日志、3 次失败全部为数字白名单误杀），近 30 天约 2.1 万条非删除消息几乎无人阅读（周报 85 条全部未读），而 91.4% 的合同已有 PDF 原件但 AI 从未读取正文。本版围绕合同全链路重排优先级，并先治理消息噪音。**DB schema 有变化：新增 2 个迁移（`202612280001_ai_usage_profiles_feedback`、`202612280002_contract_ocr_ai_task`）；新建 `ContractOcrResult`、`AiTask` 两表并在迁移中包含 `qt_app` GRANT 判重块；不改写任何已提交迁移或历史 `MessageType` 枚举值。**
+
+### 变更
+
+- **feat(ai-client)**：统一 `callAiChat` 引入场景模型档案 `profile`（`EXTRACT`/`REVIEW`/`REPORT`/`SEARCH`）、版本化缓存键（含 `model + promptVersion + thinking/effort + cacheScope`）、`cacheScope` 必填隔离、同 key 请求 singleflight 合并与 `user_id` 上游 KV 隔离。思考开启时不再发送 `temperature`；显式发送 `max_tokens` 并处理 `finish_reason=length` / `content_filter` / 空白 JSON，输出校验失败支持一次尾部追加纠正消息的立即修复（保留前缀缓存）。网络/429/5xx 不在内部盲目重试，改为抛带 `retryable` 与 `retryAfterMs` 的类型化错误交上层策略。
+- **feat(pricing)**：计价对齐官方 2026-12 现行刊例并读取 `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens`/`reasoning_tokens`（仍按高峰价保守估算，OCR 严格按 `$0.225/千页` 计费而不把参考 token 当计费量）。修复此前模型输出校验失败时已消耗 token 被记为 0 的问题；`res.text()` 非 JSON 响应安全捕获，日志与错误永不带 API key。
+- **feat(ocr)**：接入官方 `POST /v1/tools/ocr`（`purpose=text_recognition` 先置于 file 前），**不使用 Files API 存储远端文件**。识别结果按页清洗（去除 ref/box 坐标标签并还原上游常见 LaTeX 转义 `\%`、`\,`、`\(` 等，OCR 清洗版本 `ocr-text-v2`）后落本地 `ContractOcrResult`；只在所有页 `finish_reason="stop"` 且不超过 `120` 页 / `30` 万字符业务上限时缓存，绝不截断冒充全文。软删附件在同一事务删除派生 OCR 全文。
+- **feat(grounding)**：新增两类硬核验——① 原文证据核验（页码存在、NFKC 去空白后连续子串，且金额/日期/百分数税率/编号值必须在 quote 中一致；`serviceTypeCode` 只校验属于激活字典且 quote 含对应服务名称原文，不要求内部 code 出现在合同里）；② 事实占位符模板 `{{fact:KEY}}`（模板其余部分禁止任何阿拉伯数字，由服务端替换为权威格式化值并返回引用事实列表）。
+- **feat(contract-prefill)**：新建与编辑合同新增「从附件识别预填」。DeepSeek Flash（非思考、`temperature=0`）只提取经硬校验的共享要素（30 天内容哈希缓存）；其后客户匹配（优先信用代码精确匹配、其次名称精确唯一匹配，绝不把客户全表发给模型、模糊候选只供人工选）、服务类型/付款方式映射、含税与不含税 `Decimal` 换算、标准税率档位（0/1/3/6/9/13%）校验、期限原文确定性换算与重复合同号查重全部由服务端规则完成。甲方/乙方通过本方公司名（杭州企泰）排除识别客户方，主体不明不自动选客户。
+  - 预览弹窗支持当前值/建议值对比、原文页码定位预览、未核验或约束不符字段折叠参考；CREATE 默认勾选未被用户触碰的可替换字段，EDIT 全部默认不勾且永不替换客户。回填同步客户标签、负责人映射基础状态与标题自动填充基线（用实时 `isFieldTouched` 与表单 store 值判断，不依赖渲染闭包）。
+  - 保存仍走原 `POST /api/contracts` / `PATCH /api/contracts/[id]` 及全部业务校验/自动发布/审计；`aiProposalTaskId`、`aiAppliedFields` 在 service 入口显式剥离、绝不写入 `Contract` 表，只 best-effort 回写 `AiTask.outcome` 统计最终保留/修改字段数。
+- **feat(contract-review)**：合同详情与工作台风险抽屉中的旧 `AI 分析` 区升级为「合同研判（基于原件）」，旧 `/api/contracts/[id]/ai-analysis` 返回 410 墓碑，删除旧薄摘要 `contract-ai.ts`。研判支持选择合同附件（默认最新非交付物 PDF）、`reextract` 强制重识别与 `focus` 关注点（≤100 字），采用分段视图展示条款要点、服务端确定性一致性核查（金额/含税口径、税率、日期、编号差异与自动续期表述复核，全部由固定模板生成）及可一键复制的场景化沟通草稿（金额/日期/客户名/合同号全部走事实占位符）。模型只写摘要模板、重点关注与草稿，所有展示主张附通过核验的页码引文；每份结果可提交「有帮助 / 不准确」反馈。
+- **feat(ai-tasks)**：新增 `AiTask` 数据库持久任务队列与 worker（`PENDING/RUNNING/SUCCEEDED/FAILED`、活动任务 `dedupeKey` 唯一、5 分钟租约与 45 秒心跳、attempt fencing、2 次最大尝试与退避 `runAfter`、终态原子清 `dedupeKey`）。Nginx 60s 超时不再影响长任务：入队立即后台触发、前端轮询顺带唤醒、每小时 `run-all` 兜底。Worker 每次从 DB 实时加载用户与 `Role.permissions` 刷新角色级权限缓存后再执行；任务查询仅属主可见（他人 404），结果返回前重查当前权限与附件/合同活性（权限撤销、账号停用或附件软删时拒绝并隐藏旧结果）。
+  - 限流与成本护栏：单用户最多 2 个活动任务，预填/研判每小时新建上限 30/20 次，force 10 秒防抖且并发双击仍附加到同一活动任务；OCR HTTP 并发上限 2、LLM 并发上限 4（信号量覆盖整个响应体读取）；`AI_DAILY_COST_LIMIT_USD`（默认 `$5`，按东八区自然日）与 `DEEPSEEK_ENABLED` / 场景开关在每次真实出站前检查。新增 `GET /api/ai/capabilities`、`GET /api/ai/tasks/[id]`、`POST /api/ai/usage/[id]/feedback`。
+- **feat(report)**：经营解读用 `{{fact:...}}` 事实占位符替换原“正则数字白名单”（根治生产中“输出含 6/4 即误杀回退”的问题）；模型只写定性文字，数字与格式化值由服务端注入。卡片新增“引用指标”标签和 AI 结果反馈按钮；无 Key、开关关闭、预算超限、上游失败或两轮校验失败仍明确返回 `source=LOCAL` 规则摘要并显示原因。`AnalysisReport` 新增可选 `evidenceFacts`、`usageLogId`，向后兼容。
+- **feat(report-retire)**：**经营周报停止发送**——从 `runAllJobs` 与 `ops/qt-jobs.cron` 移除，`/api/jobs/weekly-report` 和 `/api/jobs/weekly-business-report` 均返回 410 墓碑，删除 job 实现；历史 `BUSINESS_WEEKLY_REPORT` PG 枚举值与历史消息保留渲染并归入财务分类，但订阅设置不再展示死开关（`isSubscribable=false`）。历史消息不做任何软删或已读改写。
+- **fix(notify)**：治理占月消息量约 72.7% 的三类提醒（不动其他类型）：续签提醒接收人从 `owner + 全部 ADMIN` 改为**仅 owner**；续签与两类联动提醒由周键/日键重复改为**按接收人 14 天冷却 + 实质指纹变化提前触发**，last-sent 统计包含软删消息防用户删消息后立即重发；缺口偏差指纹按 `P20_40/P40_60/P60_PLUS` 档位跨档升级；每次 job 用事务级 `pg_try_advisory_xact_lock` 防并发重入；对旧周键/日键指纹做兼容归一避免上线首轮补发洪峰。冷却参数 14 天小于回收站 30 天 purge 窗口。
+- **fix(search)**：自然语言搜索先修确定性解析——所有相对日期统一东八区业务日历（`23:59:59.999` 日末）、周日“本周”不再算到下周；“去年Q3”优先识别季度而不再被“去年”覆盖；裸“50万”由错误的 50–75 万改为精确 50 万，另支持超过/至少/不超过/区间/左右（±10%）语义并区分 `gt/gte/lt/lte`；“活跃发票”等域不兼容状态不再静默删除 status 后返回假命中；下拉提示明确为“已识别条件（下拉预览各类前 5 条）”，AI 筛选计划编译列入后续阶段。
+- **chore(usage)**：`/admin/ai-usage` 补齐请求/实际模型映射、缓存命中与推理 token、OCR 识别页数、单次调用成功率、用户反馈筛选与汇总；新增每日幂等维护 job 清理过期 7 天以上的 `AiResponseCache` 与 180 天前 `AiUsageLog`。
+- **chore(ops)**：Nginx 保持全局 `client_max_body_size 2m`，新增 `location ^~ /api/files/upload/` 单独 `25m`（对齐应用 20MiB 上限），修复生产扫描件 >2MB 上传被 Nginx 413 拦截；`deploy.sh` 自检 3MiB 未登录 PUT 经 Nginx 80 端口返回 401（若 413 明确报错）。新增 `scripts/prod/sync-cron.sh`（未变化零写入，变化先备份到 `/var/backups/qt-cron` 再安装并重启 cron），`deploy.sh` 与 `rollback.sh` 自动同步 cron，确保移除周报行真正落到服务器 `/etc/cron.d/qt-jobs`。
+- **env**：保留 `DEEPSEEK_API_KEY/DEEPSEEK_BASE_URL/DEEPSEEK_MODEL`；新增可选 `DEEPSEEK_EXTRACT_MODEL`（默认 `deepseek-flash`）、`DEEPSEEK_REVIEW_MODEL`（默认 `deepseek-v4-pro`）、`DEEPSEEK_ENABLED`、`DEEPSEEK_PREFILL_ENABLED`、`DEEPSEEK_REVIEW_ENABLED`、`DEEPSEEK_BUSINESS_REPORT_ENABLED`（均为字符串 `"true"/"false"` 开关）与 `AI_DAILY_COST_LIMIT_USD`（默认 `5`）。现有生产 `.env` 无需新增配置即可运行默认策略，可用 env 覆盖或一键停用。
+
+### 安全与非目标边界
+
+- 合同原文仅在用户确认开启的页面显式点击后出域到 DeepSeek 官方 API；不用远端 Files API，不给读合同原文的模型开启联网搜索/URL 抓取工具，防文档内提示注入外泄。
+- 额外拼接的数据库自由文本（备注）经手机号/银行卡/身份证/邮箱脱敏；员工姓名、联系人电话、银行账号、证件信息不主动进入研判提示词；子资源金额汇总按用户实时 `INVOICE/PAYMENT READ` 权限裁剪。
+- AI 不直接改合同金额/税率/止期/状态、不确认回款、不生成 `installmentPlan` 或 `PLANNED` 回款、不自动发客户消息、不根据 AI 提取的自动续签条款自动改期或压制提醒、不鉴定印章真伪、不作法律结论。自动续期相关处理必须人工修改业务数据后由规则引擎生效。
+
+### 验证
+
+- `npm run typecheck`、`npm run lint`（0 warning）、`git diff --check`、`SKIP_ENV_VALIDATION=1 npm run build`：全部 PASS。
+- 全新隔离 PG 16 库（完整重放全部迁移含两份新迁移 + `seed` + `seed:dev-users`）执行 `npm test`：**153 个测试文件、1219 个用例全部 PASS（0 failed / 0 skipped）**。
+- Playwright（隔离库，route mock AI 付费接口、预填最后真实写入合同 API）：`25-contract-ai-prefill`、`26-contract-ai-review` 在 `chromium` / `ipad-portrait` / `iphone-13` 三项目全部 PASS；`22-ai-business-report`、`19-risk-report` 可执行项全部 PASS；自包含修正后的 `08-contract-edit-permission` 三项目各 3/3 PASS。
+- 真实 DeepSeek API 合成合同冒烟（`scripts/dev/smoke-deepseek-contract.ts --confirm-paid`，仅 1 页纯虚构英文 PDF，不碰业务数据）实测通过：OCR 成功（约 2.2s）→ Flash 非思考要素提取一次通过（约 1.9s，合同号/总额/税率 6%/含税口径/日期/服务类型映射/分期节奏/自动续期均核验）→ Pro `reasoning_effort=low` 研判通过（约 31–40s，摘要与草稿金额全部由占位符渲染、重点关注全部带原文子串引文）。
+
 ## v0.28.4(2026-12-28)DeepSeek 切换最新模型 deepseek-flash
 
 经营解读、合同风险 AI 分析与经营周报统一从已停止维护的旧别名 `deepseek-chat` 切换到 DeepSeek 官方现行模型 ID `deepseek-flash`（当前指向最新 DeepSeek-V4.1-Flash-1214）。**DB schema / migrations 无变化**。

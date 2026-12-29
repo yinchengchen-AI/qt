@@ -325,17 +325,19 @@ dev 模式无：
 
 ### 5.7 已知实现缺口 — LLM 增强
 
-> 最后更新: 2026-09-09 | 维护人: 架构师/主程
-> 本文档记录的是已知实现缺口，如有更新请同步修改。
+> 最后更新: 2026-12-29 (v0.29.0) | 维护人: 架构师/主程
 
-「AI / 智能化」标签覆盖两个现行模块,但**只有合同风险分析真正调用了 DeepSeek**,AI 报表目前仍是本地规则实现(代码内留有 TODO):
+v0.29.0 起按“规则算数与守门、DeepSeek 读非结构化原件与写核验表达”重新划分 AI 边界,早期“AI 报表只是本地规则占位”和“合同 AI 只有薄摘要”的描述已失效:
 
-| 模块 | 入口 | 现状 |
+| 模块 | 入口 | 真实实现与降级口径 |
 |---|---|---|
-| 合同风险 AI 分析 | `server/services/ai/contract-ai.ts` | **已接 DeepSeek**(v0.20.8);未配置 `DEEPSEEK_API_KEY` 时显式 503,不伪装本地生成 |
-| AI 报表 | `server/services/ai/report-generation.ts` | 规则实现;即使配了 key 也返回本地规则结果(TODO 未实现) |
-
-> 对外介绍 / 用户手册涉及「AI 报表」时,措辞应为「基于规则的智能分析」,避免与真正接 LLM 的合同风险分析混为一谈。
+| 合同原件 OCR 与要素提取 | `server/services/ai/ocr.ts`、`contract-extract.ts` | **DeepSeek 官方 OCR API + Flash 非思考提取**;不用 Files API,本地缓存页文本并做引文/数值硬校验;失败明确报错,不回退伪装 |
+| 新建/编辑合同 AI 预填 | `server/services/ai/contract-prefill.ts` + `ContractPrefillModal` | OCR/提取后由**本地确定性规则**做客户/字典/金额/日期映射,不二次调 LLM;用户勾选后走原表单保存接口 |
+| 合同研判 | `server/services/ai/contract-review.ts` + `ContractReviewPanel` | **DeepSeek Pro low 思考**生成占位符摘要/重点/草稿,一致性核查由服务端规则计算;旧薄摘要已删除(旧路由 410) |
+| 经营解读 | `server/services/ai/report-generation.ts` + `AiReportCard` | **默认真实调 DeepSeek Flash 非思考**,用 `{{fact:KEY}}` 占位符防数字幻觉;无 Key/开关关/异常/预算超限才回退 `LOCAL` 规则摘要并明确标「规则摘要」 |
+| 经营周报定时推送 | **已停发**(v0.29.0) | job 与 cron 移除、接口 410;历史消息保留,不再消耗模型或制造未读噪音 |
+| 自然语言搜索 | `server/services/search/natural-language-search.ts` | **当前为纯确定性规则解析**(v0.29.0 已修时间/金额/状态 bug),未在每次击键调用 LLM;受控 AI 筛选计划列入后续阶段 |
+| Phase 5 “智能”纯规则模块 | `personalized-recommendations.ts`、`risk-score-enhanced.ts`、`risk-trend-prediction.ts` | **纯本地规则/统计算法,不调用 DeepSeek**;其中个性化推荐仍无生产调用方,不应对外宣传为大模型能力 |
 
 ---
 

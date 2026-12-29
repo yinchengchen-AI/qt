@@ -22,14 +22,15 @@
 | 看应用日志 | `journalctl -u qt-app -f` |
 | 看 cron 自检日志 | `tail -f /var/log/qt-cron.log` |
 
-## 二、deploy.sh 自动跑的 9 步
+## 二、deploy.sh 自动执行顺序
 
-`deploy.sh` (237 行, 一条命令到底) 顺序执行:
+`deploy.sh` 一条命令到底, 顺序如下(行数以仓库最新脚本为准):
 
 ```
 1. preflight_check    # .env 完整性 / git 干净 / 磁盘 > 3G / 内存预警 / 容器健康
 2. git pull --ff-only
 3. preflight_check    # 再跑一次 (pull 后状态可能变)
+   + sync-cron.sh     # v0.29.0+: 幂等同步 ops/qt-jobs.cron → /etc/cron.d/qt-jobs (有差异才备份+重启 cron)
 4. 验证 qt-app.service 已装并 enable; 没装就 exit 1 (防脚本跑通但 native 没启)
 5. source .env + derive POSTGRES_SUPER_PASSWORD/MINIO_ROOT_* (pg/minio 还在 docker)
 6. native build:
@@ -43,9 +44,25 @@
     + 磁盘清理 (image prune + builder cache 4GB 上限)
     + smoke_test                                    (login/dashboard/api/customers 三个 URL)
     + cron 健康检查                                   (/etc/cron.d/qt-jobs 含 source .env + run-all 自检)
+    + 上传体积探针                                     (v0.29.0+: 3MiB PUT 经 Nginx 80 端口须返回 401 而非 413)
 ```
 
 任何步骤失败会**立刻退出非零**, 留下明确的修复提示。
+
+### v0.29.0 首次升级的 Nginx 上传上限前置步骤
+
+v0.29.0 之前 `client_max_body_size 2m` 全局生效, 会让大于 2MB 的合同 PDF 在上传代理 `/api/files/upload/<id>` 处被 Nginx 直接 413 拦截。仓库 `ops/nginx/qt-biz.conf` 现保持全局 2m、单独给 `location ^~ /api/files/upload/` 设 `client_max_body_size 25m`(应用自身仍校验 `MAX_FILE_SIZE=20MiB`)。
+
+`deploy.sh` 不会自动覆盖服务器 `/etc/nginx/conf.d/qt-biz.conf`(防冲掉自定义域名/TLS), 但在部署尾部会强制探针检查。首次升级到 v0.29.0 前, 在服务器执行一次:
+
+```bash
+sudo mkdir -p /var/backups/qt-nginx
+sudo cp -p /etc/nginx/conf.d/qt-biz.conf /var/backups/qt-nginx/qt-biz.conf.$(date +%Y%m%d%H%M%S)
+# 将 ops/nginx/qt-biz.conf 中 location ^~ /api/files/upload/ 整段合并进 server 块(或按 v0.29.0 部署清单执行)
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+若升级后需回滚到 v0.29.0 之前代码: DB 新表/新列均为增量可共存, 旧代码忽略新列; `rollback.sh` 会按目标提交执行 `sync-cron.sh`(回到旧版时同步恢复旧版周报调度, 与旧代码匹配); Nginx 上传 25m 上限保留亦无害。
 
 ## 三、本地触发远端 (v0.13.8+ 推荐)
 
@@ -119,8 +136,8 @@ bash /opt/qt/scripts/prod/rollback.sh --to <sha> --skip-smoke  # 紧急回滚 (�
 | `/opt/qt/.env` | 数据库/MinIO/NextAuth secret (gitignore, 手工维护) |
 | `/opt/qt/docker-compose.prod.yml` | 仅 PG + MinIO 基础设施编排 |
 | `/etc/systemd/system/qt-app.service` | 主路径 (来自 ops/qt-app.service), 启 native next start |
-| `/etc/cron.d/qt-jobs` | 5 个定时任务 (run-all/healthcheck/backup/audit/cert-check) |
-| `/etc/nginx/conf.d/qt-biz.conf` | 上游 127.0.0.1:3000 反代 + 502 fallback |
+| `/etc/cron.d/qt-jobs` | 由 `sync-cron.sh` 与仓库 `ops/qt-jobs.cron` 同步 (run-all/healthcheck/backup/audit/cert-check; 周报已于 v0.29.0 移除) |
+| `/etc/nginx/conf.d/qt-biz.conf` | 上游 127.0.0.1:3000 反代 + 502 fallback; 上传代理单独 25m, 其余 2m |
 | `/var/log/qt-deploy.log` | 部署日志 (deployed 路径, 跟 stdout 一致) |
 | `/var/log/qt-cron.log` | cron 日志 (run-all/backup/healthcheck) |
 | `/opt/qt/backups/` | 本地 PG dump 30 天滚动 + MinIO 镜像 |

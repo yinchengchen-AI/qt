@@ -459,10 +459,52 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 
 - **入口**:`GET /api/statistics/ai-report`,支持 `range=month|quarter|year` 或自定义 `from/to`;页面只在用户点击后请求,`force=1` 跳过缓存重新生成。
 - **数据流**:`SessionUser` → `collectBusinessReportData` → 现有 `getOverview/getInvoiceAging/getTimeSeries` → `callAiChat`。权威指标仍由统计 Service 计算,SALES / EXPERT 行级隔离不变。
-- **出域最小化**:prompt 只含日历区间、聚合业绩、四桶账龄、数据质量隔离值和月度趋势;不包含客户名、员工名、发票号、联系人、证件或银行信息。区间只序列化为日历日,避免当前时分秒导致缓存持续失效。
-- **输出约束**:模型只返回 `summary/keyFindings/recommendations`;Zod 限制结构及长度,数字白名单要求输出数字全部来自授权后的 payload,异常输出、无 Key、超时或上游错误统一回退 `source=LOCAL` 的规则摘要并显示提示。
-- **缓存与用量**:`BUSINESS_REPORT` 使用 24 小时缓存,缓存键加入 `cacheScope=userId:roleCode`;未传 scope 的合同风险缓存键保持兼容。`/admin/ai-usage` 显示「经营解读」及 token、延迟、缓存命中和估算成本。
-- **周报**:同一报告服务在确认 ADMIN / FINANCE 接收人后执行一次,消息标记「AI 生成」或「规则摘要」;无接收人不生成,ISO 周幂等、退订和 xlsx 行为不变。
+- **出域最小化**:prompt 只含东八区日历区间和事实目录(`key/label/valueText`),不含客户名、员工名、发票号、联系人或银行信息;区间只序列化日历日保证同日缓存稳定。
+- **输出约束(事实占位符)**:模型只返回 `.strict()` 的 `summary/keyFindings/recommendations` 字符串模板,任何数值、金额、比例或日期必须用 `{{fact:KEY}}` 引用事实目录;模板其余部分出现阿拉伯数字、未知 key 或未闭合括号即拒绝。服务端 `renderFactTemplate` 替换为权威格式化值,`keyFindings` 每条至少引用 1 个事实;替代原易误杀的数字白名单。
+- **展示与降级**:`AnalysisReport` 返回替换后的字符串,并新增可选 `evidenceFacts`(引用指标 label + valueText)与 `usageLogId`;卡片显示「引用指标」标签及 AI 结果反馈按钮。无 Key、开关关闭、预算超限、上游失败或两轮校验失败回退 `source=LOCAL` 规则摘要并带 `notice`,绝不伪装 AI。
+- **缓存**:默认 24h,键为 `sha256(feature + model + promptVersion + scope + canonical(payload))`;`force=1` 跳过读取但仍写缓存。
+
+### 8.4 DeepSeek 场景模型与客户端底座
+
+| Profile / 通道 | 默认模型 | 思考与采样参数 | max_tokens / 超时 | 用途 |
+|---|---|---|---|---|
+| `EXTRACT` | `DEEPSEEK_EXTRACT_MODEL` = `deepseek-flash` | `thinking.disabled`, `temperature=0` | 8192 / 60s | 合同要素提取(唯一结构化提取提示,30 天内容哈希缓存) |
+| `REVIEW` | `DEEPSEEK_REVIEW_MODEL` = `deepseek-v4-pro` | `thinking.enabled`, `reasoning_effort="low"`, 不传 temperature | 16384 / 150s | 合同综合研判(摘要模板、重点关注、草稿) |
+| `REPORT` | `DEEPSEEK_MODEL` = `deepseek-flash` | `thinking.disabled`, `temperature=0.2` | 1536 / 25s | 经营解读(异常时网络/限流外层再补 1 次后降级规则) |
+| OCR 通道 | `/v1/tools/ocr` | `purpose="text_recognition"`, 195s 超时 | 按成功页计费 | PDF/Word/图片识别,原件不入 Files API |
+
+- **客户端协议**:所有 chat 带 `response_format=json_object`、`user_id`(ASCII 用户 id,系统任务用 system,用于上游 KV/安全隔离);思考开启时不传 temperature;`reasoning_content` 不落库。提示结构为“静态系统提示 + 固定分页序列化文档 + 任务指令/完整非空 JSON 形状示例”以利用前缀 KV cache。
+- **重试分层**:网络/超时/429/5xx 在 `callAiChat` 内不内重试,抛带 `aiCode/retryable/retryAfterMs` 的 `AiCallError`;仅空白返回、`finish_reason=length`、Schema/引文/占位符失败在 `callAiChat` 内做最多 1 次立即修复(尾部追加 user 纠正消息保留前缀缓存)。HTTP 200 后先取 usage/model 再 `parse`,确保校验失败也按真实 token 记 FAILURE 与成本。
+- **计价**:读取 `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens`/`reasoning_tokens`,按官方高峰未命中/缓存命中/输出刊例保守估算(不假定节假日历);OCR 按 `$0.225/千页` 写 `billedPages`,token 列记 0(官方说明 OCR token 不计费)。并发信号量限制 OCR=2、LLM=4 且覆盖整个 body 读取。
+- **预算与开关**:`DEEPSEEK_ENABLED` 全局及三个场景开关(`"true"/"false"` 转 boolean)在出站前检查;`AI_DAILY_COST_LIMIT_USD`(默认 5)按东八区自然日汇总 `costEstimate`,超限拒绝新出站。可选 `DEEPSEEK_EXTRACT_MODEL` / `DEEPSEEK_REVIEW_MODEL` 覆盖模型。
+
+### 8.5 合同原件 OCR、预填与合同研判
+
+- **本地 OCR 缓存 `ContractOcrResult`**:`ensureContractOcr` 先验附件未软删且 `canReadAttachment`,从 MinIO 读字节算 SHA-256,未命中调 `requestOcrText`。官方 multipart 要求 `purpose` 在 `file` 前;响应可能有前导换行且 HTTP 200 带 `error` 对象,解析时均处理;任一页 `finish_reason != "stop"` 整次失败。清洗剥离 ref/box 标签并还原 LaTeX 转义(`\(6\%\)`、`50\,000`),`pipelineVersion=ocr-text-v2`;超过 120 页或 30 万字符报 `DOCUMENT_LIMIT_EXCEEDED` 不缓存、不截断。软删附件事务内删除派生 OCR 行。
+- **共享要素提取 `ContractExtraction`**(`feature=CONTRACT_EXTRACT`):模型用 `.strict()` Zod 输出主体、合同号/标题、服务类型 code/text、日期/期限、金额/税率/含税口径/币种、付款节奏/节点、续签模式与条款引文。内层可选键 `.nullish()` 归一,单项不过核验只剔除该项;非空候选全未过引文核验或 Schema 失败触发 1 次修复。
+  - 引文核验:quote 去空白 NFKC 后 6~240 字且为目标页连续子串;金额与 quote 内金额 Decimal 等值、日期与 quote 内日期相等、税率须匹配 quote 百分数、编号/信用代码须在 quote 中出现;文本 value 须为原文连续词。
+  - `serviceTypeCode` 是系统内部编码,不要求出现在合同正文,只要求属于激活 `SERVICE_TYPE` 字典且 quote 含 `serviceTypeText` 原文词。
+- **预填组装(纯规则,不再二次调 LLM)**:
+  - 本方主体:归一化名称包含「杭州企泰安全科技有限公司/杭州企泰安全科技」的一方为本方,另一方为候选客户;两方均匹配或均不匹配则不自动选客户。
+  - 客户本地匹配:只在有 `CUSTOMER:READ` 时查询,依次按信用代码精确、名称精确唯一(0 多条时模糊前缀最多 5 条只作人工候选)匹配;绝不把客户全表发给模型。
+  - 表单字段映射:`customerId`(仅 CREATE 可填)、`contractNo`(查重占用禁选)、`title`(2~200)、`serviceType`(激活 code 映射)、三个日期(显式优先;止期缺失时可由明确 N 年/N 个月 `durationText` 在起算日上确定性加算并标注推算)、`totalAmount`/`taxRate`(CNY 已核验 + 含税口径明确;不含税仅在标准税率下 Decimal 推算含税价;非 CNY/口径不明不自动填)、`paymentMethod`(`ONE_TIME/MONTHLY/QUARTERLY/MILESTONE` → `LUMP_SUM/BY_MONTH/BY_QUARTER/BY_PHASE`)。不触碰 `signerId/ownerUserId/installmentPlan`。
+- **预填交互与采纳统计**:CREATE 只默认勾选未触碰且为空/可替换默认值的项,EDIT 全部默认不勾且 `customerId` 禁填。应用时统一回填表单并同步客户标签 map、自动标题 ref 基线。保存走原 create/update Service 与校验/自动发布/审计;`aiProposalTaskId/aiAppliedFields` 显式剥离不落 `Contract`,成功后 best-effort 写 `AiTask.outcome` 对比保留/修改。
+- **合同研判 `CONTRACT_REVIEW`**:
+  - 一致性核查完全由服务端 `computeConsistencyChecks` 用固定模板生成(含税/不含税金额容差比较、标准税率/非标税率提示、显式日期差异、编号差异、自动续期表述与系统到期未完结复核),不由 LLM 写结论。
+  - Pro 只产出 `summary`、`focusPoints`(引文 + 模板)、`drafts`(模板);标题/正文/草稿均过 `renderFactTemplate` 禁裸数字与 key 白名单,focus 每条必须有通过校验的 quote;focus 全废视为失败,单条废 draft 丢弃。上下文事实按实时 `INVOICE/PAYMENT READ` 权限裁剪,不主动带员工名/联系方式,备注经脱敏。
+  - `inputFingerprint` 绑定 `ocr.textSha256`(未识别时临时用文件 sha 标记) + 提取/研判模型与 promptVersion + 服务字典 + 当前系统事实快照 + focus + `cacheScope`(用户与权限哈希);GET 判断 `stale` 只查本地 OCR 与 DB 快照不调模型。结果只存 `AiTask.result`,不全文复制 OCR `pages`。
+  - 前端在现有「风险分析」区挂载(不新增页面 Tab,工作台抽屉同源复用),用 Segmented 切换条款要点/一致性核查/沟通草稿;证据打开 `FilePreviewModal`(新增可选 `page` 拼 `#page=N` 并在不支持 fragment 的浏览器显示页码标签);动作链接(回款/开票/续签 Modal/编辑)按服务端实时权限标志显示。
+- **接口与退役**:新增 `GET /api/ai/capabilities`、`POST /api/contracts/ai-prefill`、`GET /api/ai/tasks/[id]`、`GET|POST /api/contracts/[id]/ai-review`、`POST /api/ai/usage/[id]/feedback`;全部 JSON Zod `.strict()`。旧 `GET /api/contracts/[id]/ai-analysis` 返回 410 `LEGACY_CONTRACT_AI_RETIRED`。
+
+### 8.6 AI 异步任务、权限复核与用量治理
+
+- **`AiTask` 队列**:`status` 用 String(`PENDING/RUNNING/SUCCEEDED/FAILED`,项目约定不建 PG enum);`dedupeKey` 只在活动状态非空唯一,终态原子置 null。原子 SQL CTE + `FOR UPDATE SKIP LOCKED` 认领并递增 `attemptCount`;租约 5 分钟、45 秒心跳续租,完成更新带 `id+status='RUNNING'+attemptCount` fencing 防旧 worker 覆盖重领任务。`maxAttempts=2`,瞬时错误退避 `runAfter`,非瞬时直接 FAILED。非 `force` 复用相同 `inputFingerprint+cacheScope` 成功结果;`force` 不绕过活动任务去重。进程内 drain 单例合并,入队即时 kick、轮询顺带 kick、每小时 `run-all` 兜底。
+- **实时权限与防 IDOR**:Worker 与轮询均按 `requestedById` 从 DB 重查未软删、ACTIVE、非系统用户及其 `Role.permissions`,调用 `setRuntimePermissions(roleCode, perms)` 更新角色级缓存(同角色一致,无跨用户竞态);非属主轮询 404,权限撤销在查业务表前 403,附件软删/解绑返回 410 且 `result=null`。
+- **限流**:每用户同时最多 2 个活动任务;预填/研判每小时新建上限 30/20;force 同目标 10 秒防抖。
+- **用量表与后台**:`AiUsageLog` 增加请求模型、缓存命中/未命中 token、推理 token、页数、promptVersion、反馈与时间;`/admin/ai-usage` 展示并筛选反馈。`ai-maintenance` job 清理过期 7 天以上缓存与 180 天前用量日志。新表迁移均显式 `GRANT ALL ... TO qt_app`。
+- **推送与通知治理**:`BUSINESS_WEEKLY_REPORT` 停止发送(两个 job 入口均 410,job 代码删除),历史枚举/消息保留并归财务分类但不可再订阅。续签提醒只发 `owner`;续签、`LINKAGE_NO_INVOICE`、`LINKAGE_INVOICE_PAYMENT_GAP` 用 14 天冷却 + 指纹变化触发(last-sent 查含软删消息;冷却 14 天小于 30 天回收站硬删窗口;指纹不含逐日变化的天数),事务级 `pg_try_advisory_xact_lock` 防并发;其他消息类型不改。
+- **自然语言搜索(P0 修复)**:东八区业务日历、季度语序优先、周一开头周区间、金额精确/比较/区间语义、`gt/gte/lt/lte`,域不兼容状态不剥离硬查;下拉标注为前 5 条预览。完整受控 AST 筛选列入 P2(需 P1 指标达标后启动)。
+- **后续阶段门槛(P2)**:P1 上线后需满足:≥8 个不同真人用户成功使用且 ≥4 人跨周复用;本地 30 份真实历史合同金标集(不入 git)展示字段精确率 ≥98%、证据引文校验通过率 100%;提交时采纳字段未修改率 ≥60%;研判有反馈样本 ≥20 条且好评率 ≥80%。达标后再按单合同问答 → 工作台批量建议 → 合同列表显式 AI 筛选(`aiPlanId` 绑定用户、编译后合并到 list Service 权限 where)顺序逐项立项;外部法规检索只可在与用户确认后的公开关键词上做本地受控 Search API 调用,绝不把私域正文交给自主联网工具。
 
 ---
 

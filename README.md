@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.28.4-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.29.0-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.28.4**(2026-12-28)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.29.0**(2026-12-29)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-12-28 — DeepSeek 模型切换为官方现行 deepseek-flash (V4.1 Flash) -->
+<!-- 最近更新于 2026-12-29 — DeepSeek 重规划：合同原件预填/研判与低效推送治理 -->
 
 ---
 
@@ -173,7 +173,8 @@ if (sumAmt > newAmount + TOL.toNumber()) {
 - **账龄分析** — 按账龄区间统计待回款金额
 - **业绩排行** — 按员工统计业绩,支持 xlsx 导出
 - **Top 排行** — Top 客户 / Top 合同按金额排序
-- **AI 经营解读** — 工作台与统计总览按需生成摘要 / 发现 / 建议,支持行级权限、用户缓存隔离、数字校验与规则降级;经营周报复用同一服务
+- **AI 经营解读** — 工作台与统计总览按需生成摘要 / 发现 / 建议,事实占位符防数字张冠李戴,展示引用指标并支持用户反馈;规则降级明确标识
+- **合同 AI 预填与研判** — 基于合同 PDF 原件 OCR 做表单预填(带页码引文与逐项确认)及条款/履约一致性核查、沟通草稿;定时周报已停发,高频提醒改为冷却去重
 
 **代码示例** — 导出 xlsx:
 ```ts
@@ -326,7 +327,9 @@ qt-biz/
 | `FORCE_HTTPS` | 否 | 生产设 `true`,启用 Secure Cookie |
 | `SKIP_ENV_VALIDATION` | 否 | 仅构建期(CI 生产构建冒烟用) |
 | `MINIO_*` | 否 | 端点 / 端口 / 凭证 / bucket / 公开 base URL,见 `.env.example` |
-| `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` | 否 | DeepSeek AI 配置;不配 Key 时经营解读降级为规则摘要、合同 AI 分析返回 503。`DEEPSEEK_MODEL` 默认 `deepseek-flash`(最新 V4.1 Flash),可选 `deepseek-v4-pro` |
+| `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | 否 | DeepSeek 官方 API 配置;不配 Key 时经营解读降级规则摘要、新合同 AI 接口 503。`DEEPSEEK_MODEL` 默认 `deepseek-flash` 用于经营解读 |
+| `DEEPSEEK_EXTRACT_MODEL` / `DEEPSEEK_REVIEW_MODEL` | 否 | 要素提取模型默认 `deepseek-flash`(非思考);合同研判模型默认 `deepseek-v4-pro`(low 思考,纯文本输入本地 OCR) |
+| `DEEPSEEK_ENABLED` 及场景开关 / `AI_DAILY_COST_LIMIT_USD` | 否 | `DEEPSEEK_ENABLED` / `DEEPSEEK_PREFILL_ENABLED` / `DEEPSEEK_REVIEW_ENABLED` / `DEEPSEEK_BUSINESS_REPORT_ENABLED` 用 `"true"/"false"` 控制;每日保守成本上限默认 `5` USD |
 | `DEV_QUICK_FILL_PASSWORD` | 否 | `seed:dev-users` 测试账号密码,**生产不要设置** |
 
 ### 环境对比
@@ -398,6 +401,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.29.0(2026-12-29)DeepSeek 应用重规划：合同原件智能与低效推送治理
+
+基于生产真实使用与消息数据重排 DeepSeek 定位：上线两个月旧 AI 仅 2 人使用、3 次失败全是数字白名单误杀，周报 85 条全未读，而 91.4% 合同有 PDF 原件。本版新增合同 PDF 本地 OCR 缓存 + 新建/编辑「从附件识别预填」（页码引文硬校验、客户精确匹配、预览勾选确认后才写表单、走原保存接口）与合同详情「合同研判」（条款要点、服务端确定性一致性核查、可复制的占位符核验沟通草稿、按权限动作链接、质量反馈），替换旧薄摘要（旧接口 410）。经营解读改为事实占位符模板并展示引用指标。定时经营周报停发（历史保留）；续签与两类联动提醒改为 14 天冷却 + 变化触发（续签只发负责人）；自然语言搜索修复“去年Q3/50万/状态错配”等确定性错误。新增 2 个 DB 迁移（`ContractOcrResult`/`AiTask` 两表及用量列扩展，含 `qt_app` GRANT），Nginx 上传代理路径单独放宽到 25m，deploy 自动幂等同步 cron。
 
 ### v0.28.4(2026-12-28)DeepSeek 切换最新模型 deepseek-flash
 
