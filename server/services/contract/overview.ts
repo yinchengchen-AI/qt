@@ -10,6 +10,7 @@ import { isNoInvoiceOverdue, isInvoicePaymentGap } from "@/server/services/contr
 import { getBillingStatus, getPaymentStatus } from "@/lib/contract/billing";
 import type { BillingStatus, PaymentProgressStatus } from "@/lib/types/enums";
 import { Prisma } from "@prisma/client";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 
 export type ContractOverview = {
   // 合同交付物清单(从 Contract.deliverables 透出)
@@ -46,9 +47,9 @@ export type ContractOverview = {
   }>;
   // 联动补盲预警 (Phase 3, 与 daily-linkage-check job 同源判定, 防口径漂移)
   warnings: {
-    /** 生效 30 天无已开票发票 */
+    /** 生效满配置天数(默认 30 天)无已开票发票 */
     noInvoice: boolean;
-    /** 已开票>=1万 且回款缺口>20% 且最新发票开具超 30 天 */
+    /** 已开票>=1万 且回款缺口>20% 且最新发票开具超配置天数(默认 30 天) */
     invoicePaymentGap: boolean;
   };
   // 续签链 (Phase 1.5): 本合同续签自哪个合同 / 被哪些合同续签
@@ -134,14 +135,18 @@ export async function getContractOverview(
     (max, i) => (i.actualIssueDate && (!max || i.actualIssueDate > max) ? i.actualIssueDate : max),
     null
   );
+  await ensureConfigFresh();
+  const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays");
+  const gapDays = getConfig<number>("linkage.invoicePaymentGapDays");
+  const warnNow = new Date();
   const warnings = {
-    noInvoice: isNoInvoiceOverdue({ status: c.status, startDate: c.startDate }, issuedInvoices.length > 0, new Date()),
+    noInvoice: isNoInvoiceOverdue({ status: c.status, startDate: c.startDate }, issuedInvoices.length > 0, warnNow, noInvoiceDays),
     invoicePaymentGap: isInvoicePaymentGap({
       status: c.status,
       invoicedAmount,
       paidAmount,
       latestInvoiceDate
-    }, new Date())
+    }, warnNow, gapDays)
   };
 
   // 交付物附件扁平列表 (按 uploadedAt 倒序)

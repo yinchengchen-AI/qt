@@ -1,10 +1,11 @@
-// 联动补盲检查: 判定口径与详情页预警同源, 发送改为 14 天冷却 + 关键变化触发。
+// 联动补盲检查: 判定口径与详情页预警同源, 发送走可配置冷却(默认 14 天) + 关键变化触发。
 // A 超期未开票: 仅负责人; B 开票-回款偏差: 负责人 + ACTIVE FINANCE, 缺口比例跨档才提前重发。
 import { Prisma } from "@prisma/client";
 import { emit } from "@/server/events/bus";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
-import { isNoInvoiceOverdue, isInvoicePaymentGap, NO_INVOICE_DAYS } from "@/server/services/contract/linkage-checks";
+import { isNoInvoiceOverdue, isInvoicePaymentGap } from "@/server/services/contract/linkage-checks";
 import { flushPendingKicks } from "@/server/notifications/hub";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import type { JobResult } from "./runner";
 import {
   REMINDER_LOOKBACK_MS,
@@ -28,7 +29,11 @@ export function gapRatioFingerprint(invoiced: Prisma.Decimal.Value, paid: Prisma
 
 export async function runDailyLinkageCheck(now = new Date()): Promise<JobResult> {
   const t0 = Date.now();
-  const noInvoiceCutoff = new Date(now.getTime() - NO_INVOICE_DAYS * DAY_MS);
+  await ensureConfigFresh();
+  const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays");
+  const gapDays = getConfig<number>("linkage.invoicePaymentGapDays");
+  const cooldownMs = getConfig<number>("reminder.cooldownDays") * DAY_MS;
+  const noInvoiceCutoff = new Date(now.getTime() - noInvoiceDays * DAY_MS);
 
   const outcome = await withJobLock("qt-job:daily-linkage-check", async (tx) => {
     const contracts = await tx.contract.findMany({
@@ -61,7 +66,7 @@ export async function runDailyLinkageCheck(now = new Date()): Promise<JobResult>
     const recentMessages = await tx.message.findMany({
       where: {
         type: { in: [...TYPES] },
-        createdAt: { gte: new Date(now.getTime() - REMINDER_LOOKBACK_MS) }
+        createdAt: { gte: new Date(now.getTime() - Math.max(REMINDER_LOOKBACK_MS, cooldownMs + DAY_MS)) }
       },
       select: { type: true, receiverUserId: true, link: true, entityKey: true, createdAt: true }
     });
@@ -83,13 +88,13 @@ export async function runDailyLinkageCheck(now = new Date()): Promise<JobResult>
       const lastMapGap = lastByType.get("LINKAGE_INVOICE_PAYMENT_GAP")!;
 
       const wantsNoInvoice =
-        c.startDate.getTime() <= noInvoiceCutoff.getTime() && isNoInvoiceOverdue(c, hasIssuedInvoice, now);
+        c.startDate.getTime() <= noInvoiceCutoff.getTime() && isNoInvoiceOverdue(c, hasIssuedInvoice, now, noInvoiceDays);
       if (wantsNoInvoice) {
         const fingerprint = "NO_INVOICE_BASE";
         const receivers = [c.ownerUserId].filter((uid) => {
           const last = lastMapNoInvoice.get(`${c.id}|${uid}`);
           const effectiveLast = last && /^\d{4}-\d{2}-\d{2}$/.test(last.fingerprint) ? { ...last, fingerprint } : last;
-          return shouldSendWithCooldown(effectiveLast, fingerprint, now);
+          return shouldSendWithCooldown(effectiveLast, fingerprint, now, cooldownMs);
         });
         if (receivers.length > 0) {
           const daysSinceStart = Math.floor((now.getTime() - c.startDate.getTime()) / DAY_MS);
@@ -113,12 +118,12 @@ export async function runDailyLinkageCheck(now = new Date()): Promise<JobResult>
         invoicedAmount: invoiced?.amount ?? 0,
         paidAmount: paid,
         latestInvoiceDate: invoiced?.latest ?? null
-      }, now)) {
+      }, now, gapDays)) {
         const fingerprint = gapRatioFingerprint(invoiced!.amount, paid);
         const receivers = Array.from(new Set([c.ownerUserId, ...financeIds])).filter((uid) => {
           const last = lastMapGap.get(`${c.id}|${uid}`);
           const effectiveLast = last && /^\d{4}-\d{2}-\d{2}$/.test(last.fingerprint) ? { ...last, fingerprint } : last;
-          return shouldSendWithCooldown(effectiveLast, fingerprint, now);
+          return shouldSendWithCooldown(effectiveLast, fingerprint, now, cooldownMs);
         });
         if (receivers.length > 0) {
           const inv = invoiced!.amount;

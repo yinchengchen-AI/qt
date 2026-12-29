@@ -4,14 +4,15 @@
 // 设计要点:
 //   - 用 $transaction:copy rows → deleteMany,失败一并回滚
 //   - 批量上限 1000 / 次,避免长时间锁表
-//   - 默认 90 天,可由 env MESSAGE_ARCHIVE_AFTER_DAYS 覆盖
+//   - 读 message.archiveAfterReadDays(默认 90 天; DB 无覆盖时回退 env MESSAGE_ARCHIVE_AFTER_DAYS)
 //   - 不动 readAt IS NULL 的消息(unread 不归档,避免"还没看的信突然没了"的体验问题)
 //
 // runner 调度:凌晨 03:00 UTC 后某次 hourly 触发(避开 02:00 备份、01:00 Vercel Cron)
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 
-const DEFAULT_AFTER_DAYS = Number(process.env.MESSAGE_ARCHIVE_AFTER_DAYS ?? 90);
+export const DEFAULT_AFTER_DAYS = 90;
 const BATCH_SIZE = 1000;
 
 type TxOrClient = Prisma.TransactionClient | PrismaClient;
@@ -33,7 +34,8 @@ export async function runMessageArchive(
   now: Date = new Date(),
   txOrClient: TxOrClient = prisma
 ): Promise<MessageArchiveResult> {
-  const afterDays = DEFAULT_AFTER_DAYS;
+  await ensureConfigFresh();
+  const afterDays = getConfig<number>("message.archiveAfterReadDays");
   const cutoff = new Date(now);
   cutoff.setDate(cutoff.getDate() - afterDays);
 

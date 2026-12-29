@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { emit } from "@/server/events/bus";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 
 /**
  * 单个 job 一次执行的统计。
@@ -42,11 +43,12 @@ export async function runAllJobs(
   });
 }
 
-// CONTRACT_EXPIRING: endDate - 30/7/1 天，每天扫一次
+// CONTRACT_EXPIRING: endDate - 配置档位(默认 30/7/1) 天，每天扫一次
 // 去重按 (type + entityId + receiverUserId + 今日),一次 findMany 拿所有"今天已发"的合同 owner 集合
 export async function contractExpiringJob(now: Date, admins?: { id: string }[]): Promise<JobResult> {
+  await ensureConfigFresh();
   const t0 = Date.now();
-  const targets = [30, 7, 1];
+  const targets = getConfig<number[]>("contract.expireRemindDays");
   const adminList = admins ?? await prisma.user.findMany({ where: { role: { code: "ADMIN" }, deletedAt: null, status: "ACTIVE", isSystem: false }, select: { id: true } });
   const adminIds = adminList.map((a) => a.id);
   const today = todayStart(now);
@@ -110,13 +112,14 @@ export async function contractExpiringJob(now: Date, admins?: { id: string }[]):
   return { job: "contract-expiring", created, scanned, durationMs: Date.now() - t0 };
 }
 
-// INVOICE_OVERDUE_PAYMENT: actualIssueDate + 30 天，未全额回款
+// INVOICE_OVERDUE_PAYMENT: actualIssueDate + 配置天数(默认 30 天)，未全额回款
 // 去重按 (type + entityId + 今日),与 receiverUserId 无关 (一张发票可能同时通知 owner + 多 admin + 财务,
 // 实体层面"今天已经发过"就跳过整次广播)
 export async function invoiceOverdueJob(now: Date, admins?: { id: string }[]): Promise<JobResult> {
+  await ensureConfigFresh();
   const t0 = Date.now();
   const cutoff = new Date(now);
-  cutoff.setDate(cutoff.getDate() - 30);
+  cutoff.setDate(cutoff.getDate() - getConfig<number>("invoice.overdueRemindDays"));
   const today = todayStart(now);
   const adminList = admins ?? await prisma.user.findMany({ where: { role: { code: "ADMIN" }, deletedAt: null, status: "ACTIVE", isSystem: false }, select: { id: true } });
   const adminIds = adminList.map((a) => a.id);

@@ -1,8 +1,9 @@
-// 合同到期未续签提醒: 仅发合同负责人, 按接收人 14 天冷却 + 止期变更触发。
+// 合同到期未续签提醒: 仅发合同负责人, 按接收人可配置冷却(默认 14 天) + 止期变更触发。
 // 不再向全部 ADMIN 逐合同广播; 不按 AI 条款判断自动抑制 (只能由人工修改止期/续签/完结触发停止)。
 import { emit } from "@/server/events/bus";
 import type { Prisma } from "@prisma/client";
 import { flushPendingKicks } from "@/server/notifications/hub";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import type { JobResult } from "./runner";
 import {
   REMINDER_LOOKBACK_MS,
@@ -26,6 +27,8 @@ export function isoWeekKey(d: Date): string {
 
 export async function runContractRenewalRemind(now = new Date()): Promise<JobResult> {
   const t0 = Date.now();
+  await ensureConfigFresh();
+  const cooldownMs = getConfig<number>("reminder.cooldownDays") * DAY_MS;
   const cutoff = new Date(now.getTime() - RENEWAL_REMIND_AFTER_DAYS * DAY_MS);
 
   const outcome = await withJobLock("qt-job:contract-renewal-remind", async (tx: Prisma.TransactionClient) => {
@@ -45,7 +48,7 @@ export async function runContractRenewalRemind(now = new Date()): Promise<JobRes
     const recentMessages = await tx.message.findMany({
       where: {
         type: "CONTRACT_RENEWAL_REMIND",
-        createdAt: { gte: new Date(now.getTime() - REMINDER_LOOKBACK_MS) }
+        createdAt: { gte: new Date(now.getTime() - Math.max(REMINDER_LOOKBACK_MS, cooldownMs + DAY_MS)) }
       },
       select: { receiverUserId: true, link: true, entityKey: true, createdAt: true }
     });
@@ -60,7 +63,7 @@ export async function runContractRenewalRemind(now = new Date()): Promise<JobRes
       const effectiveLast = last && /^\d{4}-W\d{2}$/.test(last.fingerprint)
         ? { ...last, fingerprint }
         : last;
-      if (!shouldSendWithCooldown(effectiveLast, fingerprint, now)) continue;
+      if (!shouldSendWithCooldown(effectiveLast, fingerprint, now, cooldownMs)) continue;
 
       const daysExpired = Math.floor((now.getTime() - c.endDate.getTime()) / DAY_MS);
       try {

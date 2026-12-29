@@ -8,12 +8,13 @@
 //   - 用户维度锁定走 DB, 多实例可见, 重新登录时拉 User 字段判断, 不依赖缓存
 //   - 失败计数有衰减: 距上次失败 > FAIL_DECAY_MIN 视为新一轮
 import { prisma } from "@/server/db/prisma";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 
 export const LOGIN_POLICY = {
   // IP 维度: 5 分钟窗口内最多 20 次失败 (单 IP, 不区分账号)
   IP_WINDOW_MS: 5 * 60 * 1000,
   IP_MAX_FAILS: 20,
-  // 用户维度: 连续 5 次失败锁 15 分钟; 第 6 次起直接锁 60 分钟 (递增)
+  // 用户维度默认值(供兼容引用; recordUserFail 判定改读 security.userMaxFails / security.userLockMinutes)
   USER_FAILS_BEFORE_LOCK: 5,
   USER_LOCK_MS: 15 * 60 * 1000,
   USER_LOCK_MS_HEAVY: 60 * 60 * 1000,
@@ -87,6 +88,9 @@ export async function getUserLockState(employeeNo: string, now = new Date()): Pr
  * 衰减: 距上次失败 > FAIL_DECAY_MS 则计数归零再 +1
  */
 export async function recordUserFail(employeeNo: string, now = new Date()): Promise<UserLockState> {
+  await ensureConfigFresh();
+  const maxFails = getConfig<number>("security.userMaxFails");
+  const lockMs = getConfig<number>("security.userLockMinutes") * 60_000;
   const u = await prisma.user.findFirst({
     where: { employeeNo, deletedAt: null, isSystem: false },
     select: { id: true, failedLoginCount: true, lastFailedLoginAt: true }
@@ -99,10 +103,10 @@ export async function recordUserFail(employeeNo: string, now = new Date()): Prom
   const nextCount = (decayed ? 0 : u.failedLoginCount) + 1;
 
   let lockedUntil: Date | null = null;
-  if (nextCount >= LOGIN_POLICY.USER_FAILS_BEFORE_LOCK + 1) {
-    lockedUntil = new Date(now.getTime() + LOGIN_POLICY.USER_LOCK_MS_HEAVY);
-  } else if (nextCount >= LOGIN_POLICY.USER_FAILS_BEFORE_LOCK) {
-    lockedUntil = new Date(now.getTime() + LOGIN_POLICY.USER_LOCK_MS);
+  if (nextCount >= maxFails + 1) {
+    lockedUntil = new Date(now.getTime() + Math.max(60 * 60_000, lockMs * 4));
+  } else if (nextCount >= maxFails) {
+    lockedUntil = new Date(now.getTime() + lockMs);
   }
 
   await prisma.user.update({

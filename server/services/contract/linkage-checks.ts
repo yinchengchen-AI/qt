@@ -25,11 +25,12 @@ export const GAP_MIN_INVOICE_AGE_DAYS = 30;
 export function isNoInvoiceOverdue(
   contract: { status: string; startDate: Date },
   hasIssuedInvoice: boolean,
-  now: Date
+  now: Date,
+  daysOverride?: number
 ): boolean {
   if (contract.status !== "ACTIVE") return false;
   if (hasIssuedInvoice) return false;
-  return contract.startDate.getTime() <= now.getTime() - NO_INVOICE_DAYS * DAY_MS;
+  return contract.startDate.getTime() <= now.getTime() - (daysOverride ?? NO_INVOICE_DAYS) * DAY_MS;
 }
 
 export type GapCheckInput = {
@@ -41,7 +42,7 @@ export type GapCheckInput = {
 };
 
 /** 判定 B: 开票-回款偏差 (金额走 Decimal + MONEY_TOLERANCE, 与项目金额口径一致) */
-export function isInvoicePaymentGap(input: GapCheckInput, now: Date): boolean {
+export function isInvoicePaymentGap(input: GapCheckInput, now: Date, daysOverride?: number): boolean {
   if (input.status !== "ACTIVE") return false;
   if (!input.latestInvoiceDate) return false;
   const invoiced = new Prisma.Decimal(input.invoicedAmount.toString());
@@ -51,5 +52,5 @@ export function isInvoicePaymentGap(input: GapCheckInput, now: Date): boolean {
   if (gap.lessThanOrEqualTo(MONEY_TOLERANCE)) return false;
   // gap/invoiced > 20%
   if (!gap.div(invoiced).greaterThan(GAP_RATIO)) return false;
-  return input.latestInvoiceDate.getTime() <= now.getTime() - GAP_MIN_INVOICE_AGE_DAYS * DAY_MS;
+  return input.latestInvoiceDate.getTime() <= now.getTime() - (daysOverride ?? GAP_MIN_INVOICE_AGE_DAYS) * DAY_MS;
 }

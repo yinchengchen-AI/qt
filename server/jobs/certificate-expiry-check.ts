@@ -1,14 +1,14 @@
 // 证书到期 cron 任务 (PR9 + P0-7 / P0-12)
 // 每日扫 EmployeeCertificate:
-//   - 未到期 expiryDate in [now, now+30d]:按 30/15/7 三档发提醒
+//   - 未到期 expiryDate in [now, now+max(thresholds)d]:按配置档位(默认 30/15/7)发提醒
 //   - 已过期 expiryDate in [now-365d, now]:补发一次"已过期"提醒(阈值 -1)
 //   - 其它过期超过 1 年:不补
 // 去重:CertificateExpiryNotice 表(certificateId, threshold) 联合唯一
 // P0-12: emit + create notice 放进同事务,emit 失败就整批回滚,不会"notice 占位但没发"
 import { prisma } from "@/server/db/prisma";
 import { emit, listAdminUserIds } from "@/server/events/bus";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 
-const THRESHOLDS = [30, 15, 7] as const;
 // 已过期档:用一个负数"阈值"占位,跟正档共用去重表
 const EXPIRED_THRESHOLD = -1;
 
@@ -20,7 +20,10 @@ export type CertificateExpiryCheckResult = {
 };
 
 export async function runCertificateExpiryCheck(now: Date = new Date()): Promise<CertificateExpiryCheckResult> {
-  const horizon = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  await ensureConfigFresh();
+  const thresholds: number[] = getConfig<number[]>("certificate.expireRemindDays");
+  const maxWindow = Math.max(1, ...thresholds);
+  const horizon = new Date(now.getTime() + maxWindow * 24 * 60 * 60 * 1000);
   const expiredFloor = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
   const certs = await prisma.employeeCertificate.findMany({
     where: {
@@ -44,13 +47,13 @@ export async function runCertificateExpiryCheck(now: Date = new Date()): Promise
     const userId = c.profile.user.id;
     const daysLeft = Math.floor((c.expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 
-    // 决定要走的档:未到期 → 30/15/7;已过期 → -1
-    const thresholds: number[] =
+    // 决定要走的档:未到期 → 配置档位(默认 30/15/7);已过期 → -1
+    const targetThresholds: number[] =
       daysLeft < 0
         ? [EXPIRED_THRESHOLD]
-        : THRESHOLDS.filter((t) => daysLeft <= t);
+        : thresholds.filter((t) => daysLeft <= t);
 
-    for (const threshold of thresholds) {
+    for (const threshold of targetThresholds) {
       try {
         // P0-12: emit + create notice 放进同一个 $transaction
         // emit 失败 → 整批回滚 → notice 没占位 → 下次 cron 还能再发

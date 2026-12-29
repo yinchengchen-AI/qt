@@ -113,7 +113,8 @@ vi.mock("@/server/db/prisma", () => {
             .filter((u) => (code ? u.role.code === code : true))
             .map((u) => ({ id: u.id }));
         })
-      }
+      },
+      systemConfig: { findMany: vi.fn(async () => []) }
     }
   };
 });

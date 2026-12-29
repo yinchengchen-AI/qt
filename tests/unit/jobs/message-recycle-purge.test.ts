@@ -49,6 +49,7 @@ vi.mock("@/server/db/prisma", () => {
         }),
         deleteMany: txClient.message.deleteMany
       },
+      systemConfig: { findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (fn: (tx: typeof txClient) => Promise<unknown>) => fn(txClient))
     }
   };

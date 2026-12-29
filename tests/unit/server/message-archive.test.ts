@@ -84,6 +84,7 @@ vi.mock("@/server/db/prisma", () => ({
         return list.length;
       })
     },
+    systemConfig: { findMany: vi.fn(async () => []) },
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
       return fn({
         message: {
