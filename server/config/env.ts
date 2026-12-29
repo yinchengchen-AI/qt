@@ -33,6 +33,13 @@ export const env = createEnv({
     DEEPSEEK_BASE_URL: z.string().url().default("https://api.deepseek.com"),
     // deepseek-chat / deepseek-reasoner 旧别名已停止维护; 官方现行模型 ID 为 deepseek-flash / deepseek-v4-pro
     DEEPSEEK_MODEL: z.string().min(1).default("deepseek-flash"),
+    DEEPSEEK_EXTRACT_MODEL: z.string().min(1).default("deepseek-flash"),
+    DEEPSEEK_REVIEW_MODEL: z.string().min(1).default("deepseek-v4-pro"),
+    DEEPSEEK_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+    DEEPSEEK_PREFILL_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+    DEEPSEEK_REVIEW_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+    DEEPSEEK_BUSINESS_REPORT_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+    AI_DAILY_COST_LIMIT_USD: z.coerce.number().positive().default(5),
   },
   client: {},
   runtimeEnv: {
@@ -53,6 +60,13 @@ export const env = createEnv({
     DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
     DEEPSEEK_BASE_URL: process.env.DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL: process.env.DEEPSEEK_MODEL,
+    DEEPSEEK_EXTRACT_MODEL: process.env.DEEPSEEK_EXTRACT_MODEL,
+    DEEPSEEK_REVIEW_MODEL: process.env.DEEPSEEK_REVIEW_MODEL,
+    DEEPSEEK_ENABLED: process.env.DEEPSEEK_ENABLED,
+    DEEPSEEK_PREFILL_ENABLED: process.env.DEEPSEEK_PREFILL_ENABLED,
+    DEEPSEEK_REVIEW_ENABLED: process.env.DEEPSEEK_REVIEW_ENABLED,
+    DEEPSEEK_BUSINESS_REPORT_ENABLED: process.env.DEEPSEEK_BUSINESS_REPORT_ENABLED,
+    AI_DAILY_COST_LIMIT_USD: process.env.AI_DAILY_COST_LIMIT_USD,
   },
   // Docker 镜像构建期(next build 收集页面数据时会 import 路由模块)没有真实环境变量,
   // 构建阶段设 SKIP_ENV_VALIDATION=1 跳过校验;运行时(含容器)不设,保持 fail-fast。

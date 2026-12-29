@@ -56,6 +56,11 @@ git pull --ff-only
 # ---- 重新跑 preflight (pull 之后版本/branch 可能变) ----
 preflight_check
 
+# 同步 cron.d (幂等, 有变更才备份+重启 cron, 去掉已退役周报调度)
+if [ -f scripts/prod/sync-cron.sh ]; then
+  bash scripts/prod/sync-cron.sh
+fi
+
 # ---- 检查 native 服务可用性 (防脚本正常运行但 systemd 没启) ----
 if ! systemctl cat qt-app.service >/dev/null 2>&1; then
   log_err "qt-app.service unit 不存在;首次切 native 需先 sudo cp ops/qt-app.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable qt-app.service"
@@ -273,6 +278,21 @@ if ! grep -q "set -a && . /opt/qt/.env" /etc/cron.d/qt-jobs 2>/dev/null; then
   exit 1
 fi
 log_ok "  /etc/cron.d/qt-jobs: 含 source .env"
+if grep -E '^[0-9*][^#]*/api/jobs/weekly-report' /etc/cron.d/qt-jobs >/dev/null 2>&1; then
+  log_err "/etc/cron.d/qt-jobs 仍残留已停用的周报 cron 行"
+  exit 1
+fi
+
+# 验证经 Nginx (80 端口) 上传 >2MiB 文件能到达应用鉴权 (401), 而不是被 client_max_body_size 拦截成 413。
+UPLOAD_PROBE_CODE=$(head -c 3145728 /dev/zero | curl -s -o /dev/null -w "%{http_code}" -X PUT --data-binary @- http://127.0.0.1/api/files/upload/preflight-probe 2>/dev/null || echo "000")
+if [ "$UPLOAD_PROBE_CODE" = "413" ]; then
+  log_err "Nginx 仍拦截 >2MiB 上传 (HTTP 413); 请同步 ops/nginx/qt-biz.conf 的 /api/files/upload/ location 后 nginx -t && reload"
+  exit 1
+elif [ "$UPLOAD_PROBE_CODE" != "401" ]; then
+  log_warn "Nginx 上传探针返回 HTTP $UPLOAD_PROBE_CODE (期望未登录 401), 请检查代理链路"
+else
+  log_ok "  Nginx 上传体积探针通过 (>2MiB 到达应用返回 401)"
+fi
 
 RUN_ALL_CODE=$(curl -fsS -o /tmp/run-all-test.json -w "%{http_code}" -X POST -H "Authorization: Bearer ${CRON_SECRET}" http://127.0.0.1:3000/api/jobs/run-all 2>/dev/null || echo "000")
 if [[ "$RUN_ALL_CODE" == "200" ]]; then

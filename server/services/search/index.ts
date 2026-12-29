@@ -87,6 +87,8 @@ export function buildNlPlan(q: string): NlPlan | null {
   const residual = extractResidualKeyword(q);
   const keyword = residual.length >= MIN_KEYWORD_LENGTH ? residual : undefined;
   const parsedForWhere = { ...parsed, keywords: keyword ? [escapeLike(keyword)] : [] };
+  const statusRequested = Boolean(parsed.status && parsed.status.length > 0) ||
+    /(已开票|已作废|已红冲|已驳回|已确认|已对账|已回款|已取消|已退款|待确认)/.test(q);
   const categories = (parsed.category
     ? [parsed.category]
     : ["customer", "contract", "invoice", "payment"]) as Array<"customer" | "contract" | "invoice" | "payment">;
@@ -94,7 +96,8 @@ export function buildNlPlan(q: string): NlPlan | null {
   const wheres: NlPlan["wheres"] = {};
   for (const cat of categories) {
     const { where } = toSearchParams({ ...parsedForWhere, category: cat });
-    if (cat === "invoice" || cat === "payment") delete where.status;
+    // 状态词与目标域值域不兼容时宁可不查该组, 也不能删掉 status 后返回假命中。
+    if (statusRequested && cat !== "customer" && !where.status) continue;
     const merged = { deletedAt: null, ...where };
     if (cat === "customer") wheres.customer = merged as Prisma.CustomerWhereInput;
     else if (cat === "contract") wheres.contract = merged as Prisma.ContractWhereInput;

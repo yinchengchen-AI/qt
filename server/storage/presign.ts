@@ -351,6 +351,13 @@ export async function presignDownload(input: PresignDownloadInput): Promise<Pres
   };
 }
 
+async function markAttachmentSoftDeleted(attachmentId: string): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    await tx.attachment.update({ where: { id: attachmentId }, data: { deletedAt: new Date() } });
+    await tx.contractOcrResult.deleteMany({ where: { attachmentId } });
+  });
+}
+
 // 软删除
 export async function softDeleteAttachment(attachmentId: string, userId: string): Promise<void> {
   const att = await prisma.attachment.findUnique({
@@ -364,10 +371,7 @@ export async function softDeleteAttachment(attachmentId: string, userId: string)
   // 走 assertCanManageDeliverables 复用同一份鉴权逻辑
   if (att.isDeliverable) {
     await assertCanManageDeliverables(userId, att.contractId);
-    await prisma.attachment.update({
-      where: { id: attachmentId },
-      data: { deletedAt: new Date() }
-    });
+    await markAttachmentSoftDeleted(attachmentId);
     return;
   }
   // 非交付物附件: 沿用旧规则 — 上传者本人 / 合同 owner / 发票 applicant / 发票所属合同 owner / admin
@@ -401,10 +405,7 @@ export async function softDeleteAttachment(attachmentId: string, userId: string)
       throw new ApiError(ERROR_CODES.FORBIDDEN, "无权删除此附件", 403);
     }
   }
-  await prisma.attachment.update({
-    where: { id: attachmentId },
-    data: { deletedAt: new Date() }
-  });
+  await markAttachmentSoftDeleted(attachmentId);
   // 同步清理合同 attachments JSON 快照,避免详情页/编辑页出现已删除附件
   if (att.contractId && !att.isDeliverable) {
     await removeAttachmentFromContractSnapshot(att.contractId, attachmentId);

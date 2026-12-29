@@ -78,6 +78,9 @@ log "  解析到 $SHORT ($(git log -1 --format='%s' "$RESOLVED"))"
 
 git checkout "$RESOLVED"
 log "git checkout 完成"
+if [ -f scripts/prod/sync-cron.sh ]; then
+  bash scripts/prod/sync-cron.sh || log "WARN: cron 同步未执行 (请确认权限), 需确认 /etc/cron.d/qt-jobs 与当前代码匹配"
+fi
 
 # 仅在依赖变化时 npm ci (跟 deploy.sh 一样的判断)
 NEED_CI=0

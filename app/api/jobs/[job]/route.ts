@@ -13,7 +13,6 @@ import {
   invoiceOverdueJob,
 } from "@/server/jobs/runner";
 import { tickStaleContracts } from "@/server/jobs/stale-contract";
-import { runWeeklyBusinessReport } from "@/server/jobs/weekly-business-report";
 
 const jobEnum = z.enum([
   "run-all",
@@ -39,6 +38,9 @@ export async function POST(
       }
       const { job } = await params;
       const parsed = jobEnum.parse(job);
+      if (parsed === "weekly-business-report") {
+        throw new ApiError(ERROR_CODES.INTERNAL_ERROR, "经营周报推送已停用", 410);
+      }
       const now = new Date();
       const results =
         parsed === "run-all"
@@ -47,12 +49,7 @@ export async function POST(
             ? [await contractExpiringJob(now)]
             : parsed === "invoice-overdue"
               ? [await invoiceOverdueJob(now)]
-              : parsed === "contract-stale-notify"
-                ? [await tickStaleContracts(now)]
-                : parsed === "weekly-business-report"
-                  // 管理后台手动触发 = 手动补跑, force 跳过"仅周一"判断 (entityKey 仍周幂等)
-                  ? [await runWeeklyBusinessReport(now, { force: true })]
-                  : (() => { throw new ApiError(ERROR_CODES.INTERNAL_ERROR, `unknown job: ${parsed}`, 500); })();
+                : [await tickStaleContracts(now)];
       return ok({ at: now.toISOString(), results });
     } catch (e) {
       return err(e);

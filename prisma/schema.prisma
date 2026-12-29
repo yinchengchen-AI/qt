@@ -785,6 +785,7 @@ model Attachment {
   invoiceId              String?
   invoice                Invoice?              @relation("InvoiceAttachments", fields: [invoiceId], references: [id], onDelete: SetNull)
   employeeProfileId      String?
+  ocrResults             ContractOcrResult[]
   employeeProfile        EmployeeProfile?      @relation("EmployeeProfileAttachments", fields: [employeeProfileId], references: [id], onDelete: SetNull)
   // 反向：员工头像 (1:1)
   avatarOfProfile        EmployeeProfile?      @relation("EmployeeProfileAvatar")
@@ -1056,20 +1057,28 @@ model ReconciliationDiscrepancy {
 // 每次 AI 调用一行日志 (含缓存命中与失败), 供 admin/ai-usage 页统计分析。
 // userId 不挂 FK: 调用方始终是登录用户, 但用户硬删不应拖垮用量日志。
 model AiUsageLog {
-  id               String   @id @default(cuid())
-  feature          String
-  userId           String
-  model            String
-  cacheHit         Boolean  @default(false)
-  promptTokens     Int      @default(0)
-  completionTokens Int      @default(0)
+  id                    String    @id @default(cuid())
+  feature               String
+  userId                String
+  model                 String
+  requestedModel        String?
+  cacheHit              Boolean   @default(false)
+  promptTokens          Int       @default(0)
+  completionTokens      Int       @default(0)
+  promptCacheHitTokens  Int       @default(0)
+  promptCacheMissTokens Int       @default(0)
+  reasoningTokens       Int       @default(0)
+  billedPages           Int       @default(0)
+  promptVersion         String?
   /// 按刊例单价估算 (USD), 口径见 ai-client.ts 顶部常量; 失败/缓存命中为 null
-  costEstimate     Decimal? @db.Decimal(10, 6)
-  latencyMs        Int
-  status           String   @default("SUCCESS") // SUCCESS | FAILURE
-  errorMessage     String?
-  requestId        String?
-  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  costEstimate          Decimal?  @db.Decimal(10, 6)
+  latencyMs             Int
+  status                String    @default("SUCCESS") // SUCCESS | FAILURE
+  errorMessage          String?
+  requestId             String?
+  feedback              String? // HELPFUL | INACCURATE
+  feedbackAt            DateTime? @db.Timestamptz(6)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(6)
 
   @@index([feature, createdAt])
   @@index([userId, createdAt])
@@ -1082,12 +1091,66 @@ model AiResponseCache {
   id        String   @id @default(cuid())
   cacheKey  String   @unique
   feature   String
+  model     String?
   response  Json
   hitCount  Int      @default(0)
   expiresAt DateTime @db.Timestamptz(6)
   createdAt DateTime @default(now()) @db.Timestamptz(6)
 
   @@index([feature, expiresAt])
+}
+
+// 合同原件 OCR 全文缓存 (仅完整成功才落库; 软删附件时同步删除)
+model ContractOcrResult {
+  id              String     @id @default(cuid())
+  attachmentId    String
+  attachment      Attachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+  sha256          String
+  textSha256      String
+  mimeType        String
+  purpose         String     @default("text_recognition")
+  pipelineVersion String     @default("ocr-text-v1")
+  pageCount       Int
+  pages           Json // Array<{ page: number; text: string }>, 1-based 页码
+  createdAt       DateTime   @default(now()) @db.Timestamptz(6)
+
+  @@unique([attachmentId, sha256, purpose, pipelineVersion])
+  @@index([textSha256])
+}
+
+// DeepSeek 异步任务 (表单预填与合同研判队列/结果持久化)
+model AiTask {
+  id               String    @id @default(cuid())
+  kind             String // CONTRACT_PREFILL | CONTRACT_REVIEW
+  status           String    @default("PENDING") // PENDING | RUNNING | SUCCEEDED | FAILED
+  stage            String?
+  dedupeKey        String?   @unique // 活动任务非空; 终态与结果同事务置 null
+  inputFingerprint String
+  cacheScope       String
+  requestedById    String
+  entityType       String?
+  entityId         String?
+  attachmentId     String?
+  mode             String? // CREATE | EDIT
+  options          Json?
+  result           Json?
+  outcome          Json?
+  usageLogId       String?
+  errorCode        String?
+  errorMessage     String?
+  attemptCount     Int       @default(0)
+  maxAttempts      Int       @default(2)
+  runAfter         DateTime  @default(now()) @db.Timestamptz(6)
+  leaseUntil       DateTime? @db.Timestamptz(6)
+  startedAt        DateTime? @db.Timestamptz(6)
+  finishedAt       DateTime? @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+
+  @@index([status, runAfter])
+  @@index([leaseUntil])
+  @@index([requestedById, createdAt])
+  @@index([kind, entityType, entityId, inputFingerprint])
 }
 
 // =====================================================

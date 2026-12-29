@@ -283,13 +283,14 @@ describe("daily-linkage-check job", () => {
   it("同日重跑不重复 (entityKey 日去重)", async () => {
     if (!dbReachable) return;
     const countBefore = await prisma.message.count({
-      where: { type: { in: ["LINKAGE_NO_INVOICE", "LINKAGE_INVOICE_PAYMENT_GAP"] }, entityKey: { contains: TAG } }
+      where: { type: "LINKAGE_NO_INVOICE", entityKey: { contains: cNoInvoiceId! } }
     });
     await runDailyLinkageCheck();
     const countAfter = await prisma.message.count({
-      where: { type: { in: ["LINKAGE_NO_INVOICE", "LINKAGE_INVOICE_PAYMENT_GAP"] }, entityKey: { contains: TAG } }
+      where: { type: "LINKAGE_NO_INVOICE", entityKey: { contains: cNoInvoiceId! } }
     });
     expect(countAfter).toBe(countBefore);
+    expect(countBefore).toBeGreaterThanOrEqual(1);
   });
 
   it("不触发场景无消息 (新合同 / 小缺口 / 发票太新 / 小额)", async () => {

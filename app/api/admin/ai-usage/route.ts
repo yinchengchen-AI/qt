@@ -13,6 +13,7 @@ const query = z.object({
   feature: z.string().optional(),
   status: z.enum(["SUCCESS", "FAILURE"]).optional(),
   cacheHit: z.enum(["true", "false"]).optional(),
+  feedback: z.enum(["HELPFUL", "INACCURATE"]).optional(),
   // 姓名/工号模糊匹配
   userKeyword: z.string().trim().min(1).max(50).optional(),
   // 时间范围筛选(对应 `createdAt` 字段)

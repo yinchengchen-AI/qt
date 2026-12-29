@@ -19,6 +19,7 @@ export type AiUsageQuery = {
   feature?: string;
   status?: "SUCCESS" | "FAILURE";
   cacheHit?: boolean;
+  feedback?: "HELPFUL" | "INACCURATE";
   /** 姓名/工号模糊匹配, 解析成 userId 列表后过滤 */
   userKeyword?: string;
   from?: Date;
@@ -32,9 +33,14 @@ export type AiUsageRow = {
   userName: string;
   userEmployeeNo: string;
   model: string;
+  requestedModel: string | null;
   cacheHit: boolean;
   promptTokens: number;
   completionTokens: number;
+  promptCacheHitTokens: number;
+  reasoningTokens: number;
+  billedPages: number;
+  feedback: string | null;
   /** USD, 估算口径 (见 ai-client.ts 单价常量); 缓存命中/失败为 null */
   costEstimate: number | null;
   latencyMs: number;
@@ -55,6 +61,11 @@ export type AiUsageSummary = {
   /** USD 合计 (6 位小数) */
   costEstimate: number;
   avgLatencyMs: number;
+  billedPages: number;
+  promptCacheHitTokens: number;
+  nonCacheSuccessRate: number;
+  helpfulCount: number;
+  inaccurateCount: number;
 };
 
 export type AiUsagePage = {
@@ -73,6 +84,7 @@ export function buildAiUsageWhere(
     ...(p.feature ? { feature: p.feature } : {}),
     ...(p.status ? { status: p.status } : {}),
     ...(p.cacheHit === undefined ? {} : { cacheHit: p.cacheHit }),
+    ...(p.feedback ? { feedback: p.feedback } : {}),
     ...(p.userIds ? { userId: { in: p.userIds } } : {}),
     ...(p.from || p.to
       ? {
@@ -90,9 +102,14 @@ const ROW_SELECT = {
   feature: true,
   userId: true,
   model: true,
+  requestedModel: true,
   cacheHit: true,
   promptTokens: true,
   completionTokens: true,
+  promptCacheHitTokens: true,
+  reasoningTokens: true,
+  billedPages: true,
+  feedback: true,
   costEstimate: true,
   latencyMs: true,
   status: true,
@@ -122,7 +139,7 @@ export async function listAiUsageLogs(user: SessionUser, p: AiUsageQuery): Promi
   }
   const where = buildAiUsageWhere({ ...p, userIds });
 
-  const [list, total, agg, cacheHitCount, failureCount] = await Promise.all([
+  const [list, total, agg, cacheHitCount, failureCount, nonCacheCount, nonCacheSuccessCount, helpfulCount, inaccurateCount] = await Promise.all([
     prisma.aiUsageLog.findMany({
       where,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -133,11 +150,15 @@ export async function listAiUsageLogs(user: SessionUser, p: AiUsageQuery): Promi
     prisma.aiUsageLog.count({ where }),
     prisma.aiUsageLog.aggregate({
       where,
-      _sum: { promptTokens: true, completionTokens: true, costEstimate: true },
+      _sum: { promptTokens: true, completionTokens: true, promptCacheHitTokens: true, billedPages: true, costEstimate: true },
       _avg: { latencyMs: true },
     }),
     prisma.aiUsageLog.count({ where: { ...where, cacheHit: true } }),
     prisma.aiUsageLog.count({ where: { ...where, status: "FAILURE" } }),
+    prisma.aiUsageLog.count({ where: { ...where, cacheHit: false } }),
+    prisma.aiUsageLog.count({ where: { ...where, cacheHit: false, status: "SUCCESS" } }),
+    prisma.aiUsageLog.count({ where: { ...where, feedback: "HELPFUL" } }),
+    prisma.aiUsageLog.count({ where: { ...where, feedback: "INACCURATE" } }),
   ]);
 
   // 行内补用户信息 (系统调用显示"系统")
@@ -179,6 +200,11 @@ export async function listAiUsageLogs(user: SessionUser, p: AiUsageQuery): Promi
       completionTokens: agg._sum.completionTokens ?? 0,
       costEstimate: agg._sum.costEstimate === null ? 0 : Number(agg._sum.costEstimate),
       avgLatencyMs: Math.round(agg._avg.latencyMs ?? 0),
+      billedPages: agg._sum.billedPages ?? 0,
+      promptCacheHitTokens: agg._sum.promptCacheHitTokens ?? 0,
+      nonCacheSuccessRate: nonCacheCount > 0 ? Math.round((nonCacheSuccessCount / nonCacheCount) * 100) : 0,
+      helpfulCount,
+      inaccurateCount,
     },
   };
 }

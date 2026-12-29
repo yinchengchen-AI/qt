@@ -59,6 +59,11 @@ const DEPRECATED_TYPES: ReadonlySet<string> = new Set([
   "CUSTOMER_STATUS_AUTO_REVERTED"
 ]);
 
+// 已停止发送但保留历史分类渲染的类型: 仍显示在原业务分类下, 但订阅设置页不再提供死开关。
+const RETIRED_SUBSCRIPTION_TYPES: ReadonlySet<string> = new Set([
+  "BUSINESS_WEEKLY_REPORT"
+]);
+
 export function categoryOf(type: string): MessageCategory {
   if (DEPRECATED_TYPES.has(type)) return MESSAGE_CATEGORY.UNKNOWN;
   return MAPPING[type] ?? MESSAGE_CATEGORY.UNKNOWN;
@@ -69,7 +74,7 @@ export const ALL_MESSAGE_TYPES: readonly string[] = MESSAGE_TYPE;
 
 /** 排除已下线类型，给订阅设置页展示 */
 export const SUBSCRIBABLE_MESSAGE_TYPES: readonly string[] = MESSAGE_TYPE.filter(
-  (t) => !DEPRECATED_TYPES.has(t)
+  (t) => !DEPRECATED_TYPES.has(t) && !RETIRED_SUBSCRIPTION_TYPES.has(t)
 );
 
 /** 判断一个 type 是否允许在订阅设置里出现（用户能开关） */

@@ -1,0 +1,19 @@
+-- DeepSeek 场景化模型档案 / OCR 按页计费 / 缓存 token 拆分 / 用户反馈
+-- 只新增可空列或带默认值列, 不改历史数据语义。
+
+BEGIN;
+
+ALTER TABLE "AiUsageLog"
+  ADD COLUMN IF NOT EXISTS "requestedModel" TEXT,
+  ADD COLUMN IF NOT EXISTS "promptCacheHitTokens" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "promptCacheMissTokens" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "reasoningTokens" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "billedPages" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "promptVersion" TEXT,
+  ADD COLUMN IF NOT EXISTS "feedback" TEXT,
+  ADD COLUMN IF NOT EXISTS "feedbackAt" TIMESTAMPTZ(6);
+
+ALTER TABLE "AiResponseCache"
+  ADD COLUMN IF NOT EXISTS "model" TEXT;
+
+COMMIT;

@@ -7,9 +7,12 @@
 // 跑法: npm run dev:setup 起来后, npm run test:e2e -- 08-contract-edit-permission
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { loginCookiesOnce } from "./_auth";
+import { prisma } from "@/server/db/prisma";
 
 const stamp = Date.now();
 const contractNo = `E2E-EDIT-PERM-${stamp}`;
+let createdCustomerId = "";
+const createdContractIds: string[] = [];
 
 async function ensureLoggedIn(page: Page, employeeNo: string) {
   const cookies = await loginCookiesOnce(page.context().browser()!, employeeNo);
@@ -24,19 +27,31 @@ async function getSessionCookie(page: Page): Promise<string> {
 }
 
 async function createAndPublishContract(request: APIRequestContext, adminCookie: string) {
-  const customersRes = await request.get("/api/customers?page=1&pageSize=1", {
-    headers: { cookie: adminCookie }
+  const meRes = await request.get("/api/auth/me", { headers: { cookie: adminCookie } });
+  const meJson = await meRes.json();
+  const adminId = meJson?.data?.user?.id ?? meJson?.data?.id;
+  expect(adminId, "应能取得 admin id").toBeTruthy();
+  const custRes = await request.post("/api/customers", {
+    headers: { cookie: adminCookie, "content-type": "application/json" },
+    data: {
+      name: `E2E编辑权限测试客户-${stamp}`,
+      customerType: "ENTERPRISE",
+      province: "浙江省",
+      city: "杭州市",
+      contactPhone: "13800009999"
+    }
   });
-  expect(customersRes.status(), "list customers").toBe(200);
-  const customersJson = await customersRes.json();
-  const customer = customersJson?.data?.list?.[0] ?? customersJson?.data?.items?.[0] ?? null;
-  expect(customer, "应能找到 seed 客户").toBeTruthy();
+  const custJson = await custRes.json();
+  expect(custJson.code, `POST /api/customers: ${JSON.stringify(custJson)}`).toBe(0);
+  const customerId = (custJson.data?.id ?? custJson.data?.customer?.id) as string;
+  createdCustomerId = customerId;
 
   const contractRes = await request.post("/api/contracts", {
     headers: { cookie: adminCookie, "content-type": "application/json" },
     data: {
       contractNo,
-      customerId: customer.id,
+      customerId,
+      ownerUserId: adminId,
       title: `E2E编辑权限测试合同-${stamp}`,
       serviceType: "OTHER",
       signDate: "2026-06-01T00:00:00.000Z",
@@ -51,6 +66,7 @@ async function createAndPublishContract(request: APIRequestContext, adminCookie:
   const contractJson = await contractRes.json();
   expect(contractJson.code, `POST /api/contracts body: ${JSON.stringify(contractJson)}`).toBe(0);
   const contractId = contractJson.data.id as string;
+  createdContractIds.push(contractId);
 
   const publishRes = await request.post(`/api/contracts/${contractId}/publish`, {
     headers: { cookie: adminCookie }
@@ -63,6 +79,17 @@ async function createAndPublishContract(request: APIRequestContext, adminCookie:
 
 test.describe.serial("08 - 合同编辑权限", () => {
   let testContractId = "";
+
+  test.afterAll(async () => {
+    const ids = Array.from(new Set([...createdContractIds, ...(testContractId ? [testContractId] : [])]));
+    if (ids.length) {
+      await prisma.operationLog.deleteMany({ where: { entity: "Contract", entityId: { in: ids } } }).catch(() => {});
+      await prisma.contractReviewLog.deleteMany({ where: { contractId: { in: ids } } }).catch(() => {});
+      await prisma.contract.deleteMany({ where: { id: { in: ids } } });
+    }
+    if (createdCustomerId) await prisma.customer.deleteMany({ where: { id: createdCustomerId } });
+    await prisma.$disconnect();
+  });
 
   test("08.0 admin 创建并发布合同", async ({ page, request }) => {
     await ensureLoggedIn(page, "admin");

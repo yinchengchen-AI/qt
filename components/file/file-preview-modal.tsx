@@ -64,9 +64,10 @@ function parseCsv(input: string, maxRows = 200, maxCellChars = 200): { headers: 
 export function FilePreviewModal(props: {
   attachment: PreviewableAttachment | null;
   onClose: () => void;
+  page?: number;
 }) {
   const { message } = AntdApp.useApp();
-  const { attachment, onClose } = props;
+  const { attachment, onClose, page } = props;
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [text, setText] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -217,9 +218,14 @@ export function FilePreviewModal(props: {
       )}
 
       {/* PDF */}
+      {blobUrl && !loading && !err && previewKind === "pdf" && page && page > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <Tag color="blue">第 {page} 页</Tag>
+        </div>
+      )}
       {blobUrl && !loading && !err && previewKind === "pdf" && (
         <iframe
-          src={blobUrl}
+          src={page && page > 0 ? `${blobUrl}#page=${page}` : blobUrl}
           title={attachment?.name}
           style={{ width: "100%", height: "70vh", border: "1px solid #f0f0f0" }}
         />

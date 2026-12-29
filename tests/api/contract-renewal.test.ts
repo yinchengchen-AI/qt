@@ -147,7 +147,7 @@ describe("isoWeekKey", () => {
 });
 
 describe("contract-renewal-remind job", () => {
-  it("到期超 30 天未续签 → 提醒 owner+admin; < 30 天不提醒; 已续签绝对 0 条", async () => {
+  it("到期超 30 天未续签 → 仅提醒 owner (不广播给全部 admin); < 30 天不提醒; 已续签绝对 0 条", async () => {
     if (!dbReachable) return;
     const r = await runContractRenewalRemind();
     expect(r.scanned).toBeGreaterThan(0);
@@ -155,9 +155,11 @@ describe("contract-renewal-remind job", () => {
       where: { type: "CONTRACT_RENEWAL_REMIND", entityKey: { contains: cOldId! } }
     });
     expect(msgs.length).toBeGreaterThan(0);
-    expect(msgs.some((m) => m.receiverUserId === salesId)).toBe(true);
+    expect(msgs.length).toBe(1);
+    expect(msgs.every((m) => m.receiverUserId === salesId)).toBe(true);
     expect(msgs[0]!.title).toContain("仍未续签");
-    expect(msgs[0]!.entityKey).toContain(isoWeekKey(new Date()));
+    expect(msgs[0]!.entityKey).not.toContain(isoWeekKey(new Date()));
+    expect(msgs[0]!.entityKey).toContain(":END_");
 
     const recent = await prisma.message.findMany({
       where: { type: "CONTRACT_RENEWAL_REMIND", entityKey: { contains: cRecentId! } }
@@ -171,7 +173,7 @@ describe("contract-renewal-remind job", () => {
     expect(renewed.length).toBe(0);
   });
 
-  it("同周重跑不重复 (entityKey 周去重)", async () => {
+  it("14 天冷却期内立即重跑不重复; 超过 14 天冷却后才重发", async () => {
     if (!dbReachable) return;
     const before = await prisma.message.count({
       where: { type: "CONTRACT_RENEWAL_REMIND", entityKey: { contains: cOldId! } }
@@ -181,6 +183,24 @@ describe("contract-renewal-remind job", () => {
       where: { type: "CONTRACT_RENEWAL_REMIND", entityKey: { contains: cOldId! } }
     });
     expect(after).toBe(before);
+    await runContractRenewalRemind(new Date(Date.now() + 15 * DAY_MS));
+    const afterCooldown = await prisma.message.count({
+      where: { type: "CONTRACT_RENEWAL_REMIND", entityKey: { contains: cOldId! } }
+    });
+    expect(afterCooldown).toBeGreaterThan(after);
+  });
+
+  it("人工修改 endDate 改变指纹时冷却期内也可触发一次", async () => {
+    if (!dbReachable || !cOldId) return;
+    const before = await prisma.message.count({
+      where: { type: "CONTRACT_RENEWAL_REMIND", entityKey: { contains: cOldId } }
+    });
+    await prisma.contract.update({ where: { id: cOldId }, data: { endDate: new Date(Date.now() - 45 * DAY_MS) } });
+    await runContractRenewalRemind();
+    const after = await prisma.message.count({
+      where: { type: "CONTRACT_RENEWAL_REMIND", entityKey: { contains: cOldId } }
+    });
+    expect(after).toBeGreaterThan(before);
   });
 });
 

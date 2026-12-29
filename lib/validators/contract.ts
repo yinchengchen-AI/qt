@@ -2,6 +2,12 @@ import { z } from "zod";
 import { CONTRACT_PAYMENT_METHOD } from "@/lib/types/enums";
 import { attachmentUrlSchema, taxRateSchema } from "@/lib/validators/_shared";
 
+export const PREFILL_FIELD_NAMES = [
+  "customerId", "contractNo", "title", "serviceType", "signDate", "startDate",
+  "endDate", "totalAmount", "taxRate", "paymentMethod", "remark"
+] as const;
+export type PrefillFieldName = (typeof PREFILL_FIELD_NAMES)[number];
+
 const isoDate = z.iso.datetime();
 
 const attachment = z.object({
@@ -55,6 +61,9 @@ export const contractCreateSchema = z.object({
       })
     )
     .optional(),
+  // AI 预填追踪字段: service 显式剥离, 只用于回写 AiTask.outcome, 不落 Contract 表
+  aiProposalTaskId: z.string().min(1).max(64).optional(),
+  aiAppliedFields: z.array(z.enum(PREFILL_FIELD_NAMES)).max(11).optional(),
   // 合同结构化交付物 (deliverables JSON) 已下线; 实际交付文件走 Attachment.isDeliverable=true
   attachments: z.array(attachment).default([])
 });

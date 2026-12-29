@@ -20,9 +20,14 @@ type Row = {
   userName: string;
   userEmployeeNo: string;
   model: string;
+  requestedModel: string | null;
   cacheHit: boolean;
   promptTokens: number;
   completionTokens: number;
+  promptCacheHitTokens: number;
+  reasoningTokens: number;
+  billedPages: number;
+  feedback: string | null;
   costEstimate: number | null;
   latencyMs: number;
   status: "SUCCESS" | "FAILURE";
@@ -40,6 +45,11 @@ type Summary = {
   completionTokens: number;
   costEstimate: number;
   avgLatencyMs: number;
+  billedPages: number;
+  promptCacheHitTokens: number;
+  nonCacheSuccessRate: number;
+  helpfulCount: number;
+  inaccurateCount: number;
 };
 
 const EMPTY_SUMMARY: Summary = {
@@ -51,12 +61,20 @@ const EMPTY_SUMMARY: Summary = {
   completionTokens: 0,
   costEstimate: 0,
   avgLatencyMs: 0,
+  billedPages: 0,
+  promptCacheHitTokens: 0,
+  nonCacheSuccessRate: 0,
+  helpfulCount: 0,
+  inaccurateCount: 0,
 };
 
 // feature 列的可读名; 新 feature 接入 ai-client 时同步补一行
 const FEATURE_LABELS: Record<string, string> = {
-  CONTRACT_RISK_ANALYSIS: "合同风险分析",
+  CONTRACT_RISK_ANALYSIS: "合同风险分析（旧）",
   BUSINESS_REPORT: "经营解读",
+  CONTRACT_OCR: "合同 OCR 识别",
+  CONTRACT_EXTRACT: "合同要素提取",
+  CONTRACT_REVIEW: "合同深度研判",
 };
 const FEATURE_OPTIONS = Object.entries(FEATURE_LABELS).map(([value, label]) => ({ value, label }));
 
@@ -93,6 +111,7 @@ function buildQuery(values: Record<string, unknown>, page: number, pageSize: num
   if (values.cacheHit !== undefined && values.cacheHit !== null && values.cacheHit !== "") {
     qs.set("cacheHit", String(values.cacheHit));
   }
+  if (values.feedback) qs.set("feedback", String(values.feedback));
   if (values.userKeyword) qs.set("userKeyword", String(values.userKeyword));
   const range = Array.isArray(values.createdAtRange) ? (values.createdAtRange as unknown[]) : [];
   const from = toIso(range[0]);
@@ -199,7 +218,9 @@ export default function AiUsagePage() {
         width: 130,
         hideInSearch: true,
         render: (_, r) => (
-          <span style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 }}>{r.model}</span>
+          <span style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 }}>
+            {r.requestedModel && r.requestedModel !== r.model ? `${r.requestedModel} → ${r.model}` : r.model}
+          </span>
         ),
       },
       {
@@ -208,12 +229,27 @@ export default function AiUsagePage() {
         width: 150,
         hideInSearch: true,
         render: (_, r) => (
-          <Tooltip title={`输入 ${r.promptTokens} / 输出 ${r.completionTokens}`}>
+          <Tooltip title={`输入 ${r.promptTokens}（缓存命中 ${r.promptCacheHitTokens}） / 输出 ${r.completionTokens}${r.reasoningTokens ? `（含推理 ${r.reasoningTokens}）` : ""}`}>
             <span style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 }}>
               {r.promptTokens} / {r.completionTokens}
             </span>
           </Tooltip>
         ),
+      },
+      {
+        title: "识别页数",
+        dataIndex: "billedPages",
+        width: 90,
+        hideInSearch: true,
+        render: (_, r) => r.billedPages > 0 ? r.billedPages : <span style={{ color: "var(--qt-text-disabled)" }}>—</span>,
+      },
+      {
+        title: "用户反馈",
+        dataIndex: "feedback",
+        width: 100,
+        valueType: "select",
+        fieldProps: { allowClear: true, options: [{ value: "HELPFUL", label: "有帮助" }, { value: "INACCURATE", label: "不准确" }] },
+        render: (_, r) => r.feedback === "HELPFUL" ? <Tag color="success" style={{ margin: 0 }}>有帮助</Tag> : r.feedback === "INACCURATE" ? <Tag color="warning" style={{ margin: 0 }}>不准确</Tag> : "—",
       },
       {
         title: "估算成本",
@@ -251,30 +287,35 @@ export default function AiUsagePage() {
     <Page>
       <PageHeader
         title="AI 用量"
-        subtitle="每次 AI 调用 (含缓存命中与失败) 一行日志;汇总卡与当前过滤条件同口径;成本为按刊例单价估算 (USD),非账单依据。"
+        subtitle="每次模型/OCR 调用 (含缓存命中与失败) 一行日志;汇总卡与当前过滤条件同口径;成本按高峰价与实际缓存命中保守估算,OCR 按页计费 (USD),非账单依据。"
       />
       <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
-        <Col xs={12} sm={8} md={4}>
+        <Col xs={12} sm={12} md={6}>
           <Card size="small">
             <Statistic title="总调用" value={summary.totalCalls} />
           </Card>
         </Col>
-        <Col xs={12} sm={8} md={4}>
+        <Col xs={12} sm={12} md={6}>
           <Card size="small">
             <Statistic title="缓存命中率" value={summary.cacheHitRate} suffix="%" />
           </Card>
         </Col>
-        <Col xs={12} sm={8} md={4}>
+        <Col xs={12} sm={12} md={6}>
           <Card size="small">
             <Statistic title="输入 Tokens" value={summary.promptTokens} />
           </Card>
         </Col>
-        <Col xs={12} sm={8} md={4}>
+        <Col xs={12} sm={12} md={6}>
           <Card size="small">
             <Statistic title="输出 Tokens" value={summary.completionTokens} />
           </Card>
         </Col>
-        <Col xs={12} sm={8} md={4}>
+        <Col xs={12} sm={12} md={6}>
+          <Card size="small">
+            <Statistic title="OCR 识别页数" value={summary.billedPages} />
+          </Card>
+        </Col>
+        <Col xs={12} sm={12} md={6}>
           <Card size="small">
             <Statistic
               title="估算成本 (USD)"
@@ -284,7 +325,13 @@ export default function AiUsagePage() {
             />
           </Card>
         </Col>
-        <Col xs={12} sm={8} md={4}>
+        <Col xs={12} sm={12} md={6}>
+          <Card size="small">
+            <Statistic title="单次调用成功率" value={summary.nonCacheSuccessRate} suffix="%" />
+            <div style={{ fontSize: 12, color: "var(--qt-text-faint)" }}>反馈：有帮助 {summary.helpfulCount} / 不准确 {summary.inaccurateCount}</div>
+          </Card>
+        </Col>
+        <Col xs={12} sm={12} md={6}>
           <Card size="small">
             <Statistic title="失败 / 平均耗时" value={summary.failureCount} suffix={`/ ${summary.avgLatencyMs} ms`} />
           </Card>

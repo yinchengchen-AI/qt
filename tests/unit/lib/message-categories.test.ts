@@ -61,8 +61,9 @@ describe("categoryOf", () => {
 describe("isSubscribable / SUBSCRIBABLE_MESSAGE_TYPES", () => {
   it("排除已下线类型", () => {
     expect(isSubscribable("CONTRACT_EXPIRING")).toBe(true);
-    // 经营周报可订阅/退订 (出现在偏好设置页)
-    expect(isSubscribable("BUSINESS_WEEKLY_REPORT")).toBe(true);
+    // 经营周报已停发: 历史消息仍归财务分类渲染, 但订阅设置不再展示死开关
+    expect(isSubscribable("BUSINESS_WEEKLY_REPORT")).toBe(false);
+    expect(categoryOf("BUSINESS_WEEKLY_REPORT")).toBe(MESSAGE_CATEGORY.FINANCE);
     expect(isSubscribable("CUSTOMER_STATUS_SUGGEST")).toBe(false);
     expect(isSubscribable("CUSTOMER_STATUS_AUTO_APPLIED")).toBe(false);
     expect(isSubscribable("CUSTOMER_STATUS_AUTO_REVERTED")).toBe(false);

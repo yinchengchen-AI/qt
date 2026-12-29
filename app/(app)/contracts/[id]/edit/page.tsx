@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ProForm,
   ProFormText,
@@ -8,7 +8,9 @@ import {
   ProFormSelect,
   ProFormDatePicker
 } from "@ant-design/pro-components";
-import { App as AntdApp, Space, Typography } from "antd";
+import { App as AntdApp, Button, Space, Tooltip, Typography } from "antd";
+import { FileSearchOutlined } from "@ant-design/icons";
+import dayjs from "dayjs";
 import { StatusTag } from "@/components/ui/status-tag";
 import { useSession } from "next-auth/react";
 import { useParams, useRouter } from "next/navigation";
@@ -25,6 +27,10 @@ import { FormPageSkeleton } from "@/components/ui/form-page-skeleton";
 import { proCustomRequest } from "@/lib/client/upload-client";
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
 import { AttachmentList, type AttachmentItem } from "@/components/file/attachment-list";
+import type { PrefillFieldName } from "@/lib/validators/contract";
+import { ContractPrefillModal, toPrefillAttachmentOptions, type PrefillAttachmentOption } from "@/app/(app)/contracts/_components/contract-prefill-modal";
+import { getAiJson } from "@/lib/client/ai-task-poll";
+import type { AiCapabilities } from "@/server/services/ai/orchestrator";
 
 const { Text } = Typography;
 
@@ -52,7 +58,7 @@ export default function EditContractPage() {
   const signerName = useUserName((data as { signerId?: string } | undefined)?.signerId);
   const serviceType = useDict("SERVICE_TYPE");
   const serviceTypeOptions = useMemo(() => groupDictByLegacy(serviceType), [serviceType]);
-  const { tryAutoFill, syncFromInitial } = useContractTitleAutofill({
+  const { tryAutoFill, syncFromInitial, setAutoFilledBaseline } = useContractTitleAutofill({
     formRef,
     serviceType,
     customerName: (() => {
@@ -60,6 +66,20 @@ export default function EditContractPage() {
               return typeof raw === "string" ? raw : "";
             })()
   });
+  const roleCode = (session?.user as { roleCode?: string } | undefined)?.roleCode;
+  const isAdmin = roleCode === "ADMIN";
+  const me = (session?.user as { id?: string } | undefined)?.id;
+  const [prefillOpen, setPrefillOpen] = useState(false);
+  const [prefillEnabled, setPrefillEnabled] = useState(false);
+  const [newAttachments, setNewAttachments] = useState<PrefillAttachmentOption[]>([]);
+  const [appliedAi, setAppliedAi] = useState<{ taskId: string; appliedFields: PrefillFieldName[] } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    getAiJson<AiCapabilities>("/api/ai/capabilities")
+      .then((cap) => { if (!cancelled) setPrefillEnabled(cap.configured && cap.enabled.prefill); })
+      .catch(() => { if (!cancelled) setPrefillEnabled(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   if (isLoading || !data) {
     return (
@@ -73,9 +93,6 @@ export default function EditContractPage() {
   // 状态机门控: 新模型下, 非 admin 仅 DRAFT 可编辑;
   // admin 任意态都能打开编辑页 (跟后端 service 同步).
   // 业务/财务/行政角色在 ACTIVE/CLOSED 状态下打开会提示不可编辑.
-  const roleCode = (session?.user as { roleCode?: string } | undefined)?.roleCode;
-  const isAdmin = roleCode === "ADMIN";
-  const me = (session?.user as { id?: string } | undefined)?.id;
   // 直接访问兜底: 非 admin 打开他人合同编辑页 → 无权限 (与后端 assertRecordWritable 同口径)
   if (!isAdmin && data.ownerUserId !== me) {
     return (
@@ -113,12 +130,22 @@ export default function EditContractPage() {
         back={goBack}
         title="编辑合同"
         subtitle="客户与创建人不可修改;合同编号、服务起止期可改;止期必须晚于起期,否则无法保存"
+        actions={(
+          <Tooltip title={prefillEnabled ? "从合同原件提取建议值，逐项勾选后再覆盖表单" : "AI 服务未配置或预填功能未开启"}>
+            <Button icon={<FileSearchOutlined />} disabled={!prefillEnabled} onClick={() => setPrefillOpen(true)}>
+              从附件识别预填
+            </Button>
+          </Tooltip>
+        )}
       />
       <FormCard headerHint="客户一旦签约不可更换，如需更换请新建合同后再迁移数据">
         <ProForm
           submitter={false}
           formRef={formRef}
           layout="vertical"
+          onValuesChange={(changed) => {
+            if (changed && typeof changed === "object" && "attachments" in changed) setNewAttachments(toPrefillAttachmentOptions(changed.attachments));
+          }}
           initialValues={{
             contractNo: data.contractNo,
             title: data.title,
@@ -155,6 +182,10 @@ export default function EditContractPage() {
             if (!isAdmin) {
               delete (payload as Record<string, unknown>).ownerUserId;
               delete (payload as Record<string, unknown>).signerId;
+            }
+            if (appliedAi) {
+              (payload as Record<string, unknown>).aiProposalTaskId = appliedAi.taskId;
+              (payload as Record<string, unknown>).aiAppliedFields = appliedAi.appliedFields;
             }
             const res = await fetch(`/api/contracts/${id}`, {
               method: "PATCH",
@@ -380,6 +411,33 @@ export default function EditContractPage() {
           />
         </ProForm>
       </FormCard>
+      <ContractPrefillModal
+        open={prefillOpen}
+        onClose={() => setPrefillOpen(false)}
+        mode="EDIT"
+        contractId={id}
+        attachments={[...toPrefillAttachmentOptions(data.attachments), ...newAttachments]}
+        getCurrentValues={() => formRef.current?.getFieldsValue?.() ?? {}}
+        getCurrentDisplay={(name) => {
+          const raw = (formRef.current?.getFieldValue?.(name) ?? undefined) as unknown;
+          if (name === "serviceType") return serviceType.find((d) => d.code === raw)?.label ?? (raw ? String(raw) : "");
+          if (name === "paymentMethod") return PAYMENT_METHOD_OPTIONS.find((o) => o.value === raw)?.label ?? (raw ? String(raw) : "");
+          if (name === "taxRate" && raw !== undefined && raw !== null) return `${Math.round(Number(raw) * 100)}%`;
+          if ((name === "signDate" || name === "startDate" || name === "endDate") && raw) return dayjs(raw as string).isValid() ? dayjs(raw as string).format("YYYY-MM-DD") : "";
+          if (name === "totalAmount" && raw !== undefined && raw !== null && raw !== "") return `¥${Number(raw).toFixed(2)}`;
+          return raw === undefined || raw === null ? "" : String(raw);
+        }}
+        isFieldTouched={(name) => {
+          const form = formRef.current;
+          return typeof form?.isFieldTouched === "function" ? Boolean(form.isFieldTouched(name)) : false;
+        }}
+        onApply={(res) => {
+          formRef.current?.setFieldsValue(res.values);
+          if (typeof res.values.title === "string") setAutoFilledBaseline("");
+          setAppliedAi({ taskId: res.taskId, appliedFields: res.appliedFields });
+          message.success(`已应用 ${res.appliedFields.length} 个预填字段，请核对后保存`);
+        }}
+      />
     </Page>
   );
 }

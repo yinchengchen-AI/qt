@@ -286,7 +286,7 @@ export function GlobalSearch({ block }: { block?: boolean }) {
             label: (
               <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 2px", borderBottom: `1px dashed ${token.colorSplit}` }}>
                 <SearchOutlined style={{ fontSize: 12, color: token.colorPrimary }} />
-                <Text type="secondary" style={{ fontSize: 12 }}>智能筛选: {parts.join(" · ")}</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>已识别条件（下拉预览各类前 5 条）: {parts.join(" · ")}</Text>
               </div>
             )
           };

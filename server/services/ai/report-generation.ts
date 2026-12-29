@@ -1,9 +1,13 @@
 import { z } from "zod";
-import { ApiError } from "@/server/http/api";
-import { env } from "@/server/config/env";
+import { Prisma } from "@prisma/client";
 import type { AnalysisReport } from "@/lib/types/business-report";
-import { ERROR_CODES } from "@/lib/types/errors";
+import { businessIsoDate } from "@/lib/shared/business-date";
 import { AI_FEATURE, callAiChat } from "@/server/services/ai/client";
+import {
+  factCatalogForPrompt,
+  renderFactTemplate,
+  type FactMap
+} from "@/server/services/ai/grounding";
 import type { BusinessReportData } from "@/server/services/statistics/business-report-data";
 
 export type GenerateReportOptions = {
@@ -12,80 +16,171 @@ export type GenerateReportOptions = {
   force?: boolean;
 };
 
-const REPORT_SCHEMA = z.object({
-  summary: z.string().trim().min(1).max(500),
-  keyFindings: z.array(z.string().trim().min(1).max(200)).min(1).max(4),
-  recommendations: z.array(z.string().trim().min(1).max(200)).min(1).max(3)
-});
+const REPORT_TEMPLATE_SCHEMA = z.object({
+  summary: z.string().trim().min(1).max(1000),
+  keyFindings: z.array(z.string().trim().min(1).max(500)).min(1).max(4),
+  recommendations: z.array(z.string().trim().min(1).max(500)).min(1).max(3)
+}).strict();
 
-const SYSTEM_PROMPT = [
-  "你是企业经营分析助手。只能根据给定 JSON 指标输出经营解读。",
-  "输出严格 JSON: {\"summary\": string, \"keyFindings\": string[], \"recommendations\": string[]}",
-  "summary 一段不超过 300 字; keyFindings 1-4 条; recommendations 1-3 条。",
-  "只做定性解释,不计算新指标,不添加编号,不编造客户、员工、事件或原因。",
-  "所有数字必须原样使用输入中的数字和单位;数据不足时明确说明,不作预测。"
-].join("\n");
+function decimalText(value: unknown): string {
+  return new Prisma.Decimal(value === undefined || value === null ? "0" : value.toString()).toFixed(2);
+}
 
-function localIsoDate(value?: Date): string | null {
-  if (!value) return null;
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, "0");
-  const day = String(value.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+function cny(value: unknown): string {
+  const d = new Prisma.Decimal(value === undefined || value === null ? "0" : value.toString()).toDecimalPlaces(2);
+  const neg = d.isNegative() && !d.isZero();
+  const [intPart = "0", decPart = "00"] = d.abs().toFixed(2).split(".");
+  return `${neg ? "-" : ""}¥${intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${decPart}`;
+}
+
+function numText(value: unknown): string {
+  const n = Number(value);
+  return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : "0";
+}
+
+function pctText(value: unknown): string {
+  return `${numText(value)}%`;
+}
+
+function signedPctText(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "上年无有效基数";
+  return `${value > 0 ? "+" : ""}${numText(value)}%`;
+}
+
+export function buildBusinessFactMap(data: BusinessReportData): FactMap {
+  const o = data.overview;
+  const a = data.aging;
+  let facts: FactMap = {
+    CONTRACT_AMOUNT: { label: "区间合同额", valueText: cny(o.contractAmount) },
+    CONTRACT_COUNT: { label: "区间新签合同数", valueText: `${Math.round(o.contractCount)} 份` },
+    INVOICE_AMOUNT: { label: "区间已开票金额", valueText: cny(o.invoiceAmount) },
+    INVOICE_COUNT: { label: "区间开票张数", valueText: `${Math.round(o.invoiceCount)} 张` },
+    PAYMENT_AMOUNT: { label: "区间已回款金额", valueText: cny(o.paymentAmount) },
+    PAYMENT_COUNT: { label: "区间回款笔数", valueText: `${Math.round(o.paymentCount)} 笔` },
+    UNPAID_AMOUNT: { label: "区间未回款金额", valueText: cny(o.unpaidAmount) },
+    INVOICE_RATE: { label: "区间开票率", valueText: pctText(o.invoiceRate) },
+    PAYMENT_RATE: { label: "区间回款率", valueText: pctText(o.paymentRate) },
+    RECEIVABLE_TOTAL: { label: "期末应收余额", valueText: cny(a.totalReceivable) },
+    AGING_0_30: { label: "0-30 天应收", valueText: cny(a.buckets["0-30"]) },
+    AGING_31_60: { label: "31-60 天应收", valueText: cny(a.buckets["31-60"]) },
+    AGING_61_90: { label: "61-90 天应收", valueText: cny(a.buckets["61-90"]) },
+    AGING_90_PLUS: { label: "90+ 天应收", valueText: cny(a.buckets["90+"]) },
+    OVER90_AMOUNT: { label: "90 天以上应收", valueText: cny(a.over90Amount) },
+    OVER90_RATIO: { label: "90 天以上应收占比", valueText: pctText(a.over90Ratio) },
+    DQ_EXCLUDED_AMOUNT: { label: "数据质量隔离金额", valueText: cny(a.dataQualityExcludedAmount) },
+    DQ_EXCLUDED_COUNT: { label: "数据质量隔离发票数", valueText: `${Math.round(a.dataQualityExcludedInvoiceCount)} 张` }
+  };
+
+  (data.series ?? []).slice(-12).forEach((row, index) => {
+    const n = index + 1;
+    facts[`SERIES_${n}_MONTH`] = { label: `第 ${n} 个趋势月份`, valueText: row.month };
+    facts[`SERIES_${n}_CONTRACT`] = { label: `${row.month} 合同额`, valueText: cny(row.contractAmount) };
+    facts[`SERIES_${n}_INVOICE`] = { label: `${row.month} 开票额`, valueText: cny(row.invoiceAmount) };
+    facts[`SERIES_${n}_PAYMENT`] = { label: `${row.month} 回款额`, valueText: cny(row.paymentAmount) };
+  });
+
+  if (data.annual) {
+    const an = data.annual;
+    facts = {
+      ...facts,
+      ANNUAL_LABEL: { label: "年度口径", valueText: an.isCurrentYear ? `${an.year} 年截至当前` : `${an.year} 年完整年度` },
+      YOY_CONTRACT_AMOUNT: { label: "合同额同比", valueText: signedPctText(an.yoy.contractAmount) },
+      YOY_INVOICE_AMOUNT: { label: "开票额同比", valueText: signedPctText(an.yoy.invoiceAmount) },
+      YOY_PAYMENT_AMOUNT: { label: "回款额同比", valueText: signedPctText(an.yoy.paymentAmount) },
+      YOY_CONTRACT_COUNT: { label: "合同数同比", valueText: signedPctText(an.yoy.contractCount) },
+      NEW_CUSTOMER_COUNT: { label: "年度新增客户", valueText: `${Math.round(an.customerStats.newCount)} 个` },
+      PREV_NEW_CUSTOMER_COUNT: { label: "上年同期新增客户", valueText: `${Math.round(an.customerStats.previousNewCount)} 个` },
+      ACTIVE_CUSTOMER_COUNT: { label: "年度成交客户", valueText: `${Math.round(an.customerStats.activeCount)} 个` },
+      TOP5_CONCENTRATION: { label: "Top5客户集中度", valueText: pctText(an.customerStats.top5Concentration) },
+      RENEWAL_COUNT: { label: "续签合同数", valueText: `${Math.round(an.contractStats.renewalCount)} 份` },
+      RENEWAL_AMOUNT: { label: "续签合同金额", valueText: cny(an.contractStats.renewalAmount) }
+    };
+  }
+  return facts;
 }
 
 export function buildBusinessReportPayload(data: BusinessReportData): Record<string, unknown> {
+  const facts = buildBusinessFactMap(data);
   return {
-    统计区间: { 开始: localIsoDate(data.range.from), 结束: localIsoDate(data.range.to) },
-    业绩总览: data.overview,
-    应收账龄: data.aging,
-    月度趋势: data.series ?? [],
-    ...(data.annual ? {
-      年度对比: {
-        年份: data.annual.year,
-        是否当年截至当前: data.annual.isCurrentYear,
-        上年业绩总览: data.annual.previousOverview,
-        同比增长率: data.annual.yoy,
-        客户指标: {
-          新增客户: data.annual.customerStats.newCount,
-          上年新增客户: data.annual.customerStats.previousNewCount,
-          成交客户: data.annual.customerStats.activeCount,
-          Top5客户集中度: data.annual.customerStats.top5Concentration
-        },
-        合同与续签: {
-          新签合同数: data.annual.contractStats.newCount,
-          续签合同数: data.annual.contractStats.renewalCount,
-          续签金额: data.annual.contractStats.renewalAmount,
-          服务类型: data.annual.contractStats.byServiceType.map((row) => ({
-            服务类型: row.label,
-            合同数: row.contractCount,
-            合同额: row.contractAmount
-          }))
-        }
-      }
-    } : {})
+    统计区间: {
+      开始: data.range.from ? businessIsoDate(data.range.from) : null,
+      结束: data.range.to ? businessIsoDate(data.range.to) : null
+    },
+    可用事实目录: factCatalogForPrompt(facts)
   };
 }
 
-function extractNumbers(value: unknown): Set<string> {
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  return new Set(text.replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []);
-}
-
+/**
+ * 解析并渲染模型模板。数字/金额/日期必须来自 {{fact:KEY}}，不存在“白名单里见过就能乱用”的漏洞。
+ */
 export function parseAiReport(
   text: string,
   data: BusinessReportData
-): Pick<AnalysisReport, "summary" | "keyFindings" | "recommendations"> {
-  const cleaned = text.replace(/```(?:json)?/g, "").trim();
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("AI 输出不含 JSON 对象");
-  const parsed = REPORT_SCHEMA.parse(JSON.parse(cleaned.slice(start, end + 1)));
-  const allowed = extractNumbers(buildBusinessReportPayload(data));
-  for (const value of extractNumbers(JSON.stringify(parsed))) {
-    if (!allowed.has(value)) throw new Error(`AI 输出包含输入之外数字: ${value}`);
-  }
-  return parsed;
+): Pick<AnalysisReport, "summary" | "keyFindings" | "recommendations" | "evidenceFacts"> {
+  const parsed = REPORT_TEMPLATE_SCHEMA.parse(JSON.parse(text.trim()));
+  const facts = buildBusinessFactMap(data);
+  const summary = renderFactTemplate(parsed.summary, facts, { minLength: 8, maxLength: 500 });
+  const findings = parsed.keyFindings.map((t) => {
+    const r = renderFactTemplate(t, facts, { minLength: 4, maxLength: 220 });
+    if (r.factKeys.length === 0) throw new Error("每条关键发现必须至少引用一个事实占位符");
+    return r;
+  });
+  const recs = parsed.recommendations.map((t) => renderFactTemplate(t, facts, { minLength: 4, maxLength: 220 }));
+  const used = new Set([...summary.factKeys, ...findings.flatMap((f) => f.factKeys), ...recs.flatMap((r) => r.factKeys)]);
+  return {
+    summary: summary.text,
+    keyFindings: findings.map((f) => f.text),
+    recommendations: recs.map((r) => r.text),
+    evidenceFacts: Array.from(used).map((key) => ({
+      key,
+      label: facts[key]!.label,
+      valueText: facts[key]!.valueText
+    }))
+  };
+}
+
+const SYSTEM_PROMPT = [
+  "你是企业经营分析助手。只能根据给定事实目录写定性解读。",
+  "严禁在文字中直接写任何阿拉伯数字（包括金额、百分比、数量、日期、月份）；凡需引用数值、金额、比例、日期或趋势月份，一律使用 {{fact:KEY}} 占位符（KEY 必须来自给定事实目录的 key）。",
+  "例：模板里写“本期合同额为 {{fact:CONTRACT_AMOUNT}}，回款率为 {{fact:PAYMENT_RATE}}”，程序会把占位符替换成权威格式化数值。",
+  "只能使用目录中列出的 key，不能自行计算新指标，不能推测输入之外的客户、员工、事件或因果，不作确定性预测。",
+  "输出严格 JSON（不要 Markdown 代码块）：",
+  "{\"summary\":\"本期整体表现…，合同额 {{fact:CONTRACT_AMOUNT}}。\",\"keyFindings\":[\"回款率为 {{fact:PAYMENT_RATE}}，需关注…\"],\"recommendations\":[\"围绕回款缺口制定跟进计划\"]}",
+  "summary 一句话至两句；keyFindings 1-4 条且每条至少一个事实占位符；recommendations 1-3 条可执行建议。"
+].join("\n");
+
+export async function generateLLMReport(
+  data: BusinessReportData,
+  opts: GenerateReportOptions
+): Promise<AnalysisReport> {
+  const payload = buildBusinessReportPayload(data);
+  const { result, cached, generatedAt, model, usageLogId } = await callAiChat({
+    feature: AI_FEATURE.BUSINESS_REPORT,
+    profile: "REPORT",
+    userId: opts.userId,
+    cacheScope: opts.cacheScope,
+    payload,
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: `经营事实目录:\n${JSON.stringify(payload, null, 2)}` }
+    ],
+    parse: (content) => parseAiReport(content, data),
+    force: opts.force
+  });
+
+  return {
+    ...result,
+    usageLogId,
+    generatedAt,
+    source: "AI",
+    model,
+    cached,
+    notice: null
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export function generateLocalSummary(data: BusinessReportData, now = new Date()): AnalysisReport {
@@ -96,11 +191,11 @@ export function generateLocalSummary(data: BusinessReportData, now = new Date())
       ? [`合同额同比 ${data.annual.yoy.contractAmount}%`]
       : []),
     ...(data.annual
-      ? [`续签合同 ${data.annual.contractStats.renewalCount} 份，金额 ${data.annual.contractStats.renewalAmount.toFixed(2)} 元`]
+      ? [`续签合同 ${data.annual.contractStats.renewalCount} 份，金额 ${decimalText(data.annual.contractStats.renewalAmount)} 元`]
       : []),
-    `90+ 天应收 ${a.over90Amount.toFixed(2)} 元，占比 ${a.over90Ratio}%`,
+    `90+ 天应收 ${decimalText(a.over90Amount)} 元，占比 ${a.over90Ratio}%`,
     ...(a.dataQualityExcludedAmount > 0
-      ? [`数据质量隔离金额 ${a.dataQualityExcludedAmount.toFixed(2)} 元，不计入当前应收口径`]
+      ? [`数据质量隔离金额 ${decimalText(a.dataQualityExcludedAmount)} 元，不计入当前应收口径`]
       : [])
   ];
   const recommendations = [
@@ -110,7 +205,7 @@ export function generateLocalSummary(data: BusinessReportData, now = new Date())
   ];
 
   return {
-    summary: `本期合同额 ${o.contractAmount.toFixed(2)} 元，已开票 ${o.invoiceAmount.toFixed(2)} 元，已回款 ${o.paymentAmount.toFixed(2)} 元，回款率 ${o.paymentRate}%`,
+    summary: `本期合同额 ${decimalText(o.contractAmount)} 元，已开票 ${decimalText(o.invoiceAmount)} 元，已回款 ${decimalText(o.paymentAmount)} 元，回款率 ${o.paymentRate}%`,
     keyFindings,
     recommendations: recommendations.length > 0 ? recommendations : ["保持当前开票与回款跟进节奏"],
     generatedAt: now.toISOString(),
@@ -121,47 +216,36 @@ export function generateLocalSummary(data: BusinessReportData, now = new Date())
   };
 }
 
-export async function generateLLMReport(
-  data: BusinessReportData,
-  opts: GenerateReportOptions
-): Promise<AnalysisReport> {
-  if (!env.DEEPSEEK_API_KEY) {
-    throw new ApiError(ERROR_CODES.INTERNAL_ERROR, "AI 报表生成未配置 (DEEPSEEK_API_KEY 未设置)", 503);
-  }
-  const payload = buildBusinessReportPayload(data);
-  const { result, cached, generatedAt, model } = await callAiChat({
-    feature: AI_FEATURE.BUSINESS_REPORT,
-    userId: opts.userId,
-    cacheScope: opts.cacheScope,
-    payload,
-    messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: `经营指标:\n${JSON.stringify(payload, null, 2)}` }
-    ],
-    parse: (content) => parseAiReport(content, data),
-    force: opts.force
-  });
-
-  return {
-    ...result,
-    generatedAt,
-    source: "AI",
-    model,
-    cached,
-    notice: null
-  };
-}
-
 export async function generateBusinessReport(
   data: BusinessReportData,
   opts: GenerateReportOptions
 ): Promise<AnalysisReport> {
+  const { isAiOutboundEnabled } = await import("@/server/services/ai/profile");
+  const hasKey = Boolean(process.env.DEEPSEEK_API_KEY);
+  if (!hasKey || !isAiOutboundEnabled(AI_FEATURE.BUSINESS_REPORT)) {
+    return { ...generateLocalSummary(data), notice: "AI 解读未配置或已停用，当前展示规则摘要" };
+  }
   try {
     return await generateLLMReport(data, opts);
-  } catch {
-    return {
-      ...generateLocalSummary(data),
-      notice: "AI 解读暂不可用，当前展示规则摘要"
-    };
+  } catch (e) {
+    // 网络/限流/5xx 属瞬时错误时补一次短延迟重试 (callAiChat 对网络类不做内部重试，避免重试风暴)
+    const retryable = Boolean(e && typeof e === "object" && (e as { retryable?: unknown }).retryable);
+    if (retryable) {
+      await sleep(1000);
+      try {
+        return await generateLLMReport(data, { ...opts, force: true });
+      } catch {
+        // fall through to local summary
+      }
+    }
+    const aiCode = e && typeof e === "object" && typeof (e as { aiCode?: unknown }).aiCode === "string"
+      ? (e as { aiCode: string }).aiCode
+      : "";
+    const notice = aiCode === "BUDGET_EXCEEDED"
+      ? "今日 AI 预算已达上限，当前展示规则摘要"
+      : aiCode === "AI_OUTPUT_INVALID"
+        ? "AI 输出未通过事实占位符校验，当前展示规则摘要"
+        : "AI 解读暂不可用，当前展示规则摘要";
+    return { ...generateLocalSummary(data), notice };
   }
 }

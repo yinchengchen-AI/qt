@@ -6,7 +6,7 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { ContractCreateInput, ContractUpdateInput } from "@/lib/validators/contract";
 
-import {assertRecordWritable, parseStatusList} from "@/server/auth/ownership";
+import {parseStatusList} from "@/server/auth/ownership";
 import { buildRegionWhere } from "@/lib/shared/region";
 import { getBillingStatus } from "@/lib/contract/billing";
 import { Prisma } from "@prisma/client";
@@ -17,6 +17,8 @@ import { resolveAttachmentSnapshots } from "@/server/services/attachment/snapsho
 import { softDelete } from "@/server/services/soft-delete";
 import { audit } from "@/server/audit";
 import { tryAutoPublish } from "./status";
+import { assertContractEditable } from "./policy";
+import { recordPrefillOutcome } from "@/server/services/ai/prefill-outcome";
 
 function assertDateOrder(start?: string | Date | null, end?: string | Date | null, label = "服务"): void {
   if (!start || !end) return;
@@ -337,7 +339,20 @@ export async function createContract(user: SessionUser, input: ContractCreateInp
       })
     });
     return { id: created.id };
-  }).then(async ({ id }) => prisma.contract.findUnique({ where: { id } }));
+  }).then(async ({ id }) => {
+    const createdRow = await prisma.contract.findUnique({ where: { id } });
+    if (createdRow) {
+      await recordPrefillOutcome({
+        userId: user.id,
+        taskId: input.aiProposalTaskId,
+        appliedFields: input.aiAppliedFields,
+        mode: "CREATE",
+        targetContractId: createdRow.id,
+        saved: createdRow as unknown as Record<string, unknown>
+      });
+    }
+    return createdRow;
+  });
 }
 
 
@@ -347,16 +362,14 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
   const existing = await prisma.contract.findFirst({ where: { id, deletedAt: null } });
   if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
   // 写守门: SALES/EXPERT 只能改自己名下的合同 (非受限角色直接放行)
-  assertRecordWritable(user, existing.ownerUserId, "合同");
-  // 状态机门控: admin 任意态可改; 非 admin 仅 DRAFT 可改 (新模型下 PENDING_REVIEW/SUSPENDED 已合并入 ACTIVE)
-  if (user.roleCode !== "ADMIN" && existing.status !== "DRAFT") {
-    throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, "当前状态不可修改", 403);
-  }
+  assertContractEditable(user, existing);
   // 防御: 即使调用方通过某种方式传了 customerId / status,service 层也显式丢弃,
   // 防止 spread 时把这些字段写进 DB (signerId 不再丢弃: admin 可在编辑页变更签订人)
   const safeInput = { ...input } as Record<string, unknown>;
   delete safeInput.customerId;
   delete safeInput.status;
+  delete safeInput.aiProposalTaskId;
+  delete safeInput.aiAppliedFields;
 
   // Dictionary 兜底 (与 create 同口径): PATCH 改 serviceType 时同样校验
   if (input.serviceType !== undefined) {
@@ -502,6 +515,14 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
       throw e;
     }
   }).then(async ({ updated }) => {
+    await recordPrefillOutcome({
+      userId: user.id,
+      taskId: input.aiProposalTaskId,
+      appliedFields: input.aiAppliedFields,
+      mode: "EDIT",
+      targetContractId: id,
+      saved: updated as unknown as Record<string, unknown>
+    });
     return updated;
   });
 }

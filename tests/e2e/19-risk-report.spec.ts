@@ -111,16 +111,29 @@ test.describe.serial("场景 19: 风险报告 E2E", () => {
     await expect(page.getByText("建议操作")).toBeVisible();
   });
 
-  test("19.4 AI 分析区: 按钮触发生成, 结果或降级错误都正常呈现", async ({ page, isMobile }) => {
+  test("19.4 合同研判面板挂载 (AI 未配置时明确禁用且不伪装规则结果为 AI)", async ({ page, isMobile }) => {
     test.skip(Boolean(isMobile), "桌面端用例");
+    await page.route((url) => url.pathname === `/api/contracts/${contractId}/ai-review`, (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: 0,
+        data: {
+          defaultAttachmentId: null,
+          selectedAttachmentId: null,
+          attachmentOptions: [],
+          capabilities: { configured: false, enabled: { prefill: false, review: false, businessReport: true }, limits: { prefillPerHour: 30, reviewPerHour: 20 } },
+          actions: { canCreateInvoice: false, canCreatePayment: false, canRenew: false, canEditContract: false },
+          task: null
+        }
+      })
+    }));
     await loginAsSales(page);
     await page.goto(`/contracts/${contractId}`);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByRole("heading", { name: "AI 分析" })).toBeVisible({ timeout: 30000 });
-    await page.getByRole("button", { name: "生成 AI 分析" }).click();
-    // 有 key+网络 → 摘要 Alert(info); 无 key/限流 → 降级 Alert(warning); 两者必居其一, 页面不白屏
-    const summary = page.locator(".ant-alert-info");
-    const degraded = page.locator(".ant-alert-warning");
-    await expect(summary.or(degraded).first()).toBeVisible({ timeout: 60000 });
+    await expect(page.getByRole("heading", { name: /合同研判/ })).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("AI 未配置或已停用", { exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole("button", { name: "生成合同研判" })).toBeDisabled();
+    await expect(page.getByText(/风险评分 \d+/)).toBeVisible();
   });
 });
