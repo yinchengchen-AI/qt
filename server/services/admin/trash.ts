@@ -1,7 +1,8 @@
 // P13: 回收站 — 查看/恢复已软删除的记录
 // Plan 04 T3: getTrashList 覆盖 Customer / Contract / Attachment / Announcement 四类真实软删数据,
 // 使用 SYSTEM_DATA 权限守门并提供精确分页、counts、删除人/原因;
-// 旧 restoreRecord 临时保留 (改 SYSTEM_DATA.UPDATE 权限), 由 Task 4 替换.
+// Plan 04 T4: 恢复预检 preflightTrashRestore + 每条独立 Serializable 事务串行恢复 restoreTrashItems,
+// 兼容包装 restoreRecord 供旧 POST /api/admin/trash 使用 (Invoice/Payment 不支持回收站恢复).
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { requirePermission } from "@/server/auth/permissions";
@@ -9,8 +10,8 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
 import { audit } from "@/server/audit";
+import { isValidCreditCode } from "@/lib/customer/credit-code";
 import type { SessionUser } from "@/lib/types/session";
-import { ownerEq, ownerViaContract } from "@/server/auth/ownership";
 
 export const TRASH_ENTITY_TYPES = ["Customer", "Contract", "Attachment", "Announcement"] as const;
 export type TrashEntityType = (typeof TRASH_ENTITY_TYPES)[number];
@@ -420,57 +421,538 @@ export async function getTrashList(user: SessionUser, params?: TrashListParams):
   return { list, total, page, pageSize, counts };
 }
 
-type LegacyEntityConfig = {
-  model: keyof typeof prisma;
-  nameField: string;
-  /** 行级隔离: SALES 角色只看到自己的记录 */
-  ownerFilter: (user: SessionUser) => Record<string, unknown>;
+export type TrashPreflightItem = {
+  entityType: TrashEntityType | string;
+  id: string;
+  label: string;
+  canRestore: boolean;
+  error?: string;
+  conflicts: Array<{
+    field: "contractNo" | "unifiedSocialCreditCode";
+    label: string;
+    currentValue: string;
+    suggestedValue: string;
+  }>;
+  parent?: { entityType: string; id: string; label: string; isDeleted: boolean };
+  requiresParentRestore?: boolean;
 };
 
-// Task 4 替换 restoreRecord 后删除
-const LEGACY_RESTORE_CONFIG: Record<string, LegacyEntityConfig> = {
-  Customer: { model: "customer", nameField: "name", ownerFilter: (u) => ownerEq(u) },
-  Contract: { model: "contract", nameField: "contractNo", ownerFilter: (u) => ownerEq(u) },
-  Invoice: { model: "invoice", nameField: "invoiceNo", ownerFilter: (u) => ownerViaContract(u) },
-  Payment: { model: "payment", nameField: "paymentNo", ownerFilter: (u) => ownerViaContract(u) },
+export type RestoreItemInput = {
+  entityType: string;
+  id: string;
+  overrides?: { contractNo?: string; unifiedSocialCreditCode?: string | null };
+  restoreWithParent?: boolean;
 };
+
+type RestoreSuccessItem = { entityType: string; id: string; name: string };
+type RestoreFailureItem = { entityType: string; id: string; name: string; reason: string };
+
+export type RestoreTrashResult = {
+  succeeded: RestoreSuccessItem[];
+  failed: RestoreFailureItem[];
+  succeededCount: number;
+  failedCount: number;
+};
+
+type RestoredChildCounts = { attachments: number; invoices: number; payments: number };
+type TxClient = Prisma.TransactionClient;
+
+function isTrashEntityType(value: string): value is TrashEntityType {
+  return (TRASH_ENTITY_TYPES as readonly string[]).includes(value);
+}
+
+function parseTrashEntityType(value: string): TrashEntityType {
+  if (!isTrashEntityType(value)) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "不支持的回收类型", 400);
+  }
+  return value;
+}
+
+/** 合同号查重：原号被未删记录占用时按 -R / -R2 ... 最多尝试 20 次，候选总长不超过 50。 */
+async function suggestContractNo(
+  db: Pick<typeof prisma, "contract">,
+  baseNo: string,
+  excludeId: string
+): Promise<{ occupied: boolean; suggestedValue: string }> {
+  const occupied = await db.contract.findFirst({
+    where: { contractNo: baseNo, deletedAt: null, id: { not: excludeId } },
+    select: { id: true },
+  });
+  if (!occupied) return { occupied: false, suggestedValue: baseNo };
+
+  for (let i = 1; i <= 20; i++) {
+    const suffix = i === 1 ? "-R" : `-R${i}`;
+    const candidate = baseNo.slice(0, 46) + suffix;
+    const dup = await db.contract.findFirst({
+      where: { contractNo: candidate, deletedAt: null, id: { not: excludeId } },
+      select: { id: true },
+    });
+    if (!dup) return { occupied: true, suggestedValue: candidate };
+  }
+  return { occupied: true, suggestedValue: "" };
+}
+
+export async function preflightTrashRestore(
+  user: SessionUser,
+  items: Array<{ entityType: string; id: string }>
+): Promise<{ results: TrashPreflightItem[] }> {
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.UPDATE);
+
+  const results: TrashPreflightItem[] = [];
+  for (const item of items.slice(0, 100)) {
+    const { entityType, id } = item;
+    if (!isTrashEntityType(entityType)) {
+      results.push({
+        entityType,
+        id,
+        label: id,
+        canRestore: false,
+        error: "不支持的回收类型",
+        conflicts: [],
+      });
+      continue;
+    }
+
+    if (entityType === "Customer") {
+      const row = await prisma.customer.findUnique({ where: { id } });
+      if (!row) {
+        results.push({ entityType, id, label: id, canRestore: false, error: "记录不存在", conflicts: [] });
+        continue;
+      }
+      if (!row.deletedAt) {
+        results.push({
+          entityType,
+          id,
+          label: row.name,
+          canRestore: false,
+          error: "记录未处于回收站状态",
+          conflicts: [],
+        });
+        continue;
+      }
+      const conflicts: TrashPreflightItem["conflicts"] = [];
+      if (row.unifiedSocialCreditCode) {
+        const occupied = await prisma.customer.findFirst({
+          where: { unifiedSocialCreditCode: row.unifiedSocialCreditCode, deletedAt: null, id: { not: row.id } },
+          select: { id: true },
+        });
+        if (occupied) {
+          conflicts.push({
+            field: "unifiedSocialCreditCode",
+            label: "统一社会信用代码",
+            currentValue: row.unifiedSocialCreditCode,
+            suggestedValue: "",
+          });
+        }
+      }
+      results.push({ entityType, id, label: row.name, canRestore: true, conflicts });
+      continue;
+    }
+
+    if (entityType === "Contract") {
+      const row = await prisma.contract.findUnique({
+        where: { id },
+        include: { customer: { select: { name: true, deletedAt: true } } },
+      });
+      if (!row) {
+        results.push({ entityType, id, label: id, canRestore: false, error: "记录不存在", conflicts: [] });
+        continue;
+      }
+      const label = row.title ? `${row.title}（${row.contractNo}）` : row.contractNo;
+      if (!row.deletedAt) {
+        results.push({
+          entityType,
+          id,
+          label,
+          canRestore: false,
+          error: "记录未处于回收站状态",
+          conflicts: [],
+        });
+        continue;
+      }
+      const suggestion = await suggestContractNo(prisma, row.contractNo, row.id);
+      const conflicts: TrashPreflightItem["conflicts"] = [];
+      if (suggestion.occupied) {
+        conflicts.push({
+          field: "contractNo",
+          label: "合同编号",
+          currentValue: row.contractNo,
+          suggestedValue: suggestion.suggestedValue,
+        });
+      }
+      const itemResult: TrashPreflightItem = { entityType, id, label, canRestore: true, conflicts };
+      if (row.customer?.deletedAt) {
+        itemResult.parent = {
+          entityType: "Customer",
+          id: row.customerId,
+          label: row.customer.name,
+          isDeleted: true,
+        };
+        itemResult.requiresParentRestore = true;
+      }
+      results.push(itemResult);
+      continue;
+    }
+
+    if (entityType === "Attachment") {
+      const row = await prisma.attachment.findUnique({
+        where: { id },
+        include: { contract: { select: { deletedAt: true, contractNo: true } } },
+      });
+      if (!row) {
+        results.push({ entityType, id, label: id, canRestore: false, error: "记录不存在", conflicts: [] });
+        continue;
+      }
+      if (!row.deletedAt) {
+        results.push({
+          entityType,
+          id,
+          label: row.originalName,
+          canRestore: false,
+          error: "记录未处于回收站状态",
+          conflicts: [],
+        });
+        continue;
+      }
+      const itemResult: TrashPreflightItem = {
+        entityType,
+        id,
+        label: row.originalName,
+        canRestore: true,
+        conflicts: [],
+      };
+      // 所属合同仍在回收站只作提示, 允许单独恢复附件
+      if (row.contract?.deletedAt && row.contractId) {
+        itemResult.parent = {
+          entityType: "Contract",
+          id: row.contractId,
+          label: row.contract.contractNo,
+          isDeleted: true,
+        };
+      }
+      results.push(itemResult);
+      continue;
+    }
+
+    const row = await prisma.announcement.findUnique({ where: { id } });
+    if (!row) {
+      results.push({ entityType, id, label: id, canRestore: false, error: "记录不存在", conflicts: [] });
+    } else if (!row.deletedAt) {
+      results.push({
+        entityType,
+        id,
+        label: row.title,
+        canRestore: false,
+        error: "记录未处于回收站状态",
+        conflicts: [],
+      });
+    } else {
+      results.push({ entityType, id, label: row.title, canRestore: true, conflicts: [] });
+    }
+  }
+
+  return { results };
+}
+
+async function lockTrashRow(tx: TxClient, entityType: TrashEntityType, id: string): Promise<void> {
+  switch (entityType) {
+    case "Customer":
+      await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${id} FOR UPDATE`;
+      return;
+    case "Contract":
+      await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${id} FOR UPDATE`;
+      return;
+    case "Attachment":
+      await tx.$queryRaw`SELECT id FROM "Attachment" WHERE id = ${id} FOR UPDATE`;
+      return;
+    case "Announcement":
+      await tx.$queryRaw`SELECT id FROM "Announcement" WHERE id = ${id} FOR UPDATE`;
+      return;
+  }
+}
+
+function assertRestorable(row: { deletedAt: Date | null } | null): asserts row is { deletedAt: Date } {
+  if (!row || !row.deletedAt) {
+    throw new ApiError(ERROR_CODES.NOT_FOUND, "记录不存在或已被恢复", 404);
+  }
+}
+
+async function restoreCustomerInTx(
+  tx: TxClient,
+  id: string,
+  item: RestoreItemInput,
+  actorId: string
+): Promise<{ name: string; originalDeletedAt: Date }> {
+  const row = await tx.customer.findUnique({ where: { id } });
+  assertRestorable(row);
+  const originalDeletedAt = row.deletedAt;
+
+  const ov = item.overrides;
+  const hasCcKey =
+    !!ov &&
+    Object.prototype.hasOwnProperty.call(ov, "unifiedSocialCreditCode") &&
+    ov.unifiedSocialCreditCode !== undefined;
+  const data: { deletedAt: null; updatedById: string; unifiedSocialCreditCode?: string | null } = {
+    deletedAt: null,
+    updatedById: actorId,
+  };
+
+  if (hasCcKey) {
+    const rawCc = ov.unifiedSocialCreditCode;
+    const trimmed = typeof rawCc === "string" ? rawCc.trim() : "";
+    const normalizedCc = trimmed.length > 0 ? trimmed : null;
+    if (normalizedCc !== null) {
+      if (!isValidCreditCode(normalizedCc)) {
+        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "统一社会信用代码格式错误", 400);
+      }
+      const dup = await tx.customer.findFirst({
+        where: { unifiedSocialCreditCode: normalizedCc, deletedAt: null, id: { not: id } },
+        select: { id: true },
+      });
+      if (dup) {
+        throw new ApiError(ERROR_CODES.CONFLICT, "统一社会信用代码已被占用", 409);
+      }
+    }
+    data.unifiedSocialCreditCode = normalizedCc;
+  } else if (row.unifiedSocialCreditCode) {
+    const dup = await tx.customer.findFirst({
+      where: { unifiedSocialCreditCode: row.unifiedSocialCreditCode, deletedAt: null, id: { not: id } },
+      select: { id: true },
+    });
+    if (dup) {
+      throw new ApiError(ERROR_CODES.CONFLICT, "统一社会信用代码已被其他记录占用，请修改后再恢复", 409);
+    }
+  }
+
+  await tx.customer.update({ where: { id }, data });
+  return { name: row.name, originalDeletedAt };
+}
+
+async function restoreContractInTx(
+  tx: TxClient,
+  id: string,
+  item: RestoreItemInput,
+  actorId: string
+): Promise<{ name: string; originalDeletedAt: Date; restoredChildCounts: RestoredChildCounts }> {
+  const row = await tx.contract.findUnique({
+    where: { id },
+    include: {
+      customer: { select: { id: true, name: true, deletedAt: true, unifiedSocialCreditCode: true } },
+    },
+  });
+  assertRestorable(row);
+  const originalDeletedAt = row.deletedAt;
+
+  if (row.customer?.deletedAt) {
+    if (!item.restoreWithParent) {
+      throw new ApiError(ERROR_CODES.CONFLICT, "所属客户也在回收站，请勾选同时恢复所属客户", 409);
+    }
+    if (row.customer.unifiedSocialCreditCode) {
+      const parentCcDup = await tx.customer.findFirst({
+        where: {
+          unifiedSocialCreditCode: row.customer.unifiedSocialCreditCode,
+          deletedAt: null,
+          id: { not: row.customerId },
+        },
+        select: { id: true },
+      });
+      if (parentCcDup) {
+        throw new ApiError(
+          ERROR_CODES.CONFLICT,
+          "父客户的信用代码已被占用，请先单独恢复客户并处理冲突",
+          409
+        );
+      }
+    }
+    await tx.customer.update({
+      where: { id: row.customerId },
+      data: { deletedAt: null, updatedById: actorId },
+    });
+  }
+
+  const rawNo = item.overrides?.contractNo;
+  const newNo = typeof rawNo === "string" && rawNo.trim() ? rawNo.trim() : null;
+  if (newNo) {
+    if (newNo.length < 1 || newNo.length > 50) {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "新合同编号长度须为 1-50 个字符", 400);
+    }
+    const dup = await tx.contract.findFirst({
+      where: { contractNo: newNo, deletedAt: null, id: { not: id } },
+      select: { id: true },
+    });
+    if (dup) {
+      throw new ApiError(ERROR_CODES.CONFLICT, "新合同编号已被使用", 409);
+    }
+  } else {
+    const dup = await tx.contract.findFirst({
+      where: { contractNo: row.contractNo, deletedAt: null, id: { not: id } },
+      select: { id: true },
+    });
+    if (dup) {
+      throw new ApiError(ERROR_CODES.CONFLICT, "合同编号已被其他记录占用，请修改编号后恢复", 409);
+    }
+  }
+
+  // 不写 status, 保持原合同状态不变
+  await tx.contract.update({
+    where: { id },
+    data: { deletedAt: null, updatedById: actorId, ...(newNo ? { contractNo: newNo } : {}) },
+  });
+
+  // 仅恢复与主合同同批删除 (deletedAt 精确相等) 的附件、DRAFT 发票、PLANNED 回款
+  const r1 = await tx.attachment.updateMany({
+    where: { contractId: id, deletedAt: originalDeletedAt },
+    data: { deletedAt: null },
+  });
+  const r2 = await tx.invoice.updateMany({
+    where: { contractId: id, status: "DRAFT", deletedAt: originalDeletedAt },
+    data: { deletedAt: null, updatedById: actorId },
+  });
+  const r3 = await tx.payment.updateMany({
+    where: { contractId: id, status: "PLANNED", deletedAt: originalDeletedAt },
+    data: { deletedAt: null, updatedById: actorId },
+  });
+
+  return {
+    name: newNo ?? row.contractNo,
+    originalDeletedAt,
+    restoredChildCounts: { attachments: r1.count, invoices: r2.count, payments: r3.count },
+  };
+}
+
+async function restoreAttachmentInTx(
+  tx: TxClient,
+  id: string
+): Promise<{ name: string; originalDeletedAt: Date }> {
+  const row = await tx.attachment.findUnique({
+    where: { id },
+    select: { id: true, originalName: true, deletedAt: true, contractId: true },
+  });
+  assertRestorable(row);
+  const originalDeletedAt = row.deletedAt;
+  // Attachment 无 updatedById 列, 且允许单独恢复 (不自动改所属合同)
+  await tx.attachment.update({ where: { id }, data: { deletedAt: null } });
+  return { name: row.originalName, originalDeletedAt };
+}
+
+async function restoreAnnouncementInTx(
+  tx: TxClient,
+  id: string
+): Promise<{ name: string; originalDeletedAt: Date }> {
+  const row = await tx.announcement.findUnique({
+    where: { id },
+    select: { id: true, title: true, deletedAt: true },
+  });
+  assertRestorable(row);
+  const originalDeletedAt = row.deletedAt;
+  // Announcement 无 updatedById 列
+  await tx.announcement.update({ where: { id }, data: { deletedAt: null } });
+  return { name: row.title, originalDeletedAt };
+}
+
+async function restoreOneInTx(actorId: string, item: RestoreItemInput): Promise<RestoreSuccessItem> {
+  try {
+    const entityType = parseTrashEntityType(item.entityType);
+    return await prisma.$transaction(
+      async (tx) => {
+        const id = item.id;
+        await lockTrashRow(tx, entityType, id);
+
+        let name: string;
+        let originalDeletedAt: Date;
+        let restoredChildCounts: RestoredChildCounts = { attachments: 0, invoices: 0, payments: 0 };
+
+        if (entityType === "Customer") {
+          const r = await restoreCustomerInTx(tx, id, item, actorId);
+          name = r.name;
+          originalDeletedAt = r.originalDeletedAt;
+        } else if (entityType === "Contract") {
+          const r = await restoreContractInTx(tx, id, item, actorId);
+          name = r.name;
+          originalDeletedAt = r.originalDeletedAt;
+          restoredChildCounts = r.restoredChildCounts;
+        } else if (entityType === "Attachment") {
+          const r = await restoreAttachmentInTx(tx, id);
+          name = r.name;
+          originalDeletedAt = r.originalDeletedAt;
+        } else {
+          const r = await restoreAnnouncementInTx(tx, id);
+          name = r.name;
+          originalDeletedAt = r.originalDeletedAt;
+        }
+
+        await audit(tx, {
+          actorId,
+          action: "TRASH_RESTORE",
+          entity: entityType,
+          entityId: id,
+          before: { deleted: true, deletedAt: originalDeletedAt.toISOString() },
+          after: {
+            deleted: false,
+            restoredChildCounts,
+            ...(item.overrides ? { overrides: item.overrides } : {}),
+            statusPreserved: true,
+          },
+        });
+
+        return { entityType, id, name };
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        maxWait: 5000,
+        timeout: 20000,
+      }
+    );
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      const message =
+        item.entityType === "Customer"
+          ? "统一社会信用代码已被占用，请修改后再恢复"
+          : "合同编号已被占用，请修改编号后再恢复";
+      throw new ApiError(ERROR_CODES.CONFLICT, message, 409);
+    }
+    throw e;
+  }
+}
+
+export async function restoreTrashItems(
+  user: SessionUser,
+  items: RestoreItemInput[]
+): Promise<RestoreTrashResult> {
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.UPDATE);
+
+  const succeeded: RestoreSuccessItem[] = [];
+  const failed: RestoreFailureItem[] = [];
+  // 串行处理: 每条记录独立事务, 单条失败不回滚已成功项
+  for (const item of items) {
+    try {
+      succeeded.push(await restoreOneInTx(user.id, item));
+    } catch (e) {
+      failed.push({
+        entityType: item.entityType,
+        id: item.id,
+        name: `${item.entityType}#${item.id}`,
+        reason: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
+  return {
+    succeeded,
+    failed,
+    succeededCount: succeeded.length,
+    failedCount: failed.length,
+  };
+}
 
 export async function restoreRecord(
   user: SessionUser,
   entityType: string,
   id: string
-): Promise<{ restored: boolean; name: string }> {
-  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.UPDATE);
-  const cfg = LEGACY_RESTORE_CONFIG[entityType];
-  if (!cfg) throw new ApiError(ERROR_CODES.NOT_FOUND, `不支持的实体类型: ${entityType}`, 400);
-
-  type AnyRestoreModel = {
-    findFirst(args: Record<string, unknown>): Promise<{ id: string; deletedAt: Date | null; [key: string]: unknown } | null>;
-    update(args: Record<string, unknown>): Promise<unknown>;
-  };
-  const model = prisma[cfg.model] as unknown as AnyRestoreModel;
-  const row = await model.findFirst({
-    where: { id, deletedAt: { not: null }, ...cfg.ownerFilter(user) },
-    select: { id: true, [cfg.nameField]: true, deletedAt: true }
-  });
-
-  if (!row) throw new ApiError(ERROR_CODES.NOT_FOUND, `记录不存在或未被删除: ${entityType}#${id}`, 404);
-
-  await model.update({
-    where: { id },
-    data: { deletedAt: null }
-  });
-
-  const name = String(row[cfg.nameField] ?? id);
-
-  await audit(prisma, {
-    actorId: user.id,
-    action: "TRASH_RESTORE",
-    entity: entityType,
-    entityId: id,
-    before: { deleted: true },
-    after: { deleted: false, name }
-  });
-
-  return { restored: true, name };
+): Promise<{ restored: true; name: string }> {
+  const res = await restoreTrashItems(user, [{ entityType, id }]);
+  if (res.failed.length > 0) {
+    throw new ApiError(ERROR_CODES.CONFLICT, res.failed[0]!.reason, 422);
+  }
+  return { restored: true as const, name: res.succeeded[0]!.name };
 }
