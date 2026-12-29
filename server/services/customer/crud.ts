@@ -116,29 +116,55 @@ export async function getCustomer(user: SessionUser, id: string) {
 }
 
 
+async function assertCreditCodeAvailable(
+  tx: Prisma.TransactionClient,
+  codeRaw: string | null | undefined,
+  excludeId?: string
+): Promise<string | null | undefined> {
+  if (codeRaw === undefined) return undefined;
+  const code = codeRaw?.trim() || null;
+  if (code) {
+    const dup = await tx.customer.findFirst({
+      where: {
+        unifiedSocialCreditCode: code,
+        deletedAt: null,
+        ...(excludeId ? { id: { not: excludeId } } : {})
+      },
+      select: { name: true }
+    });
+    if (dup) {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `统一社会信用代码已被客户「${dup.name}」使用`, 422);
+    }
+  }
+  return code;
+}
+
 export async function createCustomer(user: SessionUser, input: CustomerCreateInput) {
   requirePermission(user.roleCode, RESOURCE.CUSTOMER, ACTION.CREATE);
   const code = await nextBusinessNo("CUSTOMER", { yyyymm: true });
   const ownerUserId = input.ownerUserId ?? user.id;  // 默认当前用户为负责人（admin 创建时也归自己）
-  return rlsTransaction(prisma, user, async (tx) => { return tx.customer.create({
-    data: {
-      ...input,
-      code,
-      ownerUserId,
-      unifiedSocialCreditCode: input.unifiedSocialCreditCode || null,
-      shortName: input.shortName || null,
-      industry: input.industry || null,
-      scale: input.scale || null,
-      address: input.address || null,
-      district: input.district || null,
-      town: input.town || null,
-      contactName: input.contactName || null,
-      contactTitle: input.contactTitle || null,
-      sourceChannel: input.sourceChannel || null,
-      createdById: user.id,
-      updatedById: user.id
-    }
-  }); });
+  return rlsTransaction(prisma, user, async (tx) => {
+    const normalizedCreditCode = await assertCreditCodeAvailable(tx, input.unifiedSocialCreditCode);
+    return tx.customer.create({
+      data: {
+        ...input,
+        code,
+        ownerUserId,
+        unifiedSocialCreditCode: normalizedCreditCode || null,
+        shortName: input.shortName || null,
+        industry: input.industry || null,
+        scale: input.scale || null,
+        address: input.address || null,
+        district: input.district || null,
+        town: input.town || null,
+        contactName: input.contactName || null,
+        contactTitle: input.contactTitle || null,
+        sourceChannel: input.sourceChannel || null,
+        createdById: user.id,
+        updatedById: user.id
+      }
+    });
+  });
 }
 
 
@@ -157,16 +183,20 @@ export async function updateCustomer(user: SessionUser, id: string, input: Custo
     ) {
       throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可转移客户负责人", 403);
     }
+    const data = buildCustomerUpdateData(input, user.id);
+    if (input.unifiedSocialCreditCode !== undefined) {
+      data.unifiedSocialCreditCode = (await assertCreditCodeAvailable(tx, input.unifiedSocialCreditCode, id)) ?? null;
+    }
     return tx.customer.update({
       where: { id },
-      data: buildCustomerUpdateData(input, user.id)
+      data
     });
   });
 }
 
 // 客户软删入口。客户状态机 v0.5.0 已下线,这里只做软删 + 子数据校验。
 
-export async function softDeleteCustomer(user: SessionUser, id: string) {
+export async function softDeleteCustomer(user: SessionUser, id: string, options?: { reason?: string }) {
   requirePermission(user.roleCode, RESOURCE.CUSTOMER, ACTION.DELETE);
   const existing = await prisma.customer.findFirst({
     where: { id, deletedAt: null, ...ownerEq(user) },
@@ -176,6 +206,7 @@ export async function softDeleteCustomer(user: SessionUser, id: string) {
   return softDelete(user, {
     entity: "Customer",
     id,
+    reason: options?.reason,
     findInTx: (tx, customerId) => tx.customer.findFirst({
       where: { id: customerId, deletedAt: null, ...ownerEq(user) },
       select: { id: true, deletedAt: true },

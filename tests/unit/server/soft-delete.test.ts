@@ -5,7 +5,7 @@
 //   - 主路径: 子数据为空 → update 写 deletedAt, audit 写 SOFT_DELETE
 //   - 边界: 子数据非空抛 ENTITY_IMMUTABLE / 记录不存在抛 NOT_FOUND / 已软删抛 NOT_FOUND
 //   - P2034 重试: 1 次后成功 / 3 次都失败抛错
-//   - audit 字段: before 透传, after 固定 { deleted: true }
+//   - audit 字段: before 透传, 未传 reason 时 after 为 { deleted: true, reason: null }
 //   - 行级隔离: findInTx 注入 ownershipWhere 找不到时 NOT_FOUND
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { ApiError } from "@/server/http/api";
@@ -93,7 +93,7 @@ describe("softDelete - 主路径", () => {
     expect(r.id).toBe("c-1");
     expect(mockState.updateCalls[0]!.data.deletedAt).toBeInstanceOf(Date);
     expect(mockState.auditCalls[0]!.action).toBe("CONTRACT_SOFT_DELETE");
-    expect(mockState.auditCalls[0]!.after).toEqual({ deleted: true });
+    expect(mockState.auditCalls[0]!.after).toEqual({ deleted: true, reason: null });
   });
 
   it("子数据非空 → 抛 ENTITY_IMMUTABLE, 删除未发生", async () => {
@@ -197,7 +197,7 @@ describe("softDelete - P2034 重试", () => {
 });
 
 describe("softDelete - audit 字段", () => {
-  it("audit.before 透传, after 固定 { deleted: true }", async () => {
+  it("audit.before 透传, 未传 reason 时 after 为 { deleted: true, reason: null }", async () => {
     await softDelete(adminUser, {
       entity: "Contract",
       id: "c-1",
@@ -211,7 +211,7 @@ describe("softDelete - audit 字段", () => {
       audit: { actorId: adminUser.id, before: { status: "ACTIVE", contractNo: "QT-HT-X" } },
     });
     expect(mockState.auditCalls[0]!.before).toEqual({ status: "ACTIVE", contractNo: "QT-HT-X" });
-    expect(mockState.auditCalls[0]!.after).toEqual({ deleted: true });
+    expect(mockState.auditCalls[0]!.after).toEqual({ deleted: true, reason: null });
     expect(mockState.auditCalls[0]!.entity).toBe("Contract");
     expect(mockState.auditCalls[0]!.entityId).toBe("c-1");
   });
