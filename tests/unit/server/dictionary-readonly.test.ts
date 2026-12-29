@@ -14,7 +14,7 @@ vi.mock("@/server/db/prisma", () => ({
         label: "草稿",
         isActive: true
       })),
-      findMany: vi.fn(async () => [{ category: "CONTRACT_STATUS" }]),
+      findMany: vi.fn(async () => [{ id: "d-1", category: "CONTRACT_STATUS", sort: 1 }]),
       create: vi.fn(),
       update: vi.fn()
     },

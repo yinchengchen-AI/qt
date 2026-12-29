@@ -172,8 +172,8 @@ export async function updateDict(actor: SessionUser, id: string, input: DictUpda
     action: "DICTIONARY_UPDATE",
     entity: "Dictionary",
     entityId: id,
-    before: { label: existing.label, isActive: existing.isActive, sort: existing.sort },
-    after: { label: updated.label, isActive: updated.isActive, sort: updated.sort, category: existing.category }
+    before: { category: existing.category, label: existing.label, isActive: existing.isActive, sort: existing.sort },
+    after: { category: existing.category, label: updated.label, isActive: updated.isActive, sort: updated.sort }
   });
   return updated;
 }
@@ -194,8 +194,8 @@ export async function softDisableDict(actor: SessionUser, id: string) {
     action: "DICTIONARY_DISABLE",
     entity: "Dictionary",
     entityId: id,
-    before: { label: existing.label, isActive: true },
-    after: { category: existing.category, isActive: false }
+    before: { category: existing.category, label: existing.label, isActive: existing.isActive },
+    after: { category: existing.category, label: existing.label, isActive: false }
   });
   return updated;
 }
@@ -207,9 +207,15 @@ export async function reorder(
   await requireDictManage(actor, ACTION.UPDATE);
   const rows = await prisma.dictionary.findMany({
     where: { id: { in: items.map((i) => i.id) } },
-    select: { category: true }
+    select: { id: true, category: true, sort: true }
   });
   for (const r of rows) assertWritableCategory(r.category);
+  const cat = rows[0]?.category ?? null;
+  const beforeSorts: Record<string, number> = {};
+  for (const r of rows) beforeSorts[r.id] = r.sort;
+  // 继承 beforeSorts 键序，保证幂等重排在 JSON 对比下也不产生伪差异
+  const afterSorts: Record<string, number> = { ...beforeSorts };
+  for (const it of items) afterSorts[it.id] = it.sort;
   // 事务内逐条 update,任一失败回滚
   await prisma.$transaction(async (tx) => {
     for (const it of items) {
@@ -224,7 +230,8 @@ export async function reorder(
     action: "DICTIONARY_REORDER",
     entity: "Dictionary",
     entityId: items.map((i) => i.id).join(","),
-    after: { count: items.length, category: rows[0]?.category ?? null }
+    before: { category: cat, sorts: beforeSorts },
+    after: { category: cat, sorts: afterSorts }
   });
   return { ok: true, count: items.length };
 }
