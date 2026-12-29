@@ -6,8 +6,11 @@ import { getConfigSpec, type ConfigSpec } from "@/lib/shared/system-config-schem
 const CACHE_TTL_MS = 15_000;
 let cache: { loadedAt: number; overrides: Map<string, unknown> } | null = null;
 let inflight: Promise<void> | null = null;
+let latestIssuedSeq = 0;
+let lastAppliedSeq = 0;
 
 export function _resetConfigCacheForTests(): void {
+  lastAppliedSeq = ++latestIssuedSeq;
   cache = null;
   inflight = null;
 }
@@ -20,10 +23,15 @@ export function parseEnvValue(spec: ConfigSpec, raw: string): unknown {
 }
 
 export async function loadOverridesIntoCache(): Promise<void> {
+  const seq = ++latestIssuedSeq;
   try {
     const rows = await prisma.systemConfig.findMany();
+    if (seq < lastAppliedSeq) return;
+    lastAppliedSeq = seq;
     cache = { loadedAt: Date.now(), overrides: new Map(rows.map((r) => [r.key, r.value as unknown])) };
   } catch (error) {
+    if (seq < lastAppliedSeq) return;
+    lastAppliedSeq = seq;
     console.warn("[system-config] 读取参数覆盖失败，回退现有缓存或环境变量/默认值", error);
     cache = cache ?? { loadedAt: Date.now(), overrides: new Map() };
   }

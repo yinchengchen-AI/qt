@@ -21,6 +21,7 @@ import { CONFIG_SPECS, getConfigSpec } from "@/lib/shared/system-config-schema";
 import {
   ensureConfigFresh,
   getConfig,
+  loadOverridesIntoCache,
   parseEnvValue,
   _resetConfigCacheForTests,
 } from "@/server/services/system/config";
@@ -31,11 +32,27 @@ function mustSpec(key: string) {
   return spec;
 }
 
+function deferredRows() {
+  type Row = { key: string; value: unknown };
+  let resolveInner: ((rows: Row[]) => void) | undefined;
+  let rejectInner: ((reason?: unknown) => void) | undefined;
+  const promise = new Promise<Row[]>((resolve, reject) => {
+    resolveInner = resolve;
+    rejectInner = reject;
+  });
+  return {
+    promise,
+    resolve: (rows: Row[]) => resolveInner?.(rows),
+    reject: (reason?: unknown) => rejectInner?.(reason),
+  };
+}
+
 describe("参数引擎 CONFIG_SPECS 与读取缓存", () => {
   const OLD_ENV = { ...process.env };
   beforeEach(() => {
     _resetConfigCacheForTests();
     vi.clearAllMocks();
+    mocks.findMany.mockReset();
     mocks.findMany.mockResolvedValue([]);
   });
   afterEach(() => {
@@ -190,5 +207,91 @@ describe("参数引擎 CONFIG_SPECS 与读取缓存", () => {
     await expect(ensureConfigFresh()).resolves.toBeUndefined();
     expect(getConfig("invoice.overdueRemindDays")).toBe(30);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("reset 后旧加载晚到 resolve 不覆盖 reset 后新加载的值", async () => {
+    const oldQuery = deferredRows();
+    const newQuery = deferredRows();
+    mocks.findMany
+      .mockReturnValueOnce(oldQuery.promise)
+      .mockReturnValueOnce(newQuery.promise);
+
+    const oldLoad = ensureConfigFresh();
+    expect(mocks.findMany).toHaveBeenCalledTimes(1);
+
+    _resetConfigCacheForTests();
+    const newLoad = ensureConfigFresh();
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
+
+    newQuery.resolve([{ key: "message.archiveAfterReadDays", value: 120 }]);
+    await newLoad;
+    expect(getConfig("message.archiveAfterReadDays")).toBe(120);
+
+    oldQuery.resolve([{ key: "message.archiveAfterReadDays", value: 60 }]);
+    await oldLoad;
+    expect(getConfig("message.archiveAfterReadDays")).toBe(120);
+    await ensureConfigFresh();
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("写后直刷 loadOverridesIntoCache 不被先发起但晚到的旧 ensureConfigFresh 覆盖", async () => {
+    const preWriteQuery = deferredRows();
+    mocks.findMany
+      .mockReturnValueOnce(preWriteQuery.promise)
+      .mockResolvedValueOnce([{ key: "message.archiveAfterReadDays", value: 120 }]);
+
+    const preWriteLoad = ensureConfigFresh();
+    expect(mocks.findMany).toHaveBeenCalledTimes(1);
+
+    await loadOverridesIntoCache();
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
+    expect(getConfig("message.archiveAfterReadDays")).toBe(120);
+
+    preWriteQuery.resolve([{ key: "message.archiveAfterReadDays", value: 60 }]);
+    await preWriteLoad;
+    expect(getConfig("message.archiveAfterReadDays")).toBe(120);
+    await ensureConfigFresh();
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("reset 后旧加载晚到 reject 不写入带新 loadedAt 的空缓存而阻断后续查库", async () => {
+    delete process.env.MESSAGE_ARCHIVE_AFTER_DAYS;
+    const oldQuery = deferredRows();
+    mocks.findMany
+      .mockReturnValueOnce(oldQuery.promise)
+      .mockResolvedValueOnce([{ key: "message.archiveAfterReadDays", value: 120 }]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const oldLoad = ensureConfigFresh();
+    _resetConfigCacheForTests();
+
+    oldQuery.reject(new Error("stale query failed after reset"));
+    await expect(oldLoad).resolves.toBeUndefined();
+    expect(getConfig("message.archiveAfterReadDays")).toBe(90);
+
+    await ensureConfigFresh();
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
+    expect(getConfig("message.archiveAfterReadDays")).toBe(120);
+    await ensureConfigFresh();
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("新缓存已生效后旧加载晚到 reject 不覆盖新缓存或刷新 TTL", async () => {
+    const oldQuery = deferredRows();
+    mocks.findMany
+      .mockReturnValueOnce(oldQuery.promise)
+      .mockResolvedValueOnce([{ key: "message.archiveAfterReadDays", value: 120 }]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const oldLoad = ensureConfigFresh();
+    _resetConfigCacheForTests();
+    await ensureConfigFresh();
+    expect(getConfig("message.archiveAfterReadDays")).toBe(120);
+
+    oldQuery.reject(new Error("stale query failed after newer cache applied"));
+    await expect(oldLoad).resolves.toBeUndefined();
+    expect(getConfig("message.archiveAfterReadDays")).toBe(120);
+    await ensureConfigFresh();
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
   });
 });
