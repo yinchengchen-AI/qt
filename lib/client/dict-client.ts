@@ -44,6 +44,20 @@ export async function refreshDict(category: string) {
   cache.set(category, data);
   // 触发所有挂载中的 useDict(category) 用新数据重渲染 (SWR key 与 useDict 内部一致)
   await mutate(["dict", category], data, { revalidate: false });
+  await mutate(["dict-label-map", category]);
+}
+
+export function useDictLabelMap(category: string): Record<string, string> {
+  const { data } = useSWR<Record<string, string>>(
+    category ? ["dict-label-map", category] : null,
+    async () => {
+      const res = await fetch(`/api/dictionaries?view=labelMap&category=${encodeURIComponent(category)}`, { credentials: "include" });
+      const j = await res.json();
+      return j.code === 0 && j.data ? (j.data as Record<string, string>) : {};
+    },
+    { revalidateOnFocus: false }
+  );
+  return data ?? {};
 }
 
 

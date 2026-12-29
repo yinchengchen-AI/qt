@@ -23,6 +23,7 @@ const query = z.object({
   ip: z.string().optional(),
   status: z.enum(["SUCCESS", "FAILURE"]).optional(),
   keyword: z.string().trim().min(1).max(100).optional(),
+  dictCategory: z.string().trim().min(1).max(60).optional(),
   sortBy: z.enum(["at", "action", "entity"]).optional(),
   sortOrder: z.enum(["asc", "desc"]).optional(),
   from: z.string().optional(),

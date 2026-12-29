@@ -5,7 +5,7 @@ import { prisma } from "@/server/db/prisma";
 import { requireSession } from "@/server/auth/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
-import { listAll, createDict } from "@/server/services/admin/dictionary";
+import { listAll, createDict, getDictLabelMap } from "@/server/services/admin/dictionary";
 import {
   dictCreateSchema,
   dictListQuerySchema,
@@ -20,6 +20,11 @@ export async function GET(req: Request) {
       const user = await requireSession();
       const url = new URL(req.url);
       const sp = Object.fromEntries(url.searchParams);
+
+      if (sp.view === "labelMap") {
+        const { category } = legacyQuery.parse(sp);
+        return ok(await getDictLabelMap(user, category));
+      }
 
       // 兼容老用法:?category=xxx (给下拉用,只返回 isActive=true)
       if (sp.category && !sp.page && !sp.includeInactive && !sp.keyword) {

@@ -19,6 +19,7 @@ const query = z.object({
   status: z.enum(["SUCCESS", "FAILURE"]).optional(),
   // 模糊关键字：对象ID / 请求路径 / 请求ID / 失败原因 / 对象可读名
   keyword: z.string().trim().min(1).max(100).optional(),
+  dictCategory: z.string().trim().min(1).max(60).optional(),
   // 排序(白名单):sortBy 缺省 at,sortOrder 缺省 desc
   sortBy: z.enum(["at", "action", "entity"]).optional(),
   sortOrder: z.enum(["asc", "desc"]).optional(),

@@ -38,6 +38,8 @@ export type OperationLogQuery = {
   sortOrder?: "asc" | "desc";
   from?: Date;
   to?: Date;
+  /** 字典类目过滤：匹配 Dictionary 日志 diff.after.category */
+  dictCategory?: string;
 };
 
 export type OperationLogActor =
@@ -102,6 +104,9 @@ export function buildOperationLogWhere(
             ...(p.to ? { lte: p.to } : {}),
           },
         }
+      : {}),
+    ...(p.dictCategory
+      ? { AND: [{ entity: "Dictionary" }, { diff: { path: ["after", "category"], equals: p.dictCategory } }] }
       : {}),
   };
 }
