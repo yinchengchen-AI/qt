@@ -1,20 +1,23 @@
 // POST /api/jobs/certificates/expire-check
-// CRON_SECRET 鉴权(从请求头 x-cron-secret 读取)
+// 双通道鉴权（CRON_SECRET Bearer / x-cron-secret 或 session SYSTEM_OPS.UPDATE），走 executeJob 落 JobRun
 import { ok, err } from "@/server/http/api";
-import { runCertificateExpiryCheck } from "@/server/jobs/certificate-expiry-check";
+import { runWithRequestContext } from "@/server/http/request-context";
+import { assertCronOrPermission } from "@/server/auth/job-auth";
+import { executeJob } from "@/server/services/system/jobs";
 
 export async function POST(req: Request) {
-  const secret = req.headers.get("x-cron-secret");
-  if (!process.env.CRON_SECRET || secret !== process.env.CRON_SECRET) {
-    return new Response(JSON.stringify({ code: 401, message: "unauthorized" }), {
-      status: 401,
-      headers: { "content-type": "application/json" }
-    });
-  }
-  try {
-    const result = await runCertificateExpiryCheck();
-    return ok({ data: result });
-  } catch (e) {
-    return err(e);
-  }
+  return runWithRequestContext(req, async () => {
+    try {
+      const auth = await assertCronOrPermission(req);
+      const r = await executeJob({
+        code: "certificate-expiry-check",
+        triggerType: auth.via === "cron" ? "CRON" : "MANUAL",
+        ...(auth.via === "session" ? { actorId: auth.user.id } : {}),
+        force: true,
+      });
+      return ok({ data: r.jobRun ?? { skipped: true } });
+    } catch (e) {
+      return err(e);
+    }
+  });
 }

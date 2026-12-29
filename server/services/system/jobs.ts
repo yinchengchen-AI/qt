@@ -1,9 +1,12 @@
 import type { JobRun, Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { audit } from "@/server/audit";
+import { requirePermission } from "@/server/auth/permissions";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
-import { SYSTEM_USER_ID } from "@/lib/shared/system";
+import { SYSTEM_USER_ID, isSystemUser } from "@/lib/shared/system";
+import { ACTION, RESOURCE } from "@/lib/shared/permissions";
+import type { SessionUser } from "@/lib/types/session";
 import {
   JOB_DEFINITIONS,
   getJobDefinition,
@@ -172,4 +175,77 @@ export async function executeJob(opts: ExecuteJobOptions): Promise<ExecuteJobRes
     skipped: false,
     jobRun: { ...running, ...updated },
   };
+}
+
+export type ListJobRunsParams = {
+  page: number;
+  pageSize: number;
+  jobName?: string;
+  status?: string;
+  triggerType?: string;
+  batchId?: string;
+  from?: Date;
+  to?: Date;
+};
+
+/** 分页查询 JobRun 执行记录（SYSTEM_OPS.READ），时间转 ISO 字符串并附带操作人姓名 */
+export async function listJobRuns(
+  user: SessionUser,
+  params: ListJobRunsParams
+): Promise<{
+  list: Array<Record<string, unknown> & { triggeredByName: string | null }>;
+  total: number;
+  page: number;
+  pageSize: number;
+}> {
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_OPS, ACTION.READ);
+
+  const where: Prisma.JobRunWhereInput = {
+    ...(params.jobName ? { jobName: params.jobName } : {}),
+    ...(params.status ? { status: params.status } : {}),
+    ...(params.triggerType ? { triggerType: params.triggerType } : {}),
+    ...(params.batchId ? { batchId: params.batchId } : {}),
+    ...(params.from || params.to
+      ? {
+          startedAt: {
+            ...(params.from ? { gte: params.from } : {}),
+            ...(params.to ? { lte: params.to } : {}),
+          },
+        }
+      : {}),
+  };
+
+  const [rows, total] = await Promise.all([
+    prisma.jobRun.findMany({
+      where,
+      orderBy: [{ startedAt: "desc" }],
+      skip: (params.page - 1) * params.pageSize,
+      take: params.pageSize,
+    }),
+    prisma.jobRun.count({ where }),
+  ]);
+
+  const actorIds = Array.from(
+    new Set(
+      rows
+        .filter((r) => r.triggeredById && r.triggerType !== "CRON" && !isSystemUser(r.triggeredById))
+        .map((r) => r.triggeredById as string)
+    )
+  );
+  const users = actorIds.length > 0
+    ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })
+    : [];
+  const nameMap = new Map<string, string>(users.map((u) => [u.id, u.name] as const));
+
+  const list = rows.map((r) => ({
+    ...r,
+    startedAt: r.startedAt.toISOString(),
+    finishedAt: r.finishedAt?.toISOString() ?? null,
+    triggeredByName:
+      r.triggeredById && r.triggerType !== "CRON" && !isSystemUser(r.triggeredById)
+        ? (nameMap.get(r.triggeredById) ?? null)
+        : null,
+  }));
+
+  return { list, total, page: params.page, pageSize: params.pageSize };
 }

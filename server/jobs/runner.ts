@@ -1,21 +1,8 @@
-// 定时任务统一入口：被 /api/jobs/run 路由调用
-// 每个 job 接受 prisma + now，返回统计
+// 定时任务入口：runAllJobs 委托注册表执行；contractExpiringJob / invoiceOverdueJob 供注册表与兼容调用使用
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { emit } from "@/server/events/bus";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
-
-import { tickPublishableDrafts, tickCompletionCandidates } from "@/server/jobs/contract-automation";
-import { runCertificateExpiryCheck } from "@/server/jobs/certificate-expiry-check";
-import { tickStaleContracts } from "@/server/jobs/stale-contract";
-import { runMessageArchive } from "@/server/jobs/message-archive";
-import { runMessageRecyclePurge } from "@/server/jobs/message-recycle-purge";
-import { runAgingSnapshot } from "@/server/jobs/aging-snapshot";
-import { runRiskScoreSnapshot } from "@/server/jobs/risk-score-snapshot";
-import { runContractRenewalRemind } from "@/server/jobs/contract-renewal-remind";
-import { runDailyLinkageCheck } from "@/server/jobs/daily-linkage-check";
-import { runAiMaintenance } from "@/server/jobs/ai-maintenance";
-import { runScheduledAiWorker } from "@/server/services/ai/orchestrator";
 
 /**
  * 单个 job 一次执行的统计。
@@ -31,6 +18,8 @@ export type JobResult = {
   durationMs: number;
   /** 失败时的错误信息；成功时不存在 */
   error?: string;
+  /** 因最小间隔节流或并发执行中等原因跳过 */
+  skipped?: boolean;
 };
 
 // cron 任务的去重查询都按 "今日 (type + entityId + receiverUserId)" 维度
@@ -41,80 +30,15 @@ const todayStart = (now: Date) => {
   return t;
 };
 
-export async function runAllJobs(now = new Date()): Promise<JobResult[]> {
-  const admins = await prisma.user.findMany({
-    where: { role: { code: "ADMIN" }, deletedAt: null, status: "ACTIVE", isSystem: false },
-    select: { id: true }
-  });
-  const jobs = [
-    { name: "contract-expiring", run: () => contractExpiringJob(now, admins) },
-    { name: "invoice-overdue", run: () => invoiceOverdueJob(now, admins) },
-    { name: "contract-auto-publish", run: () => tickPublishableDrafts() },
-    { name: "contract-auto-complete", run: () => tickCompletionCandidates(now) },
-    { name: "contract-stale-notify", run: () => tickStaleContracts(now) },
-    // 03:00 hourly tick 内:把已读超过 90 天的 inbox 搬到 MessageArchive
-    { name: "message-archive", run: async () => {
-        const r = await runMessageArchive(now);
-        return {
-          job: "message-archive",
-          created: r.archived,
-          scanned: r.batch,
-          durationMs: 0
-        };
-    } },
-    // v0.24.0: 回收站超过 N 天(默认 30)的软删消息 hard delete
-    { name: "message-recycle-purge", run: async () => {
-        const r = await runMessageRecyclePurge(now);
-        return {
-          job: "message-recycle-purge",
-          created: 0,
-          scanned: r.batch,
-          updated: r.purged,
-          durationMs: 0
-        };
-    } },
-    // P0-11: 证书到期检查,跟 01:00 通用入口打通,便于监控和手动触发
-    {
-      name: "certificate-expiry-check",
-      run: async () => {
-        const r = await runCertificateExpiryCheck(now);
-        return {
-          job: "certificate-expiry-check",
-          created: r.sent,
-          scanned: r.scanned,
-          durationMs: 0
-        };
-      }
-    },
-    // 账龄趋势预计算:每日幂等写近 30 天 AgingSnapshot,getAgingTrend 读表 O(N)
-    {
-      name: "aging-snapshot",
-      run: async () => {
-        const r = await runAgingSnapshot(now);
-        return {
-          job: "aging-snapshot",
-          created: 0,
-          scanned: 0,
-          updated: r.upserted,
-          durationMs: 0
-        };
-      }
-    },
-    // Phase 2: 合同风险评分日快照 + 升档消息 (RISK_LEVEL_UP)
-    { name: "risk-score-snapshot", run: () => runRiskScoreSnapshot(now) },
-    // 续签/联动提醒: 14 天冷却 + 关键变化触发 + 仅必要负责人接收
-    { name: "contract-renewal-remind", run: () => runContractRenewalRemind(now) },
-    { name: "daily-linkage-check", run: () => runDailyLinkageCheck(now) },
-    // AI 过期缓存 (7 天后) 与 180 天前用量日志清理
-    { name: "ai-maintenance", run: () => runAiMaintenance(now) },
-    { name: "ai-task-worker", run: () => runScheduledAiWorker() }
-  ] as const;
-  const settled = await Promise.allSettled(jobs.map((j) => j.run()));
-  return settled.map((s, i) => {
-    if (s.status === "fulfilled") return s.value;
-    const reason = s.reason instanceof Error ? s.reason.message : String(s.reason);
-    console.warn(`[runAllJobs] ${jobs[i]!.name} failed:`, reason);
-    return { job: jobs[i]!.name, created: 0, scanned: 0, durationMs: 0, error: reason };
+export async function runAllJobs(
+  now = new Date(),
+  opts?: { triggerType?: "CRON" | "MANUAL"; actorId?: string }
+): Promise<JobResult[]> {
+  const { runAllJobsViaRegistry } = await import("@/server/jobs/run-all");
+  return runAllJobsViaRegistry({
+    now,
+    triggerType: opts?.triggerType ?? "CRON",
+    ...(opts?.actorId ? { actorId: opts.actorId } : {}),
   });
 }
 
