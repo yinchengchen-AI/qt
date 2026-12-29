@@ -144,14 +144,17 @@ export function resolveSelectedCategory(
 }
 
 /**
- * 当前页内上移/下移一行：不可变拷贝交换相邻项后，按原 sort 升序序列重新赋值。
+ * 当前页内上移/下移一行（不可变交换相邻项）：
+ * - sort 全部互异：沿用原 sort 多重集升序序列赋给新顺序第 i 项
+ * - 存在重复 sort（如大量默认 sort=0）：整页按基准 start（sortedSorts[0] ?? 0）步长 10 重编号为互异整数，
+ *   若最大值超过 9999 则回退为 i（0,1,2...），保证服务端按 sort asc, code asc 排序严格等于目标交换顺序
  * 不修改入参数组或行对象；越界或无需调整时返回 null。
  */
-export function planSwapReorder(
-  rows: readonly DictManageRow[],
+export function planMoveRow(
+  rows: readonly Pick<DictManageRow, "id" | "code" | "sort">[],
   index: number,
   direction: "up" | "down",
-): { nextRows: DictManageRow[]; items: Array<{ id: string; sort: number }> } | null {
+): { items: Array<{ id: string; sort: number }> } | null {
   if (index < 0 || index >= rows.length) return null;
   const target = direction === "up" ? index - 1 : index + 1;
   if (target < 0 || target >= rows.length) return null;
@@ -164,9 +167,23 @@ export function planSwapReorder(
   next[target] = a;
 
   const sortedSorts = rows.map((r) => r.sort).sort((x, y) => x - y);
-  const nextRows = next.map((r, i) => ({ ...r, sort: sortedSorts[i] ?? r.sort }));
-  const items = nextRows.map((r) => ({ id: r.id, sort: r.sort }));
-  return { nextRows, items };
+  const hasDuplicateSort = sortedSorts.some((s, i) => i > 0 && s === sortedSorts[i - 1]);
+
+  if (!hasDuplicateSort) {
+    return {
+      items: next.map((r, i) => ({ id: r.id, sort: sortedSorts[i] ?? r.sort })),
+    };
+  }
+
+  const start = Math.max(0, Math.floor(sortedSorts[0] ?? 0));
+  const maxSort = start + (next.length - 1) * 10;
+  const useStep = maxSort <= 9999;
+  return {
+    items: next.map((r, i) => ({
+      id: r.id,
+      sort: useStep ? start + i * 10 : i,
+    })),
+  };
 }
 
 /** 普通分页查询 URL：keyword 非空（去首尾空格后）才拼 */

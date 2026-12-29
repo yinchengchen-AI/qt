@@ -46,7 +46,7 @@ import {
   canViewOperationLog,
   DEFAULT_DICT_CATEGORY,
   flattenRegionTree,
-  planSwapReorder,
+  planMoveRow,
   REGION_TREE_URL,
   resolveSelectedCategory,
   type CategorySummary,
@@ -80,6 +80,26 @@ function consumeConfirm(instance: unknown): void {
     () => undefined,
     () => undefined,
   );
+}
+
+type DictListViewQuery = {
+  selected: string;
+  page: number;
+  pageSize: number;
+  includeInactive: boolean;
+  keyword: string;
+  isTree: boolean;
+};
+
+function viewQueryKey(v: DictListViewQuery): string {
+  return JSON.stringify([
+    v.selected,
+    v.page,
+    v.pageSize,
+    v.includeInactive,
+    v.keyword,
+    v.isTree,
+  ]);
 }
 
 export function DictManageTab() {
@@ -124,6 +144,13 @@ export function DictManageTab() {
 
   const spec = getDictSpec(selected);
   const isTree = spec?.shape === "tree";
+  const viewQuery: DictListViewQuery = useMemo(
+    () => ({ selected, page, pageSize, includeInactive, keyword: appliedKeyword, isTree }),
+    [selected, page, pageSize, includeInactive, appliedKeyword, isTree],
+  );
+  const viewRef = useRef<DictListViewQuery>(viewQuery);
+  viewRef.current = viewQuery;
+
   const isEditableCategory = Boolean(spec && spec.group === "editable" && !spec.readonly);
   const categoryLabel = spec?.label ?? selected;
 
@@ -139,60 +166,48 @@ export function DictManageTab() {
     }
   }, [message]);
 
-  // REGION 树固定 URL（不能拼 page/includeInactive/keyword，否则路由退化为普通分页分支）
-  const loadTreeRows = useCallback(async () => {
+  // 稳定 loader：从 viewRef 读取调用时的最新视图参数；响应返回时同时校验请求序号与最新视图 key
+  const loadRows = useCallback(async () => {
+    const view = viewRef.current;
+    const key = viewQueryKey(view);
     const seq = ++rowsSeqRef.current;
+    const isCurrent = () => seq === rowsSeqRef.current && viewQueryKey(viewRef.current) === key;
     setLoading(true);
     try {
-      const nodes = await requestData<Parameters<typeof flattenRegionTree>[0]>(REGION_TREE_URL);
-      if (seq !== rowsSeqRef.current) return;
-      const flat = flattenRegionTree(nodes);
-      setRows(flat);
-      setTotal(flat.length);
+      if (view.isTree) {
+        // REGION 树固定 URL（不能拼 page/includeInactive/keyword，否则路由退化为普通分页分支）
+        const nodes = await requestData<Parameters<typeof flattenRegionTree>[0]>(REGION_TREE_URL);
+        if (!isCurrent()) return;
+        const flat = flattenRegionTree(nodes);
+        setRows(flat);
+        setTotal(flat.length);
+      } else {
+        const url = buildDictListUrl({
+          category: view.selected,
+          includeInactive: view.includeInactive,
+          keyword: view.keyword,
+          page: view.page,
+          pageSize: view.pageSize,
+        });
+        const data = await requestData<{
+          list: DictManageRow[];
+          total: number;
+          page: number;
+          pageSize: number;
+        }>(url);
+        if (!isCurrent()) return;
+        setRows(data.list ?? []);
+        setTotal(data.total ?? 0);
+      }
     } catch (e) {
-      if (seq !== rowsSeqRef.current) return;
+      if (!isCurrent()) return;
       setRows([]);
       setTotal(0);
       message.error((e as Error).message || "加载字典失败");
     } finally {
-      if (seq === rowsSeqRef.current) setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [message]);
-
-  const loadTableRows = useCallback(async () => {
-    const seq = ++rowsSeqRef.current;
-    setLoading(true);
-    try {
-      const url = buildDictListUrl({
-        category: selected,
-        includeInactive,
-        keyword: appliedKeyword,
-        page,
-        pageSize,
-      });
-      const data = await requestData<{
-        list: DictManageRow[];
-        total: number;
-        page: number;
-        pageSize: number;
-      }>(url);
-      if (seq !== rowsSeqRef.current) return;
-      setRows(data.list ?? []);
-      setTotal(data.total ?? 0);
-    } catch (e) {
-      if (seq !== rowsSeqRef.current) return;
-      setRows([]);
-      setTotal(0);
-      message.error((e as Error).message || "加载字典失败");
-    } finally {
-      if (seq === rowsSeqRef.current) setLoading(false);
-    }
-  }, [selected, includeInactive, appliedKeyword, page, pageSize, message]);
-
-  const loadRows = useCallback(async () => {
-    if (isTree) return loadTreeRows();
-    return loadTableRows();
-  }, [isTree, loadTreeRows, loadTableRows]);
 
   useEffect(() => {
     void loadSummary();
@@ -202,11 +217,12 @@ export function DictManageTab() {
   }, [loadSummary]);
 
   useEffect(() => {
+    viewRef.current = viewQuery;
     void loadRows();
     return () => {
       rowsSeqRef.current += 1;
     };
-  }, [loadRows]);
+  }, [viewQuery, loadRows]);
 
   const handleSelectCategory = useCallback((next: string) => {
     setSelected(next);
@@ -226,10 +242,15 @@ export function DictManageTab() {
     if (fallback !== selected) handleSelectCategory(fallback);
   }, [summaries, selected, handleSelectCategory]);
 
+  // 稳定 afterMutate：写请求与 refreshDict 完成后均从最新视图触发刷新，绝不复用过期闭包的 selected/loadRows
   const afterMutate = useCallback(async () => {
-    await refreshDict(selected).catch(() => undefined);
+    await refreshDict(viewRef.current.selected).catch(() => undefined);
     await Promise.all([loadRows(), loadSummary()]);
-  }, [selected, loadRows, loadSummary]);
+  }, [loadRows, loadSummary]);
+
+  const handleMutated = useCallback(() => {
+    void afterMutate();
+  }, [afterMutate]);
 
   async function performToggle(row: DictManageRow, next: boolean): Promise<boolean> {
     if (rowBusyId) return false;
@@ -294,7 +315,7 @@ export function DictManageTab() {
     if (reordering) return;
     const index = rows.findIndex((item) => item.id === row.id);
     if (index < 0) return;
-    const plan = planSwapReorder(rows, index, direction);
+    const plan = planMoveRow(rows, index, direction);
     if (!plan) return;
     setReordering(true);
     try {
@@ -698,17 +719,13 @@ export function DictManageTab() {
           setEditOpen(false);
           setEditTarget(null);
         }}
-        onSaved={() => {
-          void afterMutate();
-        }}
+        onSaved={handleMutated}
       />
 
       <CreateDictDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        onSaved={() => {
-          void afterMutate();
-        }}
+        onSaved={handleMutated}
         defaultCategory={selected}
       />
 
@@ -717,9 +734,7 @@ export function DictManageTab() {
         categoryLabel={categoryLabel}
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        onImported={() => {
-          void afterMutate();
-        }}
+        onImported={handleMutated}
       />
 
       <DictChangeLogDrawer

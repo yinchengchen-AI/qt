@@ -8,7 +8,7 @@ import {
   canViewOperationLog,
   flattenRegionTree,
   hasResourceAction,
-  planSwapReorder,
+  planMoveRow,
   REGION_TREE_URL,
   resolveSelectedCategory,
   validateImportFile,
@@ -98,44 +98,181 @@ describe("flattenRegionTree：REGION DictTreeNode[] 拍平", () => {
   });
 });
 
-describe("planSwapReorder：当前页相邻交换与 sort 重排", () => {
-  const rows: DictManageRow[] = [
-    { id: "a", category: "CUSTOMER_INDUSTRY", code: "A", label: "甲", sort: 10, isActive: true, parentCode: null, createdAt: "c1", usageCount: 3, updatedAt: "u1" },
-    { id: "b", category: "CUSTOMER_INDUSTRY", code: "B", label: "乙", sort: 20, isActive: true, parentCode: null, createdAt: "c2", usageCount: 0, updatedAt: "u2" },
-    { id: "c", category: "CUSTOMER_INDUSTRY", code: "C", label: "丙", sort: 5, isActive: true, parentCode: null, createdAt: "c3", usageCount: 1, updatedAt: "u3" },
-  ];
-  for (const r of rows) Object.freeze(r);
-  Object.freeze(rows);
+describe("planMoveRow：当前页相邻交换与 sort 重排（含重复 sort 破平）", () => {
+  type ServerRow = { id: string; code: string; sort: number };
 
-  it("下移第一行：不可变交换位置并按原 sort 升序序列重新赋值，不改入参", () => {
-    const beforeSnapshot = JSON.parse(JSON.stringify(rows));
-    const plan = planSwapReorder(rows, 0, "down");
-    expect(plan).not.toBeNull();
-    expect(plan!.nextRows.map((r) => r.id)).toEqual(["b", "a", "c"]);
-    expect(plan!.items).toEqual([
-      { id: "b", sort: 5 },
-      { id: "a", sort: 10 },
-      { id: "c", sort: 20 },
-    ]);
-    expect(plan!.nextRows[1]).toMatchObject({ id: "a", usageCount: 3, label: "甲", updatedAt: "u1" });
-    expect(plan!.nextRows[0]).not.toBe(rows[1]);
-    expect(rows).toEqual(beforeSnapshot);
+  /** 模拟服务端落库后按 listAll 的 orderBy [{ sort: "asc" }, { code: "asc" }] 重新查询 */
+  function simulateServerOrder(
+    dbRows: readonly ServerRow[],
+    items: Array<{ id: string; sort: number }>,
+  ): ServerRow[] {
+    const sortMap = new Map(items.map((it) => [it.id, it.sort]));
+    return dbRows
+      .map((r) => ({ ...r, sort: sortMap.get(r.id) ?? r.sort }))
+      .sort((a, b) => a.sort - b.sort || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+  }
+
+  function targetAfterMove(rows: readonly ServerRow[], index: number, direction: "up" | "down"): string[] {
+    const ids = rows.map((r) => r.id);
+    const target = direction === "up" ? index - 1 : index + 1;
+    const next = [...ids];
+    const tmp = next[index]!;
+    next[index] = next[target]!;
+    next[target] = tmp;
+    return next;
+  }
+
+  it("① 全部默认 sort=0：上移/下移后模拟服务端 (sort asc, code asc) 排序严格等于目标交换顺序（含连续多次移动）", () => {
+    let current: ServerRow[] = [
+      { id: "r1", code: "A", sort: 0 },
+      { id: "r2", code: "B", sort: 0 },
+      { id: "r3", code: "C", sort: 0 },
+      { id: "r4", code: "D", sort: 0 },
+    ];
+
+    const moves: Array<[number, "up" | "down"]> = [
+      [0, "down"], // [r2, r1, r3, r4] —— 若 sort 全仍为 0，code asc 会退回 [r1, r2, ...]
+      [3, "up"],
+      [1, "down"],
+      [2, "up"],
+    ];
+    for (const [index, direction] of moves) {
+      const expectedIds = targetAfterMove(current, index, direction);
+      const plan = planMoveRow(current, index, direction);
+      expect(plan).not.toBeNull();
+      current = simulateServerOrder(current, plan!.items);
+      expect(current.map((r) => r.id)).toEqual(expectedIds);
+    }
+
+    // 末尾上移一次单独验证
+    const lastUp = planMoveRow(
+      [
+        { id: "a", code: "A", sort: 0 },
+        { id: "b", code: "B", sort: 0 },
+        { id: "c", code: "C", sort: 0 },
+      ],
+      2,
+      "up",
+    );
+    const reordered = simulateServerOrder(
+      [
+        { id: "a", code: "A", sort: 0 },
+        { id: "b", code: "B", sort: 0 },
+        { id: "c", code: "C", sort: 0 },
+      ],
+      lastUp!.items,
+    );
+    expect(reordered.map((r) => r.id)).toEqual(["a", "c", "b"]);
   });
 
-  it("上移末行边界内生效；首尾越界返回 null", () => {
-    const last = planSwapReorder(rows, 2, "up");
-    expect(last?.nextRows.map((r) => r.id)).toEqual(["a", "c", "b"]);
-    expect(last?.items).toEqual([
-      { id: "a", sort: 5 },
-      { id: "c", sort: 10 },
-      { id: "b", sort: 20 },
-    ]);
+  it("② sort 全部互异时保留原 sort 多重集（不可变、不改入参），且服务端排序等于目标顺序", () => {
+    const rows: DictManageRow[] = [
+      { id: "a", category: "CUSTOMER_INDUSTRY", code: "A", label: "甲", sort: 30, isActive: true, parentCode: null, createdAt: "c1", usageCount: 3, updatedAt: "u1" },
+      { id: "b", category: "CUSTOMER_INDUSTRY", code: "B", label: "乙", sort: 10, isActive: true, parentCode: null, createdAt: "c2", usageCount: 0, updatedAt: "u2" },
+      { id: "c", category: "CUSTOMER_INDUSTRY", code: "C", label: "丙", sort: 20, isActive: true, parentCode: null, createdAt: "c3", usageCount: 1, updatedAt: "u3" },
+    ];
+    for (const r of rows) Object.freeze(r);
+    Object.freeze(rows);
 
-    expect(planSwapReorder(rows, 0, "up")).toBeNull();
-    expect(planSwapReorder(rows, rows.length - 1, "down")).toBeNull();
-    expect(planSwapReorder(rows, -1, "up")).toBeNull();
-    expect(planSwapReorder(rows, rows.length, "down")).toBeNull();
-    expect(planSwapReorder([], 0, "up")).toBeNull();
+    const plan = planMoveRow(rows, 0, "down");
+    expect(plan).toEqual({
+      items: [
+        { id: "b", sort: 10 },
+        { id: "a", sort: 20 },
+        { id: "c", sort: 30 },
+      ],
+    });
+    expect(plan!.items.map((i) => i.sort).sort((x, y) => x - y)).toEqual([10, 20, 30]);
+    expect(rows.map((r) => r.id)).toEqual(["a", "b", "c"]);
+    expect(rows.map((r) => r.sort)).toEqual([30, 10, 20]);
+
+    const serverSorted = simulateServerOrder(rows, plan!.items);
+    expect(serverSorted.map((r) => r.id)).toEqual(["b", "a", "c"]);
+  });
+
+  it("③ 非相邻重复 sort（如 [10, 10, 5]）移动后按服务端 sort 排序严格等于目标顺序", () => {
+    const base: ServerRow[] = [
+      { id: "x1", code: "X10", sort: 10 },
+      { id: "x2", code: "X20", sort: 10 },
+      { id: "x3", code: "X05", sort: 5 },
+    ];
+
+    for (const [index, direction] of [[2, "up"], [0, "down"], [1, "up"]] as Array<[number, "up" | "down"]>) {
+      const expectedIds = targetAfterMove(base, index, direction);
+      const plan = planMoveRow(base, index, direction);
+      expect(plan).not.toBeNull();
+      const sorts = plan!.items.map((i) => i.sort);
+      expect(new Set(sorts).size).toBe(sorts.length);
+      expect(simulateServerOrder(base, plan!.items).map((r) => r.id)).toEqual(expectedIds);
+    }
+  });
+
+  it("④ 首项上移 / 末项下移 / 越界返回 null", () => {
+    const rows = [
+      { id: "a", code: "A", sort: 0 },
+      { id: "b", code: "B", sort: 0 },
+    ];
+    expect(planMoveRow(rows, 0, "up")).toBeNull();
+    expect(planMoveRow(rows, rows.length - 1, "down")).toBeNull();
+    expect(planMoveRow(rows, -1, "up")).toBeNull();
+    expect(planMoveRow(rows, rows.length, "down")).toBeNull();
+    expect(planMoveRow([], 0, "up")).toBeNull();
+    const single = [{ id: "s", code: "S", sort: 0 }];
+    expect(planMoveRow(single, 0, "up")).toBeNull();
+    expect(planMoveRow(single, 0, "down")).toBeNull();
+  });
+
+  it("⑤ 边界 sort 值始终为 0..9999 整数，超过 9999 回退为 i 序列", () => {
+    // start=9989，2 行最大值恰好 9999，不超上限故保留步长 10
+    const exactMax = planMoveRow(
+      [
+        { id: "a", code: "A", sort: 9989 },
+        { id: "b", code: "B", sort: 9989 },
+      ],
+      0,
+      "down",
+    );
+    expect(exactMax).toEqual({
+      items: [
+        { id: "b", sort: 9989 },
+        { id: "a", sort: 9999 },
+      ],
+    });
+
+    // start=9990，maxSort=10000 > 9999，回退为 i（0,1）
+    const overflow = planMoveRow(
+      [
+        { id: "a", code: "A", sort: 9990 },
+        { id: "b", code: "B", sort: 9990 },
+        { id: "c", code: "C", sort: 9995 },
+      ],
+      1,
+      "up",
+    );
+    expect(overflow).toEqual({
+      items: [
+        { id: "b", sort: 0 },
+        { id: "a", sort: 1 },
+        { id: "c", sort: 2 },
+      ],
+    });
+
+    // 整页 200 行全 sort=0 时重编号仍全部为 <= 9999 的互异整数且顺序严格匹配
+    const large = Array.from({ length: 200 }, (_, i) => ({
+      id: `id-${i}`,
+      code: `C${String(i).padStart(4, "0")}`,
+      sort: 0,
+    }));
+    const plan = planMoveRow(large, 0, "down");
+    expect(plan).not.toBeNull();
+    for (const it of plan!.items) {
+      expect(Number.isInteger(it.sort)).toBe(true);
+      expect(it.sort).toBeGreaterThanOrEqual(0);
+      expect(it.sort).toBeLessThanOrEqual(9999);
+    }
+    expect(simulateServerOrder(large, plan!.items).map((r) => r.id)).toEqual(
+      targetAfterMove(large, 0, "down"),
+    );
   });
 });
 
