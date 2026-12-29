@@ -103,6 +103,7 @@ const FULL_ACTION_META: Record<string, { label: string; tone: ActionTone }> = {
   DICT_BATCH_ENABLE: { label: "批量启用", tone: "success" },
   DICT_BATCH_DISABLE: { label: "批量停用", tone: "warning" },
   DICT_IMPORT: { label: "字典导入", tone: "success" },
+  ATTACHMENT_SOFT_DELETE: { label: "附件软删", tone: "warning" },
   SYSTEM_CONFIG_UPDATE: { label: "修改系统参数", tone: "default" },
   SYSTEM_CONFIG_RESET: { label: "恢复默认参数", tone: "warning" },
   JOB_TRIGGER_MANUAL: { label: "手动触发任务", tone: "processing" },

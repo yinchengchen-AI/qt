@@ -8,6 +8,7 @@ import { HeadObjectCommand } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
+import { audit } from "@/server/audit";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
 import { hasPermission, RESOURCE, ACTION } from "@/lib/shared/permissions";
@@ -351,10 +352,19 @@ export async function presignDownload(input: PresignDownloadInput): Promise<Pres
   };
 }
 
-async function markAttachmentSoftDeleted(attachmentId: string): Promise<void> {
+async function markAttachmentSoftDeleted(attachmentId: string, actorUserId: string): Promise<void> {
+  const now = new Date();
   await prisma.$transaction(async (tx) => {
-    await tx.attachment.update({ where: { id: attachmentId }, data: { deletedAt: new Date() } });
+    const att = await tx.attachment.update({ where: { id: attachmentId }, data: { deletedAt: now } });
     await tx.contractOcrResult.deleteMany({ where: { attachmentId } });
+    await audit(tx, {
+      actorId: actorUserId,
+      action: "ATTACHMENT_SOFT_DELETE",
+      entity: "Attachment",
+      entityId: attachmentId,
+      before: { originalName: att.originalName },
+      after: { deleted: true, deletedAt: now.toISOString() },
+    });
   });
 }
 
@@ -371,7 +381,7 @@ export async function softDeleteAttachment(attachmentId: string, userId: string)
   // 走 assertCanManageDeliverables 复用同一份鉴权逻辑
   if (att.isDeliverable) {
     await assertCanManageDeliverables(userId, att.contractId);
-    await markAttachmentSoftDeleted(attachmentId);
+    await markAttachmentSoftDeleted(attachmentId, userId);
     return;
   }
   // 非交付物附件: 沿用旧规则 — 上传者本人 / 合同 owner / 发票 applicant / 发票所属合同 owner / admin
@@ -405,7 +415,7 @@ export async function softDeleteAttachment(attachmentId: string, userId: string)
       throw new ApiError(ERROR_CODES.FORBIDDEN, "无权删除此附件", 403);
     }
   }
-  await markAttachmentSoftDeleted(attachmentId);
+  await markAttachmentSoftDeleted(attachmentId, userId);
   // 同步清理合同 attachments JSON 快照,避免详情页/编辑页出现已删除附件
   if (att.contractId && !att.isDeliverable) {
     await removeAttachmentFromContractSnapshot(att.contractId, attachmentId);
