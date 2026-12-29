@@ -543,44 +543,192 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
  * 通常不需要, save 时已自动触发; 这里是兜底入口, 便于 admin 在字段/附件不满足自动条件时强制生效.
  */
 
-export async function softDeleteContract(user: SessionUser, id: string) {
+const INVOICE_STATUS_LABELS: Record<string, string> = {
+  DRAFT: "草稿",
+  PENDING_FINANCE: "审批中",
+  ISSUED: "已开具",
+  REJECTED: "已驳回",
+  VOIDED: "已作废",
+  RED_FLUSHED: "已红冲",
+};
+const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  PLANNED: "计划",
+  PENDING_FINANCE: "待财务确认",
+  CONFIRMED: "已确认",
+  REJECTED: "已驳回",
+  RECONCILED: "已对账",
+  VOIDED: "已作废",
+};
+
+async function computeContractDeleteStats(db: Prisma.TransactionClient, contractId: string) {
+  const [attCount, invGroups, payGroups] = await Promise.all([
+    db.attachment.count({ where: { contractId, deletedAt: null } }),
+    db.invoice.groupBy({
+      by: ["status"],
+      where: { contractId, deletedAt: null },
+      _count: { _all: true },
+    }),
+    db.payment.groupBy({
+      by: ["status"],
+      where: { contractId, deletedAt: null },
+      _count: { _all: true },
+    }),
+  ]);
+  let draftInvoices = 0;
+  let plannedPayments = 0;
+  const blocking: Array<{ label: string; count: number }> = [];
+  for (const g of invGroups) {
+    if (g.status === "DRAFT") draftInvoices += g._count._all;
+    else blocking.push({ label: `${INVOICE_STATUS_LABELS[g.status] ?? g.status}发票`, count: g._count._all });
+  }
+  for (const g of payGroups) {
+    if (g.status === "PLANNED") plannedPayments += g._count._all;
+    else blocking.push({ label: `${PAYMENT_STATUS_LABELS[g.status] ?? g.status}回款`, count: g._count._all });
+  }
+  return { attachments: attCount, draftInvoices, plannedPayments, blocking };
+}
+
+export type ContractDeletePrecheck = {
+  attachments: number;
+  draftInvoices: number;
+  plannedPayments: number;
+  blocking: Array<{ label: string; count: number }>;
+  canDeleteDirectly: boolean;
+  canCascadeDelete: boolean;
+};
+
+export async function getContractDeletePrecheck(
+  user: SessionUser,
+  id: string
+): Promise<ContractDeletePrecheck> {
+  requirePermission(user.roleCode, RESOURCE.CONTRACT, ACTION.DELETE);
+  // 与 softDeleteContract 一致的 ADMIN 双守门 (合同删除业务限制, 非回收站权限硬编码)
+  if (user.roleCode !== "ADMIN") {
+    throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可删除合同", 403);
+  }
+  const existing = await prisma.contract.findFirst({
+    where: { id, deletedAt: null },
+    select: { id: true },
+  });
+  if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
+  const s = await computeContractDeleteStats(prisma, id);
+  const hasCascade = s.attachments + s.draftInvoices + s.plannedPayments > 0;
+  return {
+    ...s,
+    canDeleteDirectly: !hasCascade && s.blocking.length === 0,
+    canCascadeDelete: hasCascade && s.blocking.length === 0,
+  };
+}
+
+export async function softDeleteContract(
+  user: SessionUser,
+  id: string,
+  options?: { reason?: string; includeAttachments?: boolean; includeDrafts?: boolean }
+) {
   requirePermission(user.roleCode, RESOURCE.CONTRACT, ACTION.DELETE);
   // 显式双检: 防止以后误改 ROLE_PERMISSIONS 表 (例如给 SALES 加了 DELETE) 而悄悄放权.
   // 合同软删是 admin-only 的高敏操作.
   if (user.roleCode !== "ADMIN") {
     throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可删除合同", 403);
   }
-  // 加载 preDelete 所需的 existing 状态(必须在事务外,因为 softDelete 内部不再读它)
+  // 加载审计 before 所需的 existing 状态(必须在事务外,因为 softDelete 内部不再读它)
   const existing = await prisma.contract.findFirst({
     where: { id, deletedAt: null },
     select: { id: true, status: true, contractNo: true },
   });
   if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
+  let stats = { attachments: 0, draftInvoices: 0, plannedPayments: 0 };
   return softDelete(user, {
     entity: "Contract",
     id,
-    findInTx: (tx, contractId) => tx.contract.findFirst({
-      where: { id: contractId, deletedAt: null },
-      select: { id: true, deletedAt: true },
-    }),
-    updateInTx: (tx, contractId, deletedAt, actorId) => tx.contract.update({
-      where: { id: contractId },
-      data: { deletedAt, updatedById: actorId },
-      select: { id: true, deletedAt: true },
-    }),
+    reason: options?.reason,
+    findInTx: (tx, contractId) =>
+      tx.contract.findFirst({
+        where: { id: contractId, deletedAt: null },
+        select: { id: true, deletedAt: true },
+      }),
+    updateInTx: (tx, contractId, deletedAt, actorId) =>
+      tx.contract.update({
+        where: { id: contractId },
+        data: { deletedAt, updatedById: actorId },
+        select: { id: true, deletedAt: true },
+      }),
     preDeleteCheck: async (tx) => {
-      const [invoiceCount, paymentCount, attachmentCount] = await Promise.all([
-        tx.invoice.count({ where: { contractId: id, deletedAt: null } }),
-        tx.payment.count({ where: { contractId: id, deletedAt: null } }),
-        tx.attachment.count({ where: { contractId: id, deletedAt: null } }),
-      ]);
-      if (invoiceCount + paymentCount + attachmentCount > 0) {
+      const s = await computeContractDeleteStats(tx, id);
+      stats = {
+        attachments: s.attachments,
+        draftInvoices: s.draftInvoices,
+        plannedPayments: s.plannedPayments,
+      };
+      // 硬阻碍优先于一切级联勾选: 除 DRAFT 发票 / PLANNED 回款外的所有发票回款一律拒绝
+      if (s.blocking.length > 0) {
+        const desc = s.blocking.map((b) => `${b.label} ${b.count}`).join("、");
         throw new ApiError(
           ERROR_CODES.ENTITY_IMMUTABLE,
-          `合同存在子数据(发票 ${invoiceCount} / 回款 ${paymentCount} / 附件 ${attachmentCount}), 无法删除`,
-          403,
+          `合同存在${desc}，不可删除（请走合同关闭流程）`,
+          403
         );
       }
+      if (!options?.includeAttachments && s.attachments > 0) {
+        throw new ApiError(
+          ERROR_CODES.CONFLICT,
+          `合同下还有 ${s.attachments} 个附件，请确认是否一并删除`,
+          409,
+          {
+            reason: "CASCADE_REQUIRED",
+            attachments: s.attachments,
+            draftInvoices: s.draftInvoices,
+            plannedPayments: s.plannedPayments,
+          }
+        );
+      }
+      if (!options?.includeDrafts && (s.draftInvoices > 0 || s.plannedPayments > 0)) {
+        throw new ApiError(
+          ERROR_CODES.CONFLICT,
+          `合同下还有 ${s.draftInvoices} 份草稿发票 / ${s.plannedPayments} 条回款计划，请确认是否一并删除`,
+          409,
+          {
+            reason: "CASCADE_REQUIRED",
+            attachments: s.attachments,
+            draftInvoices: s.draftInvoices,
+            plannedPayments: s.plannedPayments,
+          }
+        );
+      }
+    },
+    cascadeInTx: async (tx, deletedAt) => {
+      let cascadedAttachments = 0;
+      let cascadedDraftInvoices = 0;
+      let cascadedPlannedPayments = 0;
+      if (options?.includeAttachments && stats.attachments > 0) {
+        const atts = await tx.attachment.findMany({
+          where: { contractId: id, deletedAt: null },
+          select: { id: true },
+        });
+        const ids = atts.map((a) => a.id);
+        if (ids.length > 0) {
+          // Attachment 无 updatedById 列, 只写 deletedAt
+          const r = await tx.attachment.updateMany({
+            where: { id: { in: ids } },
+            data: { deletedAt },
+          });
+          cascadedAttachments = r.count;
+          await tx.contractOcrResult.deleteMany({ where: { attachmentId: { in: ids } } });
+        }
+      }
+      if (options?.includeDrafts) {
+        const ir = await tx.invoice.updateMany({
+          where: { contractId: id, status: "DRAFT", deletedAt: null },
+          data: { deletedAt, updatedById: user.id },
+        });
+        cascadedDraftInvoices = ir.count;
+        const pr = await tx.payment.updateMany({
+          where: { contractId: id, status: "PLANNED", deletedAt: null },
+          data: { deletedAt, updatedById: user.id },
+        });
+        cascadedPlannedPayments = pr.count;
+      }
+      return { cascadedAttachments, cascadedDraftInvoices, cascadedPlannedPayments };
     },
     audit: {
       actorId: user.id,

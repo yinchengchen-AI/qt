@@ -232,6 +232,45 @@ export async function softDeleteCustomer(user: SessionUser, id: string, options?
   });
 }
 
+export async function getCustomerDeletePrecheck(
+  user: SessionUser,
+  id: string
+): Promise<{
+  canDelete: boolean;
+  blocking: Array<{ label: string; count: number }>;
+  closedContractCount: number;
+  message: string;
+}> {
+  requirePermission(user.roleCode, RESOURCE.CUSTOMER, ACTION.DELETE);
+  const existing = await prisma.customer.findFirst({
+    where: { id, deletedAt: null, ...ownerEq(user) },
+    select: { id: true },
+  });
+  if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, "客户不存在", 404);
+  const [active, closedContractCount] = await Promise.all([
+    prisma.contract.count({
+      where: { customerId: id, status: "ACTIVE", deletedAt: null },
+    }),
+    prisma.contract.count({
+      where: { customerId: id, status: { not: "ACTIVE" }, deletedAt: null },
+    }),
+  ]);
+  if (active > 0) {
+    return {
+      canDelete: false,
+      blocking: [{ label: "进行中合同", count: active }],
+      closedContractCount,
+      message: `客户名下有 ${active} 份进行中合同，请先关闭或完结合同后再删除`,
+    };
+  }
+  return {
+    canDelete: true,
+    blocking: [],
+    closedContractCount,
+    message: `删除后统一社会信用代码将释放并可被重新使用；${closedContractCount} 份历史合同保留不删，可在回收与归档中恢复`,
+  };
+}
+
 // =====================================================
 // P10: 客户 360 度视图 — 聚合 contracts/invoices/payments
 // =====================================================
