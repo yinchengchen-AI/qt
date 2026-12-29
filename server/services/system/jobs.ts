@@ -7,6 +7,7 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import { SYSTEM_USER_ID, isSystemUser } from "@/lib/shared/system";
 import { ACTION, RESOURCE } from "@/lib/shared/permissions";
 import type { SessionUser } from "@/lib/types/session";
+import type { JobResult } from "@/server/jobs/runner";
 import {
   JOB_DEFINITIONS,
   getJobDefinition,
@@ -248,4 +249,141 @@ export async function listJobRuns(
   }));
 
   return { list, total, page: params.page, pageSize: params.pageSize };
+}
+
+export type JobOverviewLastRun = {
+  id: string;
+  status: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+  created: number;
+  scanned: number;
+  updated: number;
+  errorMessage: string | null;
+  summary: unknown;
+};
+
+export type JobOverviewItem = {
+  code: string;
+  name: string;
+  description: string;
+  scheduleText: string;
+  minIntervalHours: number | null;
+  timeoutMs: number;
+  manualEnabled: boolean;
+  running: boolean;
+  lastRun: JobOverviewLastRun | null;
+  nextEligibleAt: string | null;
+};
+
+/**
+ * 系统任务概览（SYSTEM_OPS.READ）：先按各任务 timeoutMs 回收超时 RUNNING，
+ * 再一次拉取候选运行记录，在内存计算 lastRun / running / nextEligibleAt，按注册表顺序返回。
+ */
+export async function listJobsOverview(user: SessionUser): Promise<JobOverviewItem[]> {
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_OPS, ACTION.READ);
+
+  for (const job of JOB_DEFINITIONS) {
+    await reclaimTimedOutRuns(job.code);
+  }
+
+  const rows = await prisma.jobRun.findMany({
+    where: { jobName: { in: JOB_DEFINITIONS.map((j) => j.code) } },
+    orderBy: { startedAt: "desc" },
+    take: Math.max(500, JOB_DEFINITIONS.length * 40),
+  });
+
+  const byJob = new Map<string, JobRun[]>();
+  for (const r of rows) {
+    const bucket = byJob.get(r.jobName);
+    if (bucket) bucket.push(r);
+    else byJob.set(r.jobName, [r]);
+  }
+
+  const nowMs = Date.now();
+  return JOB_DEFINITIONS.map((job) => {
+    const jobRows = byJob.get(job.code) ?? [];
+    const latest = jobRows[0];
+    const lastRun: JobOverviewLastRun | null = latest
+      ? {
+          id: latest.id,
+          status: latest.status,
+          startedAt: latest.startedAt.toISOString(),
+          finishedAt: latest.finishedAt ? latest.finishedAt.toISOString() : null,
+          durationMs: latest.durationMs ?? null,
+          created: latest.created,
+          scanned: latest.scanned,
+          updated: latest.updated,
+          errorMessage: latest.errorMessage ?? null,
+          summary: latest.summary ?? null,
+        }
+      : null;
+
+    let nextEligibleAt: string | null = null;
+    if (job.minIntervalHours) {
+      const lastSuccess = jobRows.find(
+        (r) => (r.status === "SUCCESS" || r.status === "PARTIAL") && r.finishedAt !== null
+      );
+      if (lastSuccess?.finishedAt) {
+        const nextMs = lastSuccess.finishedAt.getTime() + job.minIntervalHours * 3600_000;
+        if (nextMs > nowMs) nextEligibleAt = new Date(nextMs).toISOString();
+      }
+    }
+
+    return {
+      code: job.code,
+      name: job.name,
+      description: job.description,
+      scheduleText: job.scheduleText,
+      minIntervalHours: job.minIntervalHours ?? null,
+      timeoutMs: job.timeoutMs,
+      manualEnabled: job.manualEnabled,
+      running: jobRows.some((r) => r.status === "RUNNING"),
+      lastRun,
+      nextEligibleAt,
+    };
+  });
+}
+
+export type RunJobFromOverviewResult =
+  | { kind: "all"; results: JobResult[] }
+  | {
+      kind: "single";
+      skipped: boolean;
+      reason: string | null;
+      nextRunAt: string | null;
+      jobRun: JobRun | null;
+    };
+
+/** 概览页手动触发任务（SYSTEM_OPS.UPDATE，service 内强校验）：all 走批量，单任务校验 manualEnabled 后走执行器 */
+export async function runJobFromOverview(
+  user: SessionUser,
+  jobName: string
+): Promise<RunJobFromOverviewResult> {
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_OPS, ACTION.UPDATE);
+
+  if (jobName === "all") {
+    const { runAllJobs } = await import("@/server/jobs/runner");
+    const results = await runAllJobs(new Date(), { triggerType: "MANUAL", actorId: user.id });
+    return { kind: "all", results };
+  }
+
+  const def = getJobDefinition(jobName);
+  if (!def || !def.manualEnabled) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `未知或不支持手动执行的任务: ${jobName}`, 400);
+  }
+
+  const r = await executeJob({
+    code: jobName,
+    triggerType: "MANUAL",
+    actorId: user.id,
+    force: false,
+  });
+  return {
+    kind: "single",
+    ...r,
+    reason: r.reason ?? null,
+    nextRunAt: r.nextRunAt ?? null,
+  };
 }
