@@ -4,6 +4,7 @@
 //   - dict-domain.ts: 类目按域分组 + UI 形态 + 只读护栏 (前端展示 + service 拒写用)
 
 import { ALLOWED_DICTIONARY_CATEGORIES } from "@/lib/dictionary/categories";
+import { DICT_CATEGORY_SPECS } from "./registry";
 
 export type DictShape = "table" | "tree";
 
@@ -63,6 +64,19 @@ export const DICT_META: Record<string, DictDomainMeta> = {
   // 区域域 (系统, 不在 16 类白名单, 由同步脚本管理)
   REGION: { category: "REGION", label: "行政区域", shape: "tree", readonly: true, description: "系统字典, 由 legacy 迁移脚本管理, UI 仅查看" }
 };
+
+// 与 lib/dictionary/registry.ts 对齐 readonly / label / description (CONTRACT_TYPE 保持简短 label)
+for (const [cat, spec] of Object.entries(DICT_CATEGORY_SPECS)) {
+  const meta = DICT_META[cat];
+  if (meta) {
+    DICT_META[cat] = {
+      ...meta,
+      readonly: spec.readonly,
+      label: spec.category === "CONTRACT_TYPE" ? "员工合同类型" : spec.label,
+      description: spec.description
+    };
+  }
+}
 
 /** 类目 -> 所属域 */
 const CATEGORY_DOMAIN_MAP: Record<string, DictDomain> = {
