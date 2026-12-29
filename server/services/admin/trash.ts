@@ -5,6 +5,7 @@
 // 兼容包装 restoreRecord 供旧 POST /api/admin/trash 使用 (Invoice/Payment 不支持回收站恢复).
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
+import { ensureConfigFresh, getConfig } from '@/server/services/system/config';
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { ApiError } from "@/server/http/api";
@@ -955,4 +956,54 @@ export async function restoreRecord(
     throw new ApiError(ERROR_CODES.CONFLICT, res.failed[0]!.reason, 422);
   }
   return { restored: true as const, name: res.succeeded[0]!.name };
+}
+
+export async function getTrashRetentionRules(
+  user: SessionUser
+): Promise<{
+  archiveAfterReadDays: number;
+  purgeDeletedAfterDays: number;
+  purgeNext7DaysCount: number;
+  overduePurgeCount: number;
+  archivePendingEstimate: number;
+}> {
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.READ);
+  await ensureConfigFresh();
+
+  const a = getConfig<number>('message.archiveAfterReadDays');
+  const p = getConfig<number>('message.purgeDeletedAfterDays');
+  const now = Date.now();
+  const DAY = 86_400_000;
+
+  const [purgeNext7DaysCount, overduePurgeCount, archivePendingEstimate] = await Promise.all([
+    prisma.message.count({
+      where: {
+        deletedAt:
+          p > 7
+            ? {
+                not: null,
+                gt: new Date(now - p * DAY),
+                lte: new Date(now - (p - 7) * DAY),
+              }
+            : { not: null, gt: new Date(now - p * DAY) },
+      },
+    }),
+    prisma.message.count({
+      where: { deletedAt: { not: null, lte: new Date(now - p * DAY) } },
+    }),
+    prisma.message.count({
+      where: {
+        readAt: { not: null, lte: new Date(now - a * DAY) },
+        deletedAt: null,
+      },
+    }),
+  ]);
+
+  return {
+    archiveAfterReadDays: a,
+    purgeDeletedAfterDays: p,
+    purgeNext7DaysCount,
+    overduePurgeCount,
+    archivePendingEstimate,
+  };
 }

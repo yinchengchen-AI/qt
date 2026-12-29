@@ -1,12 +1,19 @@
 // v0.24.0 admin messages-archive 路由回归 lock test
 //
 // 覆盖:
-//   - GET /api/admin/messages-archive?mode=archive|recycle (admin only)
+//   - GET /api/admin/messages-archive?mode=archive|recycle (SYSTEM_DATA.READ)
 //   - POST /api/admin/messages-archive/[id]/restore body { mode }
 //   - POST /api/admin/messages-archive/batch body { ids, mode, action }
-//   - GET /api/admin/messages-archive/users (admin only)
-import { describe, it, expect, vi, beforeEach } from "vitest";
+//   - GET /api/admin/messages-archive/users (SYSTEM_DATA.READ)
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { SessionUser } from "@/lib/types/session";
+import {
+  ACTION,
+  RESOURCE,
+  _resetRuntimePermissionsForTests,
+  setRuntimePermissions
+} from "@/lib/shared/permissions";
+import { ERROR_CODES } from "@/lib/types/errors";
 
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 
@@ -182,8 +189,13 @@ const ADMIN: SessionUser = { id: "u-admin", employeeNo: "admin", name: "Admin", 
 const SALES: SessionUser = { id: "u-sales", employeeNo: "s", name: "Sales", email: "s@t.local", roleCode: "SALES", permissions: [] };
 
 beforeEach(() => {
+  _resetRuntimePermissionsForTests();
   resetMockState();
   sessionHolder.actor = ADMIN;
+});
+
+afterEach(() => {
+  _resetRuntimePermissionsForTests();
 });
 
 describe("GET /api/admin/messages-archive?mode=...", () => {
@@ -215,7 +227,7 @@ describe("GET /api/admin/messages-archive?mode=...", () => {
     expect(body.data.mode).toBe("recycle");
   });
 
-  it("SALES 角色 → 403 (只有 admin 可访问)", async () => {
+  it("SALES 默认无 SYSTEM_DATA → 403", async () => {
     sessionHolder.actor = SALES;
     const res = await archiveGET(new Request("http://localhost/api/admin/messages-archive", { method: "GET" }));
     expect(res.status).toBe(403);
@@ -319,5 +331,116 @@ describe("GET /api/admin/messages-archive/users", () => {
     sessionHolder.actor = SALES;
     const res = await usersGET(new Request("http://localhost/api/admin/messages-archive/users", { method: "GET" }));
     expect(res.status).toBe(403);
+  });
+});
+
+describe("SYSTEM_DATA 精细权限（非 ADMIN，无 roleCode 硬编码）", () => {
+  const OPS: SessionUser = { id: "u-ops", employeeNo: "o", name: "Ops", email: "o@t.local", roleCode: "OPS", permissions: [] };
+
+  it("SALES 仅有 SYSTEM_DATA.READ 时可读归档/回收/筛选用户，但不能恢复或硬删", async () => {
+    setRuntimePermissions("SALES", [{ resource: RESOURCE.SYSTEM_DATA, actions: [ACTION.READ] }]);
+    sessionHolder.actor = SALES;
+    seedArchive("a-1", "u-1");
+    seedRecycledMessage("m-1", "u-1");
+
+    const archiveRes = await archiveGET(new Request("http://localhost/api/admin/messages-archive?mode=archive"));
+    expect(archiveRes.status).toBe(200);
+    expect((await archiveRes.json()).code).toBe(0);
+
+    const recycleRes = await archiveGET(new Request("http://localhost/api/admin/messages-archive?mode=recycle"));
+    expect(recycleRes.status).toBe(200);
+    expect((await recycleRes.json()).data.list).toHaveLength(1);
+
+    const usersRes = await usersGET(new Request("http://localhost/api/admin/messages-archive/users"));
+    expect(usersRes.status).toBe(200);
+    expect((await usersRes.json()).data.list).toHaveLength(2);
+
+    const restoreOneRes = await archiveIdRestorePOST(new Request("http://localhost/api/admin/messages-archive/a-1/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "archive" })
+    }), { params: Promise.resolve({ id: "a-1" }) });
+    expect(restoreOneRes.status).toBe(403);
+    expect((await restoreOneRes.json()).errorCode).toBe(ERROR_CODES.FORBIDDEN);
+    expect(mockState.archives.has("a-1")).toBe(true);
+
+    const batchRestoreRes = await batchPOST(new Request("http://localhost/api/admin/messages-archive/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["m-1"], mode: "recycle", action: "restore" })
+    }));
+    expect(batchRestoreRes.status).toBe(403);
+    expect(mockState.messages.get("m-1")!.deletedAt).not.toBeNull();
+
+    const purgeRes = await batchPOST(new Request("http://localhost/api/admin/messages-archive/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["m-1"], mode: "recycle", action: "purge" })
+    }));
+    expect(purgeRes.status).toBe(403);
+    expect(mockState.messages.has("m-1")).toBe(true);
+  });
+
+  it("SALES 仅有 SYSTEM_DATA.UPDATE 时可恢复单条归档与批量回收消息，但不能读列表或 purge", async () => {
+    setRuntimePermissions("SALES", [{ resource: RESOURCE.SYSTEM_DATA, actions: [ACTION.UPDATE] }]);
+    sessionHolder.actor = SALES;
+    seedArchive("a-1", "u-1");
+    seedRecycledMessage("m-1", "u-1");
+
+    const restoreArchiveRes = await archiveIdRestorePOST(new Request("http://localhost/api/admin/messages-archive/a-1/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "archive" })
+    }), { params: Promise.resolve({ id: "a-1" }) });
+    expect(restoreArchiveRes.status).toBe(200);
+    expect((await restoreArchiveRes.json()).code).toBe(0);
+    expect(mockState.archives.has("a-1")).toBe(false);
+
+    const batchRestoreRes = await batchPOST(new Request("http://localhost/api/admin/messages-archive/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["m-1"], mode: "recycle", action: "restore" })
+    }));
+    expect(batchRestoreRes.status).toBe(200);
+    expect((await batchRestoreRes.json()).data.affected).toBe(1);
+    expect(mockState.messages.get("m-1")!.deletedAt).toBeNull();
+
+    const archiveRes = await archiveGET(new Request("http://localhost/api/admin/messages-archive"));
+    expect(archiveRes.status).toBe(403);
+    const usersRes = await usersGET(new Request("http://localhost/api/admin/messages-archive/users"));
+    expect(usersRes.status).toBe(403);
+
+    seedRecycledMessage("m-2", "u-2");
+    const purgeRes = await batchPOST(new Request("http://localhost/api/admin/messages-archive/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["m-2"], mode: "recycle", action: "purge" })
+    }));
+    expect(purgeRes.status).toBe(403);
+    expect(mockState.messages.has("m-2")).toBe(true);
+  });
+
+  it("OPS 仅有 SYSTEM_DATA.DELETE 时可 purge，但不能 restore", async () => {
+    setRuntimePermissions("OPS", [{ resource: RESOURCE.SYSTEM_DATA, actions: [ACTION.DELETE] }]);
+    sessionHolder.actor = OPS;
+    seedRecycledMessage("m-1", "u-1");
+    seedRecycledMessage("m-2", "u-2");
+
+    const purgeRes = await batchPOST(new Request("http://localhost/api/admin/messages-archive/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["m-1"], mode: "recycle", action: "purge" })
+    }));
+    expect(purgeRes.status).toBe(200);
+    expect((await purgeRes.json()).data.affected).toBe(1);
+    expect(mockState.messages.has("m-1")).toBe(false);
+
+    const restoreRes = await batchPOST(new Request("http://localhost/api/admin/messages-archive/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["m-2"], mode: "recycle", action: "restore" })
+    }));
+    expect(restoreRes.status).toBe(403);
+    expect(mockState.messages.get("m-2")!.deletedAt).not.toBeNull();
   });
 });

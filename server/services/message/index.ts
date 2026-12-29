@@ -496,9 +496,7 @@ export async function listArchivedMessages(
     deletedAfter?: string;
   }
 ) {
-  if (user.roleCode !== "ADMIN") {
-    throw new ApiError(ERROR_CODES.FORBIDDEN, "需要管理员权限", 403);
-  }
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.READ);
   const {
     page,
     pageSize,
@@ -593,9 +591,7 @@ export async function restoreArchivedToInbox(
   user: SessionUser,
   archiveId: string
 ): Promise<{ restored: boolean; newId: string }> {
-  if (user.roleCode !== "ADMIN") {
-    throw new ApiError(ERROR_CODES.FORBIDDEN, "需要管理员权限", 403);
-  }
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.UPDATE);
   return prisma.$transaction(async (tx) => {
     const row = await tx.messageArchive.findUnique({ where: { id: archiveId } });
     if (!row) {
@@ -633,9 +629,7 @@ export async function adminRestoreRecycled(
   user: SessionUser,
   ids: string[]
 ): Promise<{ affected: number }> {
-  if (user.roleCode !== "ADMIN") {
-    throw new ApiError(ERROR_CODES.FORBIDDEN, "需要管理员权限", 403);
-  }
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.UPDATE);
   if (!ids.length) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "ids 不能为空", 400);
   }
@@ -663,9 +657,7 @@ export async function adminPurgeRecycled(
   user: SessionUser,
   ids: string[]
 ): Promise<{ affected: number }> {
-  if (user.roleCode !== "ADMIN") {
-    throw new ApiError(ERROR_CODES.FORBIDDEN, "需要管理员权限", 403);
-  }
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.DELETE);
   if (!ids.length) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "ids 不能为空", 400);
   }
@@ -695,9 +687,7 @@ export async function adminPurgeRecycled(
  * 不分页, 但限定 ACTIVE 状态, 排除 isSystem
  */
 export async function listUsersForFilter(user: SessionUser) {
-  if (user.roleCode !== "ADMIN") {
-    throw new ApiError(ERROR_CODES.FORBIDDEN, "需要管理员权限", 403);
-  }
+  requirePermission(user.roleCode, RESOURCE.SYSTEM_DATA, ACTION.READ);
   const rows = await prisma.user.findMany({
     where: { deletedAt: null, isSystem: false, status: "ACTIVE" },
     select: { id: true, employeeNo: true, name: true },
