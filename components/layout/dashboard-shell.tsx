@@ -9,6 +9,7 @@ import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
+import useSWR from "swr";
 import {
   Layout,
   Menu,
@@ -30,17 +31,13 @@ import {
   BellOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  DashboardOutlined,
-  AreaChartOutlined,
-  SettingOutlined,
   UserOutlined,
   DownOutlined,
-  AppstoreOutlined,
-  AccountBookOutlined,
-  IdcardOutlined,
+  FileTextOutlined,
 } from "@ant-design/icons";
 import type { RoleCode } from "@/lib/types/enums";
 import { ACTION, RESOURCE, type Action, type Resource } from "@/lib/shared/permissions";
+import { MENU, filterMenu, findSelectedKey, type MenuItem } from "./menu-config";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { ROLE_LABEL } from "@/lib/shared/status";
 import { useT } from "@/lib/shared/i18n";
@@ -52,112 +49,6 @@ import { formatDate, formatDateTime } from "@/lib/shared/format";
 const { Sider, Header, Content } = Layout;
 const { Text } = Typography;
 
-type MenuItem = {
-  path: string;
-  name: string;
-  icon?: React.ReactNode;
-  /** 访问该菜单项所需的资源/动作;不配置则默认对所有角色可见 */
-  permission?: { resource: Resource; action: Action };
-  children?: Omit<MenuItem, "children">[];
-};
-
-/** 判断登录用户是否拥有某项 resource+action */
-function hasMenuPermission(
-  permissions: { resource: Resource; actions: Action[] }[],
-  required: { resource: Resource; action: Action } | undefined
-): boolean {
-  if (!required) return true;
-  return permissions.some(
-    (p) => p.resource === required.resource && p.actions.includes(required.action)
-  );
-}
-
-/** 根据用户权限过滤菜单:无 permission 默认放行,父组仅在至少一个子项可见时保留 */
-function filterMenu(
-  items: MenuItem[],
-  permissions: { resource: Resource; actions: Action[] }[]
-): MenuItem[] {
-  return items.reduce<MenuItem[]>((acc, item) => {
-    if (item.children && item.children.length > 0) {
-      const children = item.children.filter((c) => hasMenuPermission(permissions, c.permission));
-      if (children.length === 0) return acc;
-      acc.push({ ...item, children });
-    } else if (hasMenuPermission(permissions, item.permission)) {
-      acc.push(item);
-    }
-    return acc;
-  }, []);
-}
-
-const MENU: MenuItem[] = [
-  { path: "/dashboard", name: "工作台", icon: <DashboardOutlined /> },  // 无 permission: 所有角色可见
-  {
-    path: "/customers",
-    name: "业务",
-    icon: <AppstoreOutlined />,
-    children: [
-      { path: "/customers", name: "客户管理", permission: { resource: RESOURCE.CUSTOMER, action: ACTION.READ } },
-      { path: "/contracts/workbench", name: "合同工作台", permission: { resource: RESOURCE.CONTRACT, action: ACTION.READ } },
-      { path: "/contracts", name: "合同管理", permission: { resource: RESOURCE.CONTRACT, action: ACTION.READ } }
-    ]
-  },
-  {
-    path: "/invoices",
-    name: "财务",
-    icon: <AccountBookOutlined />,
-    children: [
-      { path: "/invoices", name: "开票管理", permission: { resource: RESOURCE.INVOICE, action: ACTION.READ } },
-      { path: "/payments", name: "回款管理", permission: { resource: RESOURCE.PAYMENT, action: ACTION.READ } },
-      { path: "/payments/reconciliation", name: "对账中心", permission: { resource: RESOURCE.RECONCILIATION, action: ACTION.READ } }
-    ]
-  },
-  {
-    path: "/statistics",
-    name: "统计分析",
-    icon: <AreaChartOutlined />,
-    children: [
-      { path: "/statistics/overview", name: "总览", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
-      { path: "/statistics/annual-summary", name: "年度总结", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
-      { path: "/statistics/aging", name: "账龄分析", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
-      { path: "/statistics/performance", name: "业绩排行", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
-      { path: "/statistics/data-quality", name: "异常数据", permission: { resource: RESOURCE.STATISTICS, action: ACTION.READ } },
-    ]
-  },
-  // 通知中心:消息与公告统一入口 (/messages 内 Tabs 切换)
-  {
-    path: "/messages",
-    name: "通知中心",
-    icon: <BellOutlined />,
-    permission: { resource: RESOURCE.MESSAGE, action: ACTION.READ }
-  },
-  {
-    path: "/admin/users",
-    name: "员工管理",
-    icon: <IdcardOutlined />,
-    children: [
-      { path: "/admin/users", name: "员工列表", permission: { resource: RESOURCE.USER, action: ACTION.CREATE } },
-      { path: "/admin/roles", name: "角色权限", permission: { resource: RESOURCE.ROLE, action: ACTION.CREATE } },
-      { path: "/admin/departments", name: "部门管理", permission: { resource: RESOURCE.DEPARTMENT, action: ACTION.CREATE } }
-    ]
-  },
-  {
-    path: "/admin/dictionaries",
-    name: "系统",
-    icon: <SettingOutlined />,
-    children: [
-      { path: "/admin/dictionaries", name: "数据字典", permission: { resource: RESOURCE.DICTIONARY, action: ACTION.CREATE } },
-      { path: "/admin/operation-logs", name: "操作日志", permission: { resource: RESOURCE.OPERATION_LOG, action: ACTION.READ } },
-      // AI 用量统计(仅 ADMIN): 与操作日志同一 OPERATION_LOG.READ 权限
-      { path: "/admin/ai-usage", name: "AI 用量", permission: { resource: RESOURCE.OPERATION_LOG, action: ACTION.READ } },
-      // 消息归档(仅 ADMIN 可看全部): service 内显式另字护占; 菜单用 ROLE.CREATE proxy
-      { path: "/admin/messages", name: "消息归档", permission: { resource: RESOURCE.ROLE, action: ACTION.CREATE } },
-      { path: "/admin/trash", name: "回收站", permission: { resource: RESOURCE.ROLE, action: ACTION.CREATE } },
-      // 更新日志(全员可见, APP_RELEASE READ): 原属"消息与公告"分组, 随通知中心重构移入系统分组
-      { path: "/releases", name: "更新日志", permission: { resource: RESOURCE.APP_RELEASE, action: ACTION.READ } }
-    ]
-  }
-];
-
 type Props = {
   user: {
     id: string;
@@ -168,16 +59,6 @@ type Props = {
   };
   children: React.ReactNode;
 };
-
-function findSelectedKey(pathname: string): { key: string; open: string[] } {
-  for (const item of MENU) {
-    if (item.path === pathname) return { key: item.path, open: [] };
-    if (item.children?.some((c) => pathname.startsWith(c.path))) {
-      return { key: pathname, open: [item.path] };
-    }
-  }
-  return { key: pathname, open: [] };
-}
 
 function toAntdMenu(items: MenuItem[]): MenuProps["items"] {
   return items.map((item) => {
@@ -325,6 +206,23 @@ export function DashboardShell({ user, children }: Props) {
     };
   }, []);
 
+  const { data: releaseLatest, mutate: mutateReleaseLatest } = useSWR<{
+    code: number;
+    data?: { totalPublished?: number; totalRead?: number };
+  }>(
+    user.permissions.some((p) => p.resource === RESOURCE.APP_RELEASE && p.actions.includes(ACTION.READ))
+      ? "/api/app-releases/latest"
+      : null,
+    async (url: string) => {
+      const r = await fetch(url, { credentials: "include" });
+      return r.json();
+    }
+  );
+  const releaseUnread =
+    releaseLatest?.code === 0 && releaseLatest.data
+      ? Math.max(0, (releaseLatest.data.totalPublished ?? 0) - (releaseLatest.data.totalRead ?? 0))
+      : 0;
+
   const userMenu: MenuProps["items"] = [
     {
       key: "role",
@@ -336,6 +234,20 @@ export function DashboardShell({ user, children }: Props) {
       disabled: true
     },
     { type: "divider" },
+    {
+      key: "releases",
+      icon: <FileTextOutlined />,
+      label: (
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 120, justifyContent: "space-between" }}>
+          <span>更新日志</span>
+          {releaseUnread > 0 ? <Badge count={releaseUnread} size="small" /> : null}
+        </span>
+      ),
+      onClick: () => {
+        void mutateReleaseLatest();
+        router.push("/releases");
+      }
+    },
     {
       key: "logout",
       icon: <LogoutOutlined />,
@@ -867,8 +779,13 @@ export function DashboardShell({ user, children }: Props) {
 
 // URL 与菜单层级不一致的路由 — 按菜单结构定义面包屑,绕开按路径段拆分
 const BREADCRUMB_OVERRIDE: Record<string, string[]> = {
-  // /admin/messages 拆段后 messages 命中 CRUMB_LABEL["messages"]="通知中心", 与页面实际不符, 覆盖为"消息归档"
-  "/admin/messages": ["系统管理", "消息归档"]
+  // 历史路由或菜单名与路径段不一致的路由, 统一覆盖为所属新菜单层级
+  "/admin/messages": ["系统", "回收与归档"],
+  "/admin/system": ["系统", "系统概览"],
+  "/admin/dictionaries": ["系统", "字典与参数"],
+  "/admin/operation-logs": ["系统", "审计日志"],
+  "/admin/trash": ["系统", "回收与归档"],
+  "/admin/ai-usage": ["系统", "AI 用量与任务"]
 };
 
 const CRUMB_LABEL: Record<string, string> = {
