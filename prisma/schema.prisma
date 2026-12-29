@@ -322,7 +322,7 @@ model Customer {
   code                    String  @unique
   name                    String
   shortName               String?
-  unifiedSocialCreditCode String? @unique
+  unifiedSocialCreditCode String? // 部分唯一索引见 system_menu_redesign 迁移，仅约束未软删行
   customerType            String // ENTERPRISE | GOV | OTHER
   industry                String?
   scale                   String? // LARGE | MEDIUM | SMALL | MICRO
@@ -712,6 +712,7 @@ model OperationLog {
   @@index([at])
   @@index([requestId])
   @@index([status])
+  @@index([entity, action, at])
 }
 
 model Dictionary {
@@ -1151,6 +1152,79 @@ model AiTask {
   @@index([leaseUntil])
   @@index([requestedById, createdAt])
   @@index([kind, entityType, entityId, inputFingerprint])
+}
+
+model SystemConfig {
+  key         String   @id @db.VarChar(120)
+  value       Json
+  updatedById String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+}
+
+model JobRun {
+  id            String    @id @default(cuid())
+  jobName       String    @db.VarChar(64)
+  batchId       String?   @db.VarChar(64)
+  triggerType   String    @db.VarChar(16)
+  triggeredById String?
+  status        String    @db.VarChar(16)
+  startedAt     DateTime  @db.Timestamptz(6)
+  finishedAt    DateTime? @db.Timestamptz(6)
+  durationMs    Int?
+  scanned       Int       @default(0)
+  created       Int       @default(0)
+  updated       Int       @default(0)
+  summary       Json?
+  errorMessage  String?   @db.VarChar(2000)
+
+  @@index([jobName, startedAt])
+  @@index([status, startedAt])
+  @@index([batchId])
+  // 部分唯一索引 JobRun_one_running_per_job (jobName) WHERE status='RUNNING' 由 migration SQL 维护
+}
+
+model AiUsageDailyStat {
+  id                   String   @id @default(cuid())
+  date                 String   @db.VarChar(10)
+  feature              String   @db.VarChar(64)
+  model                String   @db.VarChar(64)
+  userId               String
+  callCount            Int      @default(0)
+  successCount         Int      @default(0)
+  cacheHitCount        Int      @default(0)
+  promptTokens         Int      @default(0)
+  completionTokens     Int      @default(0)
+  reasoningTokens      Int      @default(0)
+  promptCacheHitTokens Int      @default(0)
+  billedPages          Int      @default(0)
+  nonCacheCount        Int      @default(0)
+  nonCacheSuccessCount Int      @default(0)
+  costEstimate         Decimal  @default(0) @db.Decimal(14, 6)
+  latencySumMs         Int      @default(0)
+  helpfulCount         Int      @default(0)
+  inaccurateCount      Int      @default(0)
+  createdAt            DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([date, feature, model, userId])
+  @@index([userId, date])
+}
+
+model ArchiveBatch {
+  id            String   @id @default(cuid())
+  fromAt        DateTime @db.Timestamptz(6)
+  toAt          DateTime @db.Timestamptz(6)
+  recordCount   Int
+  fileSize      Int
+  bucket        String   @db.VarChar(128)
+  objectKey     String   @db.VarChar(500)
+  sha256        String?  @db.VarChar(64)
+  triggeredById String?
+  jobRunId      String?
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([createdAt])
 }
 
 // =====================================================
