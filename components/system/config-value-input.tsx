@@ -76,7 +76,7 @@ function DaysListField({ spec, value, onChange, disabled }: ConfigValueInputProp
   );
 }
 
-function ModelKeyInput({
+export function ModelKeyInput({
   modelKey,
   disabled,
   onCommit,
@@ -87,8 +87,18 @@ function ModelKeyInput({
 }) {
   const [text, setText] = useState(modelKey);
   useEffect(() => {
-    setText((prev) => (prev.trim() === modelKey ? prev : modelKey));
+    setText(modelKey);
   }, [modelKey]);
+
+  const commitText = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === modelKey) {
+      setText(modelKey);
+      return;
+    }
+    if (onCommit(trimmed)) setText(trimmed);
+    else setText(modelKey);
+  };
 
   return (
     <Input
@@ -99,21 +109,8 @@ function ModelKeyInput({
       status={text.trim() === "" ? "error" : undefined}
       style={{ minWidth: 140 }}
       placeholder="模型名称"
-      onChange={(e) => {
-        const nextText = e.target.value;
-        setText(nextText);
-        const trimmed = nextText.trim();
-        if (trimmed) onCommit(trimmed);
-      }}
-      onBlur={() => {
-        const trimmed = text.trim();
-        if (!trimmed || trimmed === modelKey) {
-          setText(modelKey);
-          return;
-        }
-        if (onCommit(trimmed)) setText(trimmed);
-        else setText(modelKey);
-      }}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => commitText(text)}
       onPressEnter={(e) => e.currentTarget.blur()}
     />
   );

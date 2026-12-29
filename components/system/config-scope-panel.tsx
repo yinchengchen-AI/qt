@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, App as AntdApp, Button, Empty, Popconfirm, Space, Spin, Tag, Typography } from "antd";
 import { getConfigSpec, type ConfigScope } from "@/lib/shared/system-config-schema";
-import { formatConfigSummaryValue, isConfigDirty } from "@/lib/shared/config-form";
+import { formatConfigSummaryValue, isConfigDirty, mergeSavedConfigDraft } from "@/lib/shared/config-form";
 import { formatDateTime } from "@/lib/shared/format";
 import { fetchApiData } from "@/lib/client/fetch-api";
 import { useResponsive } from "@/lib/client/use-breakpoint";
@@ -31,6 +31,18 @@ function cloneConfigValue(value: unknown): unknown {
 
 function isRetentionShortenKey(key: string): boolean {
   return key === "message.purgeDeletedAfterDays" || key === "message.archiveAfterReadDays";
+}
+
+/**
+ * 消费 modal.confirm 返回实例：antd 实例只有 .then 没有 .catch，需用 Promise.resolve 同化后再接 rejection 处理。
+ * 调用 .then 也会让 antd modal 进入订阅模式，避免 onOk reject 派生未处理的 Promise。
+ * 返回值恒 fulfilled，调用方 void 丢弃或测试 await 均不会触发 unhandledrejection。
+ */
+export function consumeModalThenable(instance: unknown): Promise<void> {
+  return Promise.resolve(instance).then(
+    () => undefined,
+    () => undefined
+  );
 }
 
 export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved }: ConfigScopePanelProps) {
@@ -70,6 +82,28 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
     void reload();
   }, [reload]);
 
+  // 保存/恢复后重新拉取列表，但只合并本次保存/重置的 key，保留其它草稿与请求期间的新编辑
+  const refreshAfterMutation = useCallback(
+    async (appliedKeys: string[], submittedValues: Record<string, unknown>) => {
+      const seq = ++requestSeqRef.current;
+      setLoading(true);
+      try {
+        const list = await fetchApiData<ConfigItemView[]>(
+          `/api/system/config?scope=${encodeURIComponent(scope)}`
+        );
+        if (seq !== requestSeqRef.current) return;
+        setItems(list);
+        setDraft((prev) => mergeSavedConfigDraft(prev, list, appliedKeys, submittedValues));
+      } catch (e) {
+        if (seq !== requestSeqRef.current) return;
+        message.error((e as Error).message || "刷新参数失败");
+      } finally {
+        if (seq === requestSeqRef.current) setLoading(false);
+      }
+    },
+    [scope, message]
+  );
+
   const visibleItems = useMemo(
     () => (groupFilter ? items.filter((i) => groupFilter.includes(i.group)) : items),
     [items, groupFilter]
@@ -86,6 +120,7 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
   }, [visibleItems]);
 
   const handleReset = async (key: string) => {
+    const submittedValue = draft[key];
     setResettingKey(key);
     try {
       const res = await fetch("/api/system/config/reset", {
@@ -100,7 +135,7 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
         return;
       }
       message.success("已恢复默认");
-      await reload();
+      await refreshAfterMutation([key], { [key]: submittedValue });
       onSaved?.();
     } catch (e) {
       message.error((e as Error).message || "恢复默认失败");
@@ -113,7 +148,7 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
     const values: Record<string, unknown> = {};
     for (const item of dirtyItems) values[item.key] = draft[item.key];
 
-    modal.confirm({
+    const instance = modal.confirm({
       title: "确认保存参数修改",
       width: 560,
       content: (
@@ -152,7 +187,7 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
           const j = await res.json();
           if (j.code !== 0) throw new Error(j.message || "保存失败");
           message.success("参数已保存并即时生效");
-          await reload();
+          await refreshAfterMutation(Object.keys(values), values);
           onSaved?.();
         } catch (e) {
           message.error((e as Error).message || "保存失败");
@@ -160,6 +195,7 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
         }
       },
     });
+    void consumeModalThenable(instance);
   };
 
   return (

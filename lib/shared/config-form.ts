@@ -22,6 +22,34 @@ export function isConfigDirty(current: unknown, draft: unknown): boolean {
   return JSON.stringify(current ?? null) !== JSON.stringify(draft ?? null);
 }
 
+/**
+ * 保存/恢复默认后的部分草稿合并：仅把 appliedKeys 对应的服务端最新 currentValue 合入 prevDraft，
+ * 其余 key 的草稿原样保留；若某 appliedKey 在请求期间又被用户编辑（prevDraft 不同于 submittedValues），
+ * 保留该并发编辑。服务端值做深拷贝避免引用共享。须配合函数式 setDraft(prev => ...) 使用。
+ */
+export function mergeSavedConfigDraft(
+  prevDraft: Record<string, unknown>,
+  latestItems: ReadonlyArray<{ key: string; currentValue: unknown }>,
+  appliedKeys: readonly string[],
+  submittedValues?: Record<string, unknown>
+): Record<string, unknown> {
+  const latestByKey = new Map(latestItems.map((item) => [item.key, item.currentValue] as const));
+  const next: Record<string, unknown> = { ...prevDraft };
+  for (const key of appliedKeys) {
+    if (!latestByKey.has(key)) continue;
+    if (
+      submittedValues &&
+      Object.prototype.hasOwnProperty.call(submittedValues, key) &&
+      isConfigDirty(prevDraft[key], submittedValues[key])
+    ) {
+      continue;
+    }
+    const value = latestByKey.get(key);
+    next[key] = value !== null && typeof value === "object" ? structuredClone(value) : value;
+  }
+  return next;
+}
+
 /** 生成不与现有模型 key 冲突的新增 key（custom-model、custom-model-2 递增）。 */
 export function nextCustomModelKey(existing: Record<string, unknown>, base = "custom-model"): string {
   if (!Object.prototype.hasOwnProperty.call(existing, base)) return base;

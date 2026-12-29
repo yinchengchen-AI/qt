@@ -5,6 +5,7 @@ import {
   nextCustomModelKey,
   renameModelPriceKey,
   formatConfigSummaryValue,
+  mergeSavedConfigDraft,
 } from "@/lib/shared/config-form";
 
 describe("参数表单值解析纯函数", () => {
@@ -84,5 +85,81 @@ describe("模型单价行编辑与确认摘要纯函数", () => {
       "deepseek-chat(0.006 / 0.30 / 1.20)"
     );
     expect(formatConfigSummaryValue({}, "modelPrices")).toBe("空（0 个模型）");
+  });
+});
+
+describe("mergeSavedConfigDraft 部分刷新草稿合并", () => {
+  it("仅合并已保存 keys 的最新 currentValue，保留其它分组未保存草稿", () => {
+    const prevDraft: Record<string, unknown> = {
+      "invoice.overdueRemindDays": 45,
+      "message.archiveAfterReadDays": 120,
+      "ai.budgetWarnPercent": 70,
+    };
+    const latestItems = [
+      { key: "invoice.overdueRemindDays", currentValue: 45 },
+      { key: "message.archiveAfterReadDays", currentValue: 90 },
+      { key: "ai.budgetWarnPercent", currentValue: 80 },
+    ];
+    const next = mergeSavedConfigDraft(
+      prevDraft,
+      latestItems,
+      ["invoice.overdueRemindDays"],
+      { "invoice.overdueRemindDays": 45 }
+    );
+    expect(next).toEqual({
+      "invoice.overdueRemindDays": 45,
+      "message.archiveAfterReadDays": 120,
+      "ai.budgetWarnPercent": 70,
+    });
+    expect(isConfigDirty(latestItems[1]!.currentValue, next["message.archiveAfterReadDays"])).toBe(true);
+    expect(isConfigDirty(latestItems[2]!.currentValue, next["ai.budgetWarnPercent"])).toBe(true);
+    expect(isConfigDirty(latestItems[0]!.currentValue, next["invoice.overdueRemindDays"])).toBe(false);
+    expect(prevDraft["message.archiveAfterReadDays"]).toBe(120);
+  });
+
+  it("合并服务端规范化值（如 daysList 排序去重）时不污染 latestItems 引用", () => {
+    const serverArr = [30, 7];
+    const prevDraft = { "contract.expireRemindDays": [7, 30, 7] };
+    const next = mergeSavedConfigDraft(
+      prevDraft,
+      [{ key: "contract.expireRemindDays", currentValue: serverArr }],
+      ["contract.expireRemindDays"],
+      { "contract.expireRemindDays": [7, 30, 7] }
+    );
+    expect(next["contract.expireRemindDays"]).toEqual([30, 7]);
+    expect(next["contract.expireRemindDays"]).not.toBe(serverArr);
+    (next["contract.expireRemindDays"] as number[]).push(1);
+    expect(serverArr).toEqual([30, 7]);
+  });
+
+  it("请求期间对其它 key 及同一已提交 key 的并发新编辑均保留（函数式 prev 输入）", () => {
+    // 请求开始时快照 draft：A=45 已提交，B=90 未改
+    const submittedValues = { "invoice.overdueRemindDays": 45 };
+    // 请求在途期间用户把 A 又改成 50、把 B 改成 120，函数式 setDraft(prev => ...) 收到的 prev：
+    const prevDuringFlight: Record<string, unknown> = {
+      "invoice.overdueRemindDays": 50,
+      "message.archiveAfterReadDays": 120,
+    };
+    const latestItems = [
+      { key: "invoice.overdueRemindDays", currentValue: 45 },
+      { key: "message.archiveAfterReadDays", currentValue: 90 },
+    ];
+    const next = mergeSavedConfigDraft(
+      prevDuringFlight,
+      latestItems,
+      ["invoice.overdueRemindDays"],
+      submittedValues
+    );
+    expect(next).toEqual({
+      "invoice.overdueRemindDays": 50,
+      "message.archiveAfterReadDays": 120,
+    });
+  });
+
+  it("appliedKeys 在 latestItems 缺失时不丢草稿；不传 submittedValues 时直接同步 appliedKeys", () => {
+    const prevDraft = { a: 1, b: 2 };
+    const latestItems = [{ key: "b", currentValue: 20 }];
+    expect(mergeSavedConfigDraft(prevDraft, latestItems, ["a", "b", "missing"])).toEqual({ a: 1, b: 20 });
+    expect(prevDraft).toEqual({ a: 1, b: 2 });
   });
 });

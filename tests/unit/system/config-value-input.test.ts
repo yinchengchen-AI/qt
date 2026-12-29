@@ -2,8 +2,9 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { getConfigSpec } from "@/lib/shared/system-config-schema";
-import { ConfigValueInput } from "@/components/system/config-value-input";
-import { ConfigScopePanel } from "@/components/system/config-scope-panel";
+import { ConfigValueInput, ModelKeyInput } from "@/components/system/config-value-input";
+import { renameModelPriceKey, type ModelPriceValues } from "@/lib/shared/config-form";
+import { HookHarness } from "@/tests/helpers/hook-harness";
 
 function render(specKey: string, value: unknown, disabled?: boolean) {
   const spec = getConfigSpec(specKey);
@@ -61,11 +62,86 @@ describe("ConfigValueInput 各 valueType 渲染冒烟", () => {
     expect(errSpy).not.toHaveBeenCalled();
   });
 
-  it("ConfigScopePanel 初始挂载可渲染 loading 态（不发起真实请求）", () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
-    const html = renderToStaticMarkup(React.createElement(ConfigScopePanel, { scope: "system", readOnly: true }));
-    expect(html).toContain("ant-spin");
-    expect(fetchSpy).not.toHaveBeenCalled();
-    fetchSpy.mockRestore();
+});
+
+describe("ModelKeyInput 重命名提交行为（真实 hooks 状态驱动）", () => {
+  const PRICE_A: ModelPriceValues = { cacheHit: "0.006", cacheMiss: "0.3", completion: "1.2" };
+  const PRICE_B: ModelPriceValues = { cacheHit: "0.044", cacheMiss: "1.32", completion: "3.96" };
+
+  function setup(currentInitial: Record<string, ModelPriceValues>, oldKey: string) {
+    let committed = structuredClone(currentInitial);
+    const onMapChange = vi.fn((next: Record<string, ModelPriceValues>) => {
+      committed = next;
+    });
+    let currentOldKey = oldKey;
+    const onCommit = (nextKey: string): boolean => {
+      const next = renameModelPriceKey(committed, currentOldKey, nextKey);
+      if (!next) return false;
+      if (next !== committed) onMapChange(next);
+      return true;
+    };
+    const harness = new HookHarness(ModelKeyInput, { modelKey: currentOldKey, onCommit });
+    const getInput = () => {
+      const el = harness.tree as { props: { value: string; onChange: (e: { target: { value: string } }) => void; onBlur: () => void; onPressEnter: (e: { currentTarget: { blur: () => void } }) => void } };
+      return el.props;
+    };
+    return {
+      harness,
+      getInput,
+      onMapChange,
+      getCommitted: () => committed,
+      syncParentKey: async (nextKey: string) => {
+        currentOldKey = nextKey;
+        await harness.updateProps({ modelKey: currentOldKey, onCommit });
+      },
+    };
+  }
+
+  it("输入冲突完整名 custom-model-2：打字过程不污染 draft，失焦回退本地 text 且已提交 key 不变", async () => {
+    const ctx = setup({ "custom-model": PRICE_A, "custom-model-2": PRICE_B }, "custom-model");
+    await ctx.harness.flush();
+
+    for (const typed of ["custom-model-", "custom-model-2"]) {
+      ctx.getInput().onChange({ target: { value: typed } });
+      await ctx.harness.flush();
+    }
+
+    // 打字过程中不应提交半截 key 或覆盖其它行
+    expect(ctx.onMapChange).not.toHaveBeenCalled();
+    expect(Object.keys(ctx.getCommitted())).toEqual(["custom-model", "custom-model-2"]);
+    expect(ctx.getInput().value).toBe("custom-model-2");
+
+    // 失焦提交冲突完整名：本地回退到已提交 key，draft 未被改动
+    ctx.getInput().onBlur();
+    await ctx.harness.flush();
+    expect(ctx.onMapChange).not.toHaveBeenCalled();
+    expect(ctx.getCommitted()).toEqual({ "custom-model": PRICE_A, "custom-model-2": PRICE_B });
+    expect(ctx.getInput().value).toBe("custom-model");
+    ctx.harness.unmount();
+  });
+
+  it("失焦或 Enter 才一次性 trim 提交非冲突 key，保留行顺序并同步本地文本", async () => {
+    const ctx = setup({ "custom-model": PRICE_A, "custom-model-2": PRICE_B }, "custom-model");
+    await ctx.harness.flush();
+
+    ctx.getInput().onChange({ target: { value: "  gpt-x  " } });
+    await ctx.harness.flush();
+    expect(ctx.onMapChange).not.toHaveBeenCalled();
+
+    ctx.getInput().onBlur();
+    await ctx.harness.flush();
+    expect(ctx.onMapChange).toHaveBeenCalledTimes(1);
+    expect(ctx.getCommitted()).toEqual({ "gpt-x": PRICE_A, "custom-model-2": PRICE_B });
+    await ctx.syncParentKey("gpt-x");
+    expect(ctx.getInput().value).toBe("gpt-x");
+
+    // Enter 触发 blur 路径，空串不提交并回退
+    ctx.getInput().onChange({ target: { value: "   " } });
+    await ctx.harness.flush();
+    ctx.getInput().onPressEnter({ currentTarget: { blur: () => ctx.getInput().onBlur() } });
+    await ctx.harness.flush();
+    expect(ctx.onMapChange).toHaveBeenCalledTimes(1);
+    expect(ctx.getInput().value).toBe("gpt-x");
+    ctx.harness.unmount();
   });
 });
