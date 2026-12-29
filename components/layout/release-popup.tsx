@@ -18,6 +18,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { mutate } from "swr";
 import { Button, Modal, Space, Tag, Typography, theme } from "antd";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { useT } from "@/lib/shared/i18n";
@@ -59,7 +60,9 @@ export function ReleasePopup({ release, open, onClose }: Props) {
   const handleClose = () => {
     if (submitting) return;
     setSubmitting(true);
-    void Promise.resolve(onClose()).finally(() => setSubmitting(false));
+    void Promise.resolve(onClose())
+      .then(() => mutate("/api/app-releases/latest"))
+      .finally(() => setSubmitting(false));
   };
 
   // 查看完整记录:先关闭(标记已读)再跳,避免在 /releases 页再次弹窗
@@ -67,6 +70,7 @@ export function ReleasePopup({ release, open, onClose }: Props) {
     if (submitting) return;
     setSubmitting(true);
     void Promise.resolve(onClose())
+      .then(() => mutate("/api/app-releases/latest"))
       .catch(() => {})
       .finally(() => {
         setSubmitting(false);
