@@ -20,9 +20,14 @@ const RESOURCE_LIST: { value: string; label: string; group?: string }[] = [
   { value: RESOURCE.OPERATION_LOG, label: "操作日志", group: "系统" },
   { value: RESOURCE.DEPARTMENT, label: "部门", group: "系统" },
   { value: RESOURCE.APP_RELEASE, label: "更新日志", group: "系统" },
+  { value: RESOURCE.SYSTEM_OPS, label: "系统概览", group: "系统" },
+  { value: RESOURCE.SYSTEM_CONFIG, label: "字典与参数", group: "系统" },
+  { value: RESOURCE.SYSTEM_DATA, label: "回收与归档", group: "系统" },
+  { value: RESOURCE.AI_USAGE, label: "AI 管理", group: "系统" },
   { value: RESOURCE.CUSTOMER, label: "客户", group: "业务" },
   { value: RESOURCE.CONTRACT, label: "合同", group: "业务" },
   { value: RESOURCE.INVOICE, label: "开票", group: "财务" },
+  { value: RESOURCE.RECONCILIATION, label: "对账中心", group: "财务" },
   { value: RESOURCE.PAYMENT, label: "回款", group: "财务" },
   { value: RESOURCE.STATISTICS, label: "统计", group: "分析" },
   { value: RESOURCE.MESSAGE, label: "消息", group: "运营" },
@@ -30,6 +35,14 @@ const RESOURCE_LIST: { value: string; label: string; group?: string }[] = [
 ];
 
 export type Permission = { resource: string; actions: string[] };
+
+export function serializePermissions(byRes: Map<string, Set<string>>): Permission[] {
+  const next: Permission[] = [];
+  for (const [res, actions] of byRes.entries()) {
+    if (actions.size > 0) next.push({ resource: res, actions: Array.from(actions) });
+  }
+  return next;
+}
 
 type Props = {
   value: Permission[];
@@ -56,34 +69,19 @@ export function PermissionMatrix({ value, onChange, readOnly }: Props) {
     else cur.delete(act);
     byRes.set(res, new Set(cur));
     // 序列化：actions 为空的不写入
-    const next: Permission[] = [];
-    for (const r of RESOURCE_LIST) {
-      const a = byRes.get(r.value);
-      if (a && a.size > 0) next.push({ resource: r.value, actions: Array.from(a) });
-    }
-    onChange(next);
+    onChange(serializePermissions(byRes));
   }
 
   function selectAllForResource(res: string, allActions: string[]) {
     if (readOnly || !onChange) return;
     byRes.set(res, new Set(allActions));
-    const next: Permission[] = [];
-    for (const r of RESOURCE_LIST) {
-      const a = byRes.get(r.value);
-      if (a && a.size > 0) next.push({ resource: r.value, actions: Array.from(a) });
-    }
-    onChange(next);
+    onChange(serializePermissions(byRes));
   }
 
   function clearForResource(res: string) {
     if (readOnly || !onChange) return;
     byRes.set(res, new Set());
-    const next: Permission[] = [];
-    for (const r of RESOURCE_LIST) {
-      const a = byRes.get(r.value);
-      if (a && a.size > 0) next.push({ resource: r.value, actions: Array.from(a) });
-    }
-    onChange(next);
+    onChange(serializePermissions(byRes));
   }
 
   const columns = [

@@ -23,6 +23,7 @@ export const ERROR_CODES = {
   ENTITY_IMMUTABLE: "ENTITY_IMMUTABLE",
   USER_HAS_ACTIVE_OWNERSHIP: "USER_HAS_ACTIVE_OWNERSHIP",
   CONFLICT: "CONFLICT",
+  AI_BUDGET_EXCEEDED: "AI_BUDGET_EXCEEDED",
 } as const;
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 
@@ -45,4 +46,5 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   ENTITY_IMMUTABLE: "终态记录不可修改/删除",
   USER_HAS_ACTIVE_OWNERSHIP: "该用户仍有进行中合同，请先转移负责人",
   CONFLICT: "档案已被他人修改,请刷新后再试",
+  AI_BUDGET_EXCEEDED: "本月 AI 预算已达上限，请联系管理员调整预算",
 };

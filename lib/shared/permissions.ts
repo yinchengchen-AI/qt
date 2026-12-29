@@ -31,6 +31,10 @@ export const RESOURCE = {
   DEPARTMENT: "DEPARTMENT",
   APP_RELEASE: "APP_RELEASE",
   RECONCILIATION: "RECONCILIATION",
+  SYSTEM_OPS: "SYSTEM_OPS",
+  SYSTEM_CONFIG: "SYSTEM_CONFIG",
+  SYSTEM_DATA: "SYSTEM_DATA",
+  AI_USAGE: "AI_USAGE",
 } as const;
 export type Resource = (typeof RESOURCE)[keyof typeof RESOURCE];
 
@@ -56,7 +60,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
   ADMIN: Object.values(RESOURCE).map((resource) =>
     resource === RESOURCE.STATISTICS || resource === RESOURCE.CUSTOMER || resource === RESOURCE.CONTRACT ||
     resource === RESOURCE.INVOICE || resource === RESOURCE.PAYMENT || resource === RESOURCE.RECONCILIATION ||
-    resource === RESOURCE.OPERATION_LOG
+    resource === RESOURCE.OPERATION_LOG || resource === RESOURCE.SYSTEM_CONFIG || resource === RESOURCE.AI_USAGE
       ? { resource, actions: [...CRUD, ACTION.EXPORT] }
       : { resource, actions: CRUD }
   ),
