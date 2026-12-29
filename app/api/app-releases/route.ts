@@ -7,7 +7,8 @@ import { listReleases } from "@/server/services/app-release";
 const listQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  keyword: z.string().optional()
+  keyword: z.string().optional(),
+  importantOnly: z.enum(["true", "false"]).optional()
 });
 
 // 更新日志为全自动发布(deploy.sh → scripts/release/publish.ts 写库),
@@ -18,7 +19,7 @@ export async function GET(req: Request) {
       const user = await requireSession();
       const url = new URL(req.url);
       const params = listQuery.parse(Object.fromEntries(url.searchParams));
-      const data = await listReleases(user, params);
+      const data = await listReleases(user, { ...params, importantOnly: params.importantOnly === "true" });
       return ok(data);
     } catch (e) {
       return err(e);
