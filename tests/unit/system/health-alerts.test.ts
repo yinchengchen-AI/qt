@@ -99,6 +99,24 @@ describe("健康告警阈值规则", () => {
 
     expect(computeHealthAlerts({ ...BASE, diskFreePercent: null, minioOk: null })).toEqual([]);
   });
+
+  it("磁盘或备份探针失败分别产生 DISK_PROBE_FAILED 与 BACKUP_PROBE_FAILED 且不重复误报", () => {
+    const diskAlerts = computeHealthAlerts({ ...BASE, diskOk: false, diskFreePercent: null });
+    expect(diskAlerts).toContainEqual({
+      level: "warn",
+      code: "DISK_PROBE_FAILED",
+      message: "磁盘空间探测失败，请检查服务器磁盘状态",
+    });
+    expect(diskAlerts.some((a) => a.code === "DISK_LOW")).toBe(false);
+
+    const backupAlerts = computeHealthAlerts({ ...BASE, backupProbeOk: false, lastBackupOk: null });
+    expect(backupAlerts).toContainEqual({
+      level: "critical",
+      code: "BACKUP_PROBE_FAILED",
+      message: "备份状态探测失败（无法读取备份目录或状态文件），请检查备份目录挂载与权限",
+    });
+    expect(backupAlerts.some((a) => a.code === "BACKUP_FAILED")).toBe(false);
+  });
 });
 
 function actor(roleCode: SessionUser["roleCode"], id = "u-admin"): SessionUser {
@@ -243,7 +261,7 @@ describe("getSystemHealth 探针聚合与权限", () => {
     expect(report.alerts.some((a) => a.code === "BACKUP_FAILED")).toBe(false);
   });
 
-  it("备份目录不可读且无状态文件时 backup.ok=false 且不产生备份 critical 误报", async () => {
+  it("备份目录不可读且无状态文件时 backup.ok=false 并产生 BACKUP_PROBE_FAILED 而非 BACKUP_FAILED/STALE", async () => {
     mocks.readFile.mockRejectedValue(new Error("ENOENT"));
     mocks.readdir.mockRejectedValue(new Error("backup dir missing"));
 
@@ -258,7 +276,18 @@ describe("getSystemHealth 探针聚合与权限", () => {
       minioMirrored: null,
     });
     expect(report.backup.error).toContain("backup dir missing");
+    expect(report.alerts.some((a) => a.code === "BACKUP_PROBE_FAILED" && a.level === "critical")).toBe(true);
     expect(report.alerts.some((a) => a.code === "BACKUP_FAILED" || a.code === "BACKUP_STALE")).toBe(false);
+  });
+
+  it("statfs 探测失败时 disk.ok=false 并产生 DISK_PROBE_FAILED 而不产生 DISK_LOW", async () => {
+    mocks.statfs.mockRejectedValue(new Error("statfs permission denied"));
+
+    const report = await getSystemHealth(actor("ADMIN"));
+
+    expect(report.disk).toMatchObject({ ok: false, freeBytes: null, totalBytes: null, freePercent: null });
+    expect(report.alerts.some((a) => a.code === "DISK_PROBE_FAILED" && a.level === "warn")).toBe(true);
+    expect(report.alerts.some((a) => a.code === "DISK_LOW")).toBe(false);
   });
 
   it("MinIO 未配置时不发 HeadBucket 请求且不报 MINIO_DOWN；cron 无记录给 CRON_NEVER warn", async () => {

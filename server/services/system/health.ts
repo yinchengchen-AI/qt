@@ -48,7 +48,9 @@ export type HealthAlertInput = {
   minioConfigured: boolean;
   minioOk: boolean | null;
   diskFreePercent: number | null;
+  diskOk?: boolean;
   lastBackupOk: boolean | null;
+  backupProbeOk?: boolean;
   lastBackupSuccessAtMs: number | null;
   lastCronStartedAtMs: number | null;
 };
@@ -62,6 +64,9 @@ export function computeHealthAlerts(input: HealthAlertInput): HealthAlert[] {
   }
   if (input.minioConfigured && input.minioOk === false) {
     alerts.push({ level: "critical", code: "MINIO_DOWN", message: "MinIO 对象存储连接异常，请检查存储服务状态" });
+  }
+  if (input.diskOk === false) {
+    alerts.push({ level: "warn", code: "DISK_PROBE_FAILED", message: "磁盘空间探测失败，请检查服务器磁盘状态" });
   }
   if (input.diskFreePercent !== null) {
     if (input.diskFreePercent < 5) {
@@ -79,6 +84,9 @@ export function computeHealthAlerts(input: HealthAlertInput): HealthAlert[] {
     }
   }
 
+  if (input.backupProbeOk === false) {
+    alerts.push({ level: "critical", code: "BACKUP_PROBE_FAILED", message: "备份状态探测失败（无法读取备份目录或状态文件），请检查备份目录挂载与权限" });
+  }
   if (input.lastBackupOk === false) {
     alerts.push({ level: "critical", code: "BACKUP_FAILED", message: "最近一次数据库备份失败，请检查备份脚本与日志" });
   }
@@ -290,7 +298,9 @@ export async function getSystemHealth(user: SessionUser): Promise<SystemHealthRe
     minioConfigured: minio.configured,
     minioOk: minio.ok,
     diskFreePercent: disk.freePercent,
+    diskOk: disk.ok,
     lastBackupOk: backup.lastBackupOk,
+    backupProbeOk: backup.ok,
     lastBackupSuccessAtMs: backup.lastSuccessAt ? new Date(backup.lastSuccessAt).getTime() : null,
     lastCronStartedAtMs: cronHeartbeat.lastStartedAt ? new Date(cronHeartbeat.lastStartedAt).getTime() : null,
   });

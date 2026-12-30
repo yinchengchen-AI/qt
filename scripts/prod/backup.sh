@@ -24,19 +24,23 @@ set -euo pipefail
 # --- 配置 ---
 BACKUP_DIR=${BACKUP_DIR:-./backups}
 _BACKUP_START_MS=$(date +%s)
+_MINIO_MIRRORED_DONE=0
 _write_backup_status() {
   local rc="$1"
   mkdir -p "$BACKUP_DIR" 2>/dev/null || true
-  local now_iso size_bytes minio_ok ok_flag
+  local now_iso size_bytes minio_ok ok_flag fname
   now_iso=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
   size_bytes=$(stat -c%s "${FILE:-/nonexistent}" 2>/dev/null || stat -f%z "${FILE:-/nonexistent}" 2>/dev/null || echo 0)
-  if [ "${BACKUP_MIRROR_MINIO:-0}" = "1" ]; then minio_ok="true"; else minio_ok="false"; fi
+  if [ "${_MINIO_MIRRORED_DONE:-0}" = "1" ]; then minio_ok="true"; else minio_ok="false"; fi
   if [ "$rc" = "0" ]; then ok_flag="true"; else ok_flag="false"; fi
+  fname=$(basename "${FILE:-backup.dump}" 2>/dev/null || echo "backup.dump")
+  fname=$(printf '%s' "$fname" | sed 's/\\/\\\\/g; s/"/\\"/g')
   local duration_ms=$(( ($(date +%s) - _BACKUP_START_MS) * 1000 ))
-  printf '{"ok":%s,"finishedAt":"%s","durationMs":%s,"fileName":"%s","sizeBytes":%s,"minioMirrored":%s,"exitCode":%s}\n' \
-    "$ok_flag" "$now_iso" "$duration_ms" "$(basename "${FILE:-backup.dump}")" "${size_bytes:-0}" "$minio_ok" "$rc" \
-    > "$BACKUP_DIR/last-backup.json.tmp" 2>/dev/null || true
-  mv -f "$BACKUP_DIR/last-backup.json.tmp" "$BACKUP_DIR/last-backup.json" 2>/dev/null || true
+  if printf '{"ok":%s,"finishedAt":"%s","durationMs":%s,"fileName":"%s","sizeBytes":%s,"minioMirrored":%s,"exitCode":%s}\n' \
+    "$ok_flag" "$now_iso" "$duration_ms" "$fname" "${size_bytes:-0}" "$minio_ok" "$rc" \
+    > "$BACKUP_DIR/last-backup.json.tmp" 2>/dev/null; then
+    mv -f "$BACKUP_DIR/last-backup.json.tmp" "$BACKUP_DIR/last-backup.json" 2>/dev/null || true
+  fi
 }
 trap '_rc=$?; trap - EXIT; _write_backup_status "$_rc" || true; exit "$_rc"' EXIT
 DAYS_TO_KEEP=${DAYS_TO_KEEP:-30}
@@ -106,6 +110,7 @@ if [ "$BACKUP_MIRROR_MINIO" = "1" ]; then
   "$MC" --quiet alias set "$MINIO_ALIAS" "$MINIO_ENDPOINT" "$MINIO_ACCESS_KEY" "$MINIO_SECRET_KEY" >/dev/null
   "$MC" --quiet mb --ignore-existing "$MINIO_ALIAS/$MINIO_BACKUP_BUCKET" >/dev/null
   "$MC" cp "$FILE" "$MINIO_ALIAS/$MINIO_BACKUP_BUCKET/$(basename "$FILE")"
+  _MINIO_MIRRORED_DONE=1
 else
   echo "  (skip MinIO mirror: BACKUP_MIRROR_MINIO=$BACKUP_MIRROR_MINIO)"
 fi
