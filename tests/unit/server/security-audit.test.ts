@@ -199,6 +199,7 @@ describe('安全审计与账号解锁', () => {
         action: { in: ['LOGIN_FAIL', 'LOGIN_LOCKED', 'LOGIN_RATE_LIMITED'] },
         at: { gte: RANGE.from, lte: RANGE.to },
       }),
+      orderBy: { at: 'desc' },
       take: 20000,
     }));
 
@@ -252,6 +253,28 @@ describe('安全审计与账号解锁', () => {
     expect(r.lockedUsers).toEqual([]);
   });
 
+  it('同一 IP 恰好 2 个不同工号时不标记多账号嫌疑（>=3 阈值下边界）', async () => {
+    const t1 = new Date('2026-12-28T10:00:00.000Z');
+    const t2 = new Date('2026-12-28T11:00:00.000Z');
+    mocks.logFindMany.mockResolvedValueOnce([
+      { entityId: 'E001', ip: '10.0.1.2', at: t2 },
+      { entityId: 'E002', ip: '10.0.1.2', at: t1 },
+    ]);
+
+    const r = await getSecuritySummary(ADMIN, RANGE);
+
+    expect(r.topIps).toEqual([
+      {
+        ip: '10.0.1.2',
+        failCount: 2,
+        employeeCount: 2,
+        firstAt: t1.toISOString(),
+        lastAt: t2.toISOString(),
+        multiAccountSuspect: false,
+      },
+    ]);
+  });
+
   it('Top 20 截断排行榜；只有 anonymous 时跳过姓名查询；无失败明细时直接返回空排行', async () => {
     const base = Date.parse('2026-12-28T00:00:00.000Z');
     const rows: Array<Record<string, unknown>> = [];
@@ -264,7 +287,7 @@ describe('安全审计与账号解锁', () => {
     mocks.logFindMany.mockResolvedValueOnce(rows);
     mocks.userFindMany.mockImplementation(async (args) => {
       if ('employeeNo' in whereOf(args)) {
-        return [{ employeeNo: 'E25', name: '不应出现' }];
+        return [{ employeeNo: 'E25', name: '王二十五' }];
       }
       return [];
     });
@@ -272,6 +295,7 @@ describe('安全审计与账号解锁', () => {
     const r = await getSecuritySummary(ADMIN, RANGE);
     expect(r.topEmployees).toHaveLength(20);
     expect(r.topEmployees[0]?.employeeNo).toBe('E25');
+    expect(r.topEmployees[0]?.userName).toBe('王二十五');
     expect(r.topEmployees[0]?.failCount).toBe(25);
     expect(r.topEmployees[19]?.employeeNo).toBe('E06');
     expect(r.topEmployees[19]?.failCount).toBe(6);
@@ -336,6 +360,12 @@ describe('安全审计与账号解锁', () => {
 
     const r = await getSecuritySummary(ADMIN, RANGE);
     expect(mocks.userFindMany).toHaveBeenCalledTimes(1);
+    expect(mocks.userFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        deletedAt: null,
+        lockedUntil: expect.objectContaining({ gt: expect.any(Date) }),
+      }),
+    }));
     expect(mocks.logFindMany).toHaveBeenCalledTimes(2);
     expect(mocks.logFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
       where: expect.objectContaining({

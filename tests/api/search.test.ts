@@ -22,7 +22,8 @@ import {
 import { searchAll } from "@/server/services/search";
 
 let dbReachable = false;
-const TAG = `TEST-SEARCH-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+// 随机后缀排除字母 q，避免随机串含 q1-q4 被自然语言季度解析误判
+const TAG = `TEST-SEARCH-${Date.now()}-${Math.random().toString(36).slice(2, 8).replace(/q/g, "p")}`;
 let adminUser: SessionUser | null = null;
 let salesUser: SessionUser | null = null;
 
