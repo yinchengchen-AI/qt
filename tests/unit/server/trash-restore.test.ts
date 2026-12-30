@@ -49,6 +49,8 @@ function makeTx() {
       update: vi.fn(async (_args: UpdateArgs) => ({})),
     },
     invoice: {
+      findUnique: vi.fn(),
+      update: vi.fn(async (_args: UpdateArgs) => ({})),
       updateMany: vi.fn(async () => ({ count: 2 })),
     },
     payment: {
@@ -339,12 +341,22 @@ describe('回收站事务恢复 restoreTrashItems / restoreRecord', () => {
     });
   });
 
-  it('Attachment 与 Announcement 主表只更新 { deletedAt: null }，无连带子表更新与 updatedById', async () => {
+  it('Attachment（父合同已删）与 Announcement 主表只更新 { deletedAt: null }，无连带子表更新与 updatedById', async () => {
     tx.attachment.findUnique.mockResolvedValueOnce({
       id: 'att1',
       originalName: '合同扫描件.pdf',
       deletedAt: new Date('2026-12-23T00:00:00.000Z'),
       contractId: 'k-deleted',
+      invoiceId: null,
+      isDeliverable: false,
+      mimeType: 'application/pdf',
+      size: 2048,
+      uploadedById: 'user-uploader',
+      uploadedAt: new Date('2026-12-01T00:00:00.000Z'),
+    });
+    tx.contract.findUnique.mockResolvedValueOnce({
+      deletedAt: new Date('2026-12-22T00:00:00.000Z'),
+      attachments: [],
     });
     tx.announcement.findUnique.mockResolvedValueOnce({
       id: 'ann1',
@@ -355,6 +367,12 @@ describe('回收站事务恢复 restoreTrashItems / restoreRecord', () => {
     expect(r).toEqual({ restored: true, name: '合同扫描件.pdf' });
     expect(tx.attachment.update).toHaveBeenCalledWith({ where: { id: 'att1' }, data: { deletedAt: null } });
     expect(tx.attachment.updateMany).not.toHaveBeenCalled();
+    expect(tx.contract.findUnique).toHaveBeenCalledWith({
+      where: { id: 'k-deleted' },
+      select: { deletedAt: true, attachments: true },
+    });
+    expect(tx.contract.update).not.toHaveBeenCalled();
+    expect(tx.invoice.update).not.toHaveBeenCalled();
     expect(tx.invoice.updateMany).not.toHaveBeenCalled();
     expect(tx.payment.updateMany).not.toHaveBeenCalled();
 
