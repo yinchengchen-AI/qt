@@ -19,6 +19,7 @@ import { CurrencyCell, DateCell, DateTimeCell } from "@/components/ui/table-cell
 import { openPrintWindow } from "@/lib/client/print-client";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { serviceTypeLabel } from "@/lib/shared/enum-maps";
+import { EntityDeleteButton } from '@/components/business/entity-delete-button';
 
 type Customer = {
   id: string; code: string; name: string; shortName: string | null;
@@ -78,6 +79,18 @@ export default function CustomerDetailPage() {
     );
   }
   const typeLabel = customerType.find((d) => d.code === data.customerType)?.label ?? data.customerType;
+  const sessionPerms = session?.user.permissions ?? [];
+  const hasCustomerDeletePerm =
+    isAdmin ||
+    sessionPerms.some(
+      (permission) =>
+        permission.resource === 'CUSTOMER' &&
+        (permission.actions as string[]).includes('DELETE'),
+    );
+  const roleCode = (session?.user as { roleCode?: string } | undefined)?.roleCode;
+  const isRowRestrictedRole = roleCode === 'SALES' || roleCode === 'EXPERT';
+  const canShowDeleteCustomer =
+    hasCustomerDeletePerm && (!isRowRestrictedRole || data.ownerUserId === me);
   const industryLabel = resolveDictLabel(data.industry, industryLabelMap);
   const sourceLabel = resolveDictLabel(data.sourceChannel, sourceLabelMap);
   const scaleLabel = data.scale ? (scaleDict.find((d) => d.code === data.scale)?.label ?? data.scale) : "—";
@@ -223,6 +236,13 @@ export default function CustomerDetailPage() {
               <Button key="edit" type="primary" onClick={() => router.push(`/customers/${id}/edit`)}>
                 编辑
               </Button>
+            )}
+            {canShowDeleteCustomer && (
+              <EntityDeleteButton
+                entity="customer"
+                id={id}
+                onDeleted={() => router.push('/customers')}
+              />
             )}
           </Space>
         }

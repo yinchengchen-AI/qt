@@ -31,6 +31,7 @@ import { useT } from "@/lib/shared/i18n";
 import { formatCurrency } from "@/lib/shared/format";
 import { OperationTimeline } from "@/app/(app)/contracts/[id]/_components/operation-timeline";
 import { RiskReportView } from "@/app/(app)/contracts/_components/risk-report-view";
+import { EntityDeleteButton } from '@/components/business/entity-delete-button';
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 
@@ -187,28 +188,6 @@ export default function ContractDetailPage() {
   const { data: session } = useSession();
   const { run } = useActionCall({ baseUrl: `/api/contracts/${id}`, reload: () => mutate() });
   const { message: msg, modal } = AntdApp.useApp();
-
-// admin 删除草稿合同（后端会再做 admin + 状态 + 子数据 校验）
-const handleDelete = () => {
-  modal.confirm({
-    title: "确认删除该合同？",
-    content: "删除后可在回收站恢复，状态为 DRAFT 且无发票 / 回款 / 附件 时可操作。",
-    okButtonProps: { danger: true },
-    okText: "删除",
-    cancelText: "取消",
-    onOk: async () => {
-      try {
-        const res = await fetch(`/api/contracts/${id}`, { method: "DELETE", credentials: "include" });
-        const j = await res.json();
-        if (j.code !== 0) { msg.error(j.message); return; }
-        msg.success("合同已删除");
-        router.push("/contracts");
-      } catch (e) {
-        msg.error((e as Error).message);
-      }
-    }
-  });
-};
   const [activeTab, setActiveTab] = useState("info");
   const serviceTypeLabelMap = useDictLabelMap("SERVICE_TYPE");
 
@@ -607,9 +586,15 @@ const handleDelete = () => {
               </Button>
             ))}
             {isAdmin && (
-              <Button danger icon={<DeleteOutlined />} onClick={handleDelete}>
-                删除
-              </Button>
+              <EntityDeleteButton
+                entity="contract"
+                id={id}
+                onDeleted={() => router.push('/contracts')}
+              >
+                <Button danger icon={<DeleteOutlined />}>
+                  删除
+                </Button>
+              </EntityDeleteButton>
             )}
           </Space>
         }
