@@ -170,6 +170,11 @@ export async function getContract(user: SessionUser, id: string) {
     }
   });
   if (!c) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
+  const occupiedAgg = await prisma.invoice.aggregate({
+    where: { contractId: id, status: { in: [...INVOICE_LIMIT_COUNTED_STATUSES] }, deletedAt: null },
+    _sum: { amount: true },
+  });
+  const occupiedAmount = Number(occupiedAgg._sum.amount ?? 0);
   // 投影负责人姓名,详情页头部展示; 跟 reviewer 走同一套"白名单投影"模式避免越权泄露其他 user 字段
   const owner = await prisma.user.findFirst({
     where: { id: c.ownerUserId, deletedAt: null },
@@ -189,6 +194,7 @@ export async function getContract(user: SessionUser, id: string) {
     : "";
   return {
     ...c,
+    occupiedAmount,
     customerContact,
     ownerName: owner?.name ?? "",
     ownerEmployeeNo: owner?.employeeNo ?? "",

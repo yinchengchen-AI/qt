@@ -118,7 +118,7 @@ test.describe("场景 5: admin 发票 + 回款完整 UI 链路", () => {
     // 弹窗填发票号
     const modal = page.getByRole("dialog", { name: "确认开票（财务操作）", exact: true });
     await expect(modal).toBeVisible();
-    const input = modal.locator("input");
+    const input = modal.getByPlaceholder("如：01100210031112345678", { exact: true });
     await input.fill(`011002100311${(stamp + 1).toString().slice(-8).padStart(8, "0")}`);
     await modal.locator(".ant-btn-primary").click();
     await page.waitForTimeout(800);

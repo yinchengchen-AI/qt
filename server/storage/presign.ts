@@ -421,6 +421,9 @@ export async function softDeleteAttachment(attachmentId: string, userId: string)
   if (att.contractId && !att.isDeliverable) {
     await removeAttachmentFromContractSnapshot(att.contractId, attachmentId);
   }
+  if (att.invoiceId && !att.isDeliverable) {
+    await removeAttachmentFromInvoiceSnapshot(att.invoiceId, attachmentId);
+  }
 }
 
 async function removeAttachmentFromContractSnapshot(contractId: string, attachmentId: string): Promise<void> {
@@ -436,6 +439,24 @@ async function removeAttachmentFromContractSnapshot(contractId: string, attachme
   if (filtered.length !== list.length) {
     await prisma.contract.update({
       where: { id: contractId },
+      data: { attachments: filtered as Prisma.InputJsonValue }
+    });
+  }
+}
+
+async function removeAttachmentFromInvoiceSnapshot(invoiceId: string, attachmentId: string): Promise<void> {
+  const invoice = await prisma.invoice.findUnique({
+    where: { id: invoiceId },
+    select: { id: true, deletedAt: true, attachments: true }
+  });
+  if (!invoice || invoice.deletedAt) return;
+  const attachmentSchema = z.array(z.object({ id: z.string().optional() }).passthrough());
+  const parsed = attachmentSchema.safeParse(invoice.attachments);
+  const list = parsed.success ? parsed.data : [];
+  const filtered = list.filter((a) => a.id !== attachmentId);
+  if (filtered.length !== list.length) {
+    await prisma.invoice.update({
+      where: { id: invoiceId },
       data: { attachments: filtered as Prisma.InputJsonValue }
     });
   }

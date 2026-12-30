@@ -24,6 +24,7 @@ import type { Invoice as InvoiceEntity } from "@/lib/types/entities";
 import { useGoBack } from "@/lib/client/navigation";
 import { hasPermission, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { StatusTag } from "@/components/ui/status-tag";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text } = Typography;
 
@@ -53,6 +54,7 @@ export default function EditInvoicePage() {
   const { data, isLoading, mutate } = useSWR<InvoiceEntity>(`/api/invoices/${id}`);
   // 抬头类型 state — 所有 hooks 必须在 early return 之前, 否则违反 rules-of-hooks
   const [titleType, setTitleType] = useState<"COMPANY" | "PERSONAL">("COMPANY");
+  const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     if (data?.titleType === "PERSONAL" || data?.titleType === "COMPANY") {
       setTitleType(data.titleType);
@@ -147,7 +149,7 @@ export default function EditInvoicePage() {
       <PageHeader
         back={goBack}
         title="编辑开票"
-        subtitle="修改发票号/金额/税率/抬头信息等字段;合同与状态不可改"
+        subtitle="修改金额/税率/抬头/备注等字段；发票号由财务在开票环节填写或更正"
         meta={<StatusTag status={data.status} domain="invoice" />}
       />
       <FormCard headerHint={`已选合同:${data.contractNo ?? data.contractId} · 客户:${data.customerName}。合同一旦绑定不可更换。`}>
@@ -174,6 +176,7 @@ export default function EditInvoicePage() {
             remark: data.remark ?? undefined
           }}
           onFinish={async (values) => {
+            if (submitting) return false;
             const existing = existingAttachments.map((a) => ({
               id: a.id,
               name: a.name,
@@ -186,6 +189,12 @@ export default function EditInvoicePage() {
               .map((f: { response?: { id?: string; name?: string; mimeType?: string; size?: number; uploadedBy?: string; uploadedAt?: string } }) => f.response)
               .filter((r: { id?: string } | undefined): r is { id: string; name: string; mimeType: string; size: number; uploadedBy: string; uploadedAt: string } => Boolean(r && r.id));
             const merged = [...existing, ...newlyUploaded];
+            if (merged.length > 5) {
+              applyApiFormError(formRef.current, { message: "附件最多 5 个", details: [{ path: ["attachments"], message: "附件最多 5 个（含已有附件），请先删除部分旧附件" }] }, (text) => void message.error(text));
+              return false;
+            }
+            setSubmitting(true);
+            try {
             const payload = {
               ...values,
               applyDate: values.applyDate ? dayjs(values.applyDate).toISOString() : undefined,
@@ -202,13 +211,19 @@ export default function EditInvoicePage() {
             });
             const j = await res.json();
             if (j.code !== 0) {
-              message.error(j.message);
+              applyApiFormError(formRef.current, j, (text) => void message.error(text), "保存开票失败");
               return false;
             }
             message.success("开票已保存");
             await mutate();
             router.push(`/invoices/${id}`);
             return true;
+            } catch (e) {
+              message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
+              return false;
+            } finally {
+              setSubmitting(false);
+            }
           }}
         >
           <FormSection title="关联合同" description="合同一旦绑定不可更换;如需变更请新建开票">
@@ -227,16 +242,14 @@ export default function EditInvoicePage() {
 
           <FormSection title="发票信息">
             <FormGrid columns={1}>
-              <ProFormText
-                name="invoiceNo"
-                label="发票号"
-                placeholder="如:01100210031112345678(电子发票为 20 位数字)"
-                rules={[
-                  { required: true, message: "请输入发票号(电子发票为 20 位数字)" },
-                  { min: 1, max: 50 }
-                ]}
-                fieldProps={{ size: "large" }}
-              />
+              <div>
+                <Text type="secondary" style={{ fontSize: 12 }}>发票号</Text>
+                <div style={{ marginTop: 4 }}>
+                  <Text copyable strong>{data.invoiceNo}</Text>
+                  <Tag color="blue" style={{ marginLeft: 8 }}>只读</Tag>
+                </div>
+                <Text type="secondary" style={{ fontSize: 12 }}>正式发票号在财务「确认开票」时填写或更正；编辑保存不会改动该号码。</Text>
+              </div>
             </FormGrid>
             <FormGrid columns={2}>
               <ProFormSelect
@@ -342,7 +355,7 @@ export default function EditInvoicePage() {
 
           <FormSection
             title="支持凭证"
-            description="电子发票 PDF、银行回单等凭证;可继续追加上传,保存后与发票绑定"
+            description={`电子发票 PDF、银行回单等凭证（当前已有 ${existingAttachments.length} 个，合计最多 5 个）`}
           >
             <FormGrid columns={1}>
               <AttachmentList
@@ -368,8 +381,9 @@ export default function EditInvoicePage() {
             </Text>
           </Space>
           <SubmitBar
+            loading={submitting}
             onSubmit={() => formRef.current?.submit()}
-            onCancel={() => goBack}
+            onCancel={goBack}
             submitText="保存开票"
           />
         </ProForm>

@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => {
     userFindUnique: vi.fn(),
     contractFindUnique: vi.fn(),
     contractUpdate: vi.fn(async (_args: { where: { id: string }; data: Record<string, unknown> }) => ({})),
+    invoiceFindUnique: vi.fn(),
+    invoiceUpdate: vi.fn(async (_args: { where: { id: string }; data: Record<string, unknown> }) => ({})),
     audit: vi.fn(async () => ({})),
     s3Send,
     getS3Client: vi.fn(() => ({ send: s3Send })),
@@ -33,6 +35,7 @@ vi.mock('@/server/db/prisma', () => ({
     attachment: { findUnique: mocks.attachmentFindUnique },
     user: { findUnique: mocks.userFindUnique },
     contract: { findUnique: mocks.contractFindUnique, update: mocks.contractUpdate },
+    invoice: { findUnique: mocks.invoiceFindUnique, update: mocks.invoiceUpdate },
   },
 }));
 
@@ -73,6 +76,12 @@ describe('softDeleteAttachment 附件软删审计', () => {
       attachments: [{ id: 'att-1', name: '合同扫描件.pdf' }, { id: 'att-keep', name: '保留.pdf' }],
     });
     mocks.contractUpdate.mockResolvedValue({});
+    mocks.invoiceFindUnique.mockResolvedValue({
+      id: 'inv-1',
+      deletedAt: null,
+      attachments: [{ id: 'att-1', name: '发票凭证.pdf' }, { id: 'att-keep', name: '保留.pdf' }],
+    });
+    mocks.invoiceUpdate.mockResolvedValue({});
     s3Send.mockClear();
   });
 
@@ -188,6 +197,28 @@ describe('softDeleteAttachment 附件软删审计', () => {
     mocks.audit.mockRejectedValueOnce(new Error('audit write failed'));
 
     await expect(softDeleteAttachment('att-1', 'admin-deleter-1')).rejects.toThrow('audit write failed');
+    expect(mocks.contractUpdate).not.toHaveBeenCalled();
+  });
+
+  it('发票非交付物附件软删时同步清理 Invoice.attachments 快照，避免后续保存引用已删 ID', async () => {
+    mocks.attachmentFindUnique.mockResolvedValueOnce({
+      id: 'att-1',
+      originalName: '发票凭证.pdf',
+      isDeliverable: false,
+      deletedAt: null,
+      contractId: null,
+      invoiceId: 'inv-1',
+      employeeProfileId: null,
+      uploadedById: 'uploader-1',
+      invoice: { id: 'inv-1', applicantUserId: 'uploader-1', createdById: 'uploader-1', contractId: 'ct-1', contract: null },
+    });
+
+    await softDeleteAttachment('att-1', 'uploader-1');
+
+    expect(mocks.invoiceUpdate).toHaveBeenCalledTimes(1);
+    const args = mocks.invoiceUpdate.mock.calls[0]?.[0];
+    const ids = ((args?.data.attachments ?? []) as Array<{ id: string }>).map((a) => a.id);
+    expect(ids).toEqual(['att-keep']);
     expect(mocks.contractUpdate).not.toHaveBeenCalled();
   });
 });

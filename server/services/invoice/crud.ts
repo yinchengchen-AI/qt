@@ -9,27 +9,50 @@ import { Prisma } from "@prisma/client";
 import { assertRecordWritable, parseStatusList } from "@/server/auth/ownership";
 import { calcTaxBreakdown } from "@/lib/shared/money";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
-import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice/amounts";
+import { computeRemainingPayableAmount, INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice/amounts";
 import { resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
 
 export async function listInvoices(
   user: SessionUser,
-  params: { page: number; pageSize: number; keyword?: string; status?: string; contractId?: string }
+  params: { page: number; pageSize: number; keyword?: string; status?: string; contractId?: string; customerId?: string }
 ) {
   requirePermission(user.roleCode, RESOURCE.INVOICE, ACTION.READ);
-  const { page, pageSize, keyword, status, contractId } = params;
+  const { page, pageSize, keyword, status, contractId, customerId } = params;
   const statusList = parseStatusList(status);
   const where: Prisma.InvoiceWhereInput = {
     deletedAt: null,
     ...(statusList ? { status: { in: statusList } } : {}),
     ...(contractId ? { contractId } : {}),
+    ...(customerId ? { customerId } : {}),
     ...(keyword ? { OR: [{ invoiceNo: { contains: keyword, mode: "insensitive" } }, { customerName: { contains: keyword, mode: "insensitive" } }] } : {}),
   };
-  const [list, total] = await Promise.all([
+  const [rows, total] = await Promise.all([
     prisma.invoice.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * pageSize, take: pageSize }),
     prisma.invoice.count({ where })
   ]);
+  const occupiedByInvoice = await loadPaymentOccupiedByInvoice(rows.map((r) => r.id));
+  const list = rows.map((r) => ({
+    ...r,
+    remainingPayableAmount: computeRemainingPayableAmount(r.amount, occupiedByInvoice.get(r.id) ?? 0),
+  }));
   return { list, total, page, pageSize };
+}
+
+async function loadPaymentOccupiedByInvoice(invoiceIds: string[]): Promise<Map<string, number>> {
+  if (invoiceIds.length === 0) return new Map();
+  const agg = await prisma.payment.groupBy({
+    by: ["invoiceId"],
+    where: {
+      invoiceId: { in: invoiceIds },
+      deletedAt: null,
+      OR: [
+        { status: { in: ["CONFIRMED", "RECONCILED"] } },
+        { status: "PLANNED", paymentNo: { not: { endsWith: "-PLANNED" } } },
+      ],
+    },
+    _sum: { amount: true },
+  });
+  return new Map(agg.map((r) => [String(r.invoiceId), Number(r._sum.amount ?? 0)]));
 }
 
 
@@ -43,8 +66,10 @@ export async function getInvoice(user: SessionUser, id: string) {
   // 平铺合同编号:Invoice 表只有 contractId,前端编辑页"合同编号"需要 contractNo 展示;
   // 同时带出 contract.ownerUserId,供前端对 SALES/EXPERT 做编辑/提交入口的 owner 判定 (与后端 assertRecordWritable 同口径)
   const { contract, ...rest } = inv;
+  const occupied = await loadPaymentOccupiedByInvoice([inv.id]);
   return {
     ...rest,
+    remainingPayableAmount: computeRemainingPayableAmount(inv.amount, occupied.get(inv.id) ?? 0),
     contractNo: contract.contractNo,
     contract: { contractNo: contract.contractNo, ownerUserId: contract.ownerUserId }
   };

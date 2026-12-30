@@ -2,10 +2,11 @@
 import {
   ProForm,
   ProFormText,
+  ProFormTextArea,
   ProFormSelect,
   ProFormDatePicker
 } from "@ant-design/pro-components";
-import { App as AntdApp, Alert, Space, Tag, Typography } from "antd";
+import { App as AntdApp, Alert, Button, Space, Tag, Typography } from "antd";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useGoBack } from "@/lib/client/navigation";
@@ -18,6 +19,7 @@ import { proCustomRequest } from "@/lib/client/upload-client";
 import { formatCurrency } from "@/lib/shared/format";
 import { OVER_LIMIT_TOLERANCE } from "@/lib/shared/tax";
 import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text } = Typography;
 
@@ -63,10 +65,11 @@ export default function NewInvoicePage() {
   const formRef = useRef<any>(null);
   const [form] = ProForm.useForm();
   const [pickedCustomer, setPickedCustomer] = useState<Customer | null>(null);
-  // 选中合同的额度信息(Decimal 经 JSON 序列化为字符串, 已 Number() 化), 用于税率继承 + 剩余可开票额度提示
-  // occupiedAmount 为 null 表示未知(详情接口不带该字段, 仅列表接口算), 此时隐藏额度提示
+  // 选中合同的额度信息用于税率继承 + 剩余可开票额度提示（详情与列表均已带 occupiedAmount）。
   const [pickedContract, setPickedContract] = useState<{ totalAmount: number; occupiedAmount: number | null; status: string } | null>(null);
   const [titleType, setTitleType] = useState<"COMPANY" | "PERSONAL">("COMPANY");
+  const [submitting, setSubmitting] = useState(false);
+  const customerFetchSeqRef = useRef(0);
 
   // 合同已完结(CLOSED): 仅 ADMIN/FINANCE 可走 force 旁路补开发票, 其余角色拦截并提示
   const pickedClosed = pickedContract?.status === "CLOSED";
@@ -81,10 +84,10 @@ export default function NewInvoicePage() {
         const r = await fetch(`/api/contracts/${presetContract}`, { credentials: "include" });
         const j = await r.json();
         if (cancelled || j.code !== 0) return;
-        const c = j.data as { totalAmount: string; taxRate: string; status: string; customerId: string };
+        const c = j.data as { totalAmount: string; taxRate: string; status: string; customerId: string; occupiedAmount?: number };
         setPickedContract({
           totalAmount: Number(c.totalAmount),
-          occupiedAmount: null,
+          occupiedAmount: Number(c.occupiedAmount ?? 0),
           status: c.status
         });
         form.setFieldsValue({ taxRate: Number(c.taxRate) });
@@ -122,7 +125,7 @@ export default function NewInvoicePage() {
       <FormCard
         headerHint={
           pickedCustomer
-            ? `已选客户：${pickedCustomer.name}。抬头名称自动锁定为客户全称,可手动改。`
+            ? `已选客户：${pickedCustomer.name}。已带出客户全称，可按实际开票抬头调整。`
             : "选合同后会带出关联客户;抬头信息按公司/个人区分字段"
         }
       >
@@ -139,6 +142,7 @@ export default function NewInvoicePage() {
             titleType: "COMPANY"
           }}
           onFinish={async (values) => {
+            if (submitting) return false;
             if (pickedClosed && !canBackfill) {
               message.error("合同已完结，仅管理员或财务可补开发票");
               return false;
@@ -153,6 +157,8 @@ export default function NewInvoicePage() {
               });
               if (!confirmed) return false;
             }
+            setSubmitting(true);
+            try {
             const newlyUploaded = (values.attachments ?? [])
               .map((f: { response?: { id?: string; name?: string; mimeType?: string; size?: number; uploadedBy?: string; uploadedAt?: string } }) => f.response)
               .filter((r: { id?: string } | undefined): r is { id: string; name: string; mimeType: string; size: number; uploadedBy: string; uploadedAt: string } => Boolean(r && r.id));
@@ -176,12 +182,18 @@ export default function NewInvoicePage() {
             });
             const j = await res.json();
             if (j.code !== 0) {
-              message.error(j.message);
+              applyApiFormError(formRef.current, j, (text) => void message.error(text), "创建开票失败");
               return false;
             }
             message.success("开票草稿已创建，可在详情页提交审核");
             router.push(`/invoices/${j.data.id}`);
             return true;
+            } catch (e) {
+              message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
+              return false;
+            } finally {
+              setSubmitting(false);
+            }
           }}
         >
           <FormSection title="关联合同" description="可选「生效中」(ACTIVE) 合同；已完结(CLOSED) 合同仅管理员/财务可补开发票；选择合同后将自动带出客户与抬头信息">
@@ -217,6 +229,7 @@ export default function NewInvoicePage() {
                     contract?: { customerId: string; totalAmount: string; taxRate: string; occupiedAmount: number; status: string };
                   } | undefined;
                   const c = o?.contract;
+                  const seq = ++customerFetchSeqRef.current;
                   if (!c) {
                     setPickedCustomer(null);
                     setPickedContract(null);
@@ -234,7 +247,7 @@ export default function NewInvoicePage() {
                       credentials: "include"
                     });
                     const j = await r.json();
-                    if (j.code !== 0) return;
+                    if (j.code !== 0 || seq !== customerFetchSeqRef.current) return;
                     const customer = j.data as Customer;
                     setPickedCustomer(customer);
                     // 写抬头字段:客户全称/统一社会信用代码/地址/电话
@@ -359,6 +372,21 @@ export default function NewInvoicePage() {
                 }
               ]}
             />
+            {pickedContract && pickedContract.occupiedAmount != null && pickedContract.totalAmount - pickedContract.occupiedAmount > 0 ? (
+              <div style={{ marginTop: -8, marginBottom: 8 }}>
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0 }}
+                  onClick={() => {
+                    const remaining = Math.max(0, Math.round((pickedContract.totalAmount - (pickedContract.occupiedAmount ?? 0)) * 100) / 100);
+                    if (remaining > 0) form.setFieldValue("amount", remaining);
+                  }}
+                >
+                  填入剩余可开额度（约 {formatCurrency(pickedContract.totalAmount - (pickedContract.occupiedAmount ?? 0))}）
+                </Button>
+              </div>
+            ) : null}
             <FormGrid columns={2}>
               <ProFormDatePicker
                 name="applyDate"
@@ -377,6 +405,12 @@ export default function NewInvoicePage() {
                 fieldProps={{ size: "large", style: { width: "100%" } }}
               />
             </FormGrid>
+            <ProFormTextArea
+              name="remark"
+              label="开票备注"
+              placeholder="选填，如：合并开具说明、特殊收件要求等（不超过 500 字）"
+              fieldProps={{ size: "large", maxLength: 500, showCount: true, autoSize: { minRows: 2, maxRows: 4 } }}
+            />
           </FormSection>
 
           <FormSection
@@ -462,8 +496,9 @@ export default function NewInvoicePage() {
             </Text>
           </Space>
           <SubmitBar
+            loading={submitting}
             onSubmit={() => formRef.current?.submit()}
-            onCancel={() => goBack}
+            onCancel={goBack}
             submitText="创建开票"
           />
         </ProForm>

@@ -1,14 +1,14 @@
 
 "use client";
 import { ProCard, ProDescriptions } from "@ant-design/pro-components";
-import { App, Button, DatePicker, Input, Modal, Select, Space } from "antd";
+import { App, Button, DatePicker, Form, Input, Modal, Select, Space } from "antd";
 import { FilePdfOutlined } from "@ant-design/icons";
 import { useParams} from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import type { Payment as PaymentEntity } from "@/lib/types/entities";
 import useSWR from "swr";
 import { useSession } from "next-auth/react";
-import { useRef } from "react";
+import { useState } from "react";
 import dayjs from "dayjs";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
@@ -33,13 +33,17 @@ export default function PaymentDetailPage() {
   const { data: session } = useSession();
   const { data, isLoading, mutate } = useSWR<PaymentEntity>(`/api/payments/${id}`);
   const payment = data;
-  const { message: _message } = App.useApp();
-  // 弹窗里要回传的值用 ref,避免 Modal.confirm 静态 onOk 拿不到新值
-  // (antd 的静态 Modal 不会随父组件重渲染,onOk 捕获的是点击触发时的旧闭包)
-  const bankRefNoRef = useRef("");
-  const reasonRef = useRef("");
-  const receivedAtRef = useRef("");
-  const methodRef = useRef("");
+  const { message } = App.useApp();
+  type ModalKind = "confirm" | "return" | "refund" | null;
+  type ModalValues = {
+    bankRefNo?: string;
+    receivedAt?: dayjs.Dayjs;
+    method?: string;
+    reason?: string;
+  };
+  const [modalKind, setModalKind] = useState<ModalKind>(null);
+  const [submittingAction, setSubmittingAction] = useState(false);
+  const [actionForm] = Form.useForm<ModalValues>();
 
   const { run } = useActionCall({ baseUrl: `/api/payments/${id}`, reload: () => mutate() });
   // 后端存的是 userId,前端要展示姓名;查不到时 fallback 到原 id
@@ -60,90 +64,42 @@ export default function PaymentDetailPage() {
   const status = payment.status;
   const canCancel = status === "PLANNED" && (payment.recorderUserId === userId || roleCode === "ADMIN" || roleCode === "FINANCE");
 
-  const askConfirm = () => {
-    bankRefNoRef.current = "";
-    // 到账日默认今天 (预建 PLANNED 的 receivedAt 是开票时间快照, 确认时可更正); 方式默认当前值
-    receivedAtRef.current = dayjs().toISOString();
-    methodRef.current = payment.method ?? "";
-    const payload = () => ({
-      bankRefNo: bankRefNoRef.current.trim(),
-      receivedAt: receivedAtRef.current || undefined,
-      method: methodRef.current || undefined
-    });
-    Modal.confirm({
-      title: "确认回款（财务）？",
-      content: (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <Input
-            autoFocus
-            placeholder="请输入银行流水号"
-            onChange={(e) => { bankRefNoRef.current = e.target.value; }}
-            onPressEnter={async (e) => {
-              // 回车直接提交,避开鼠标点 OK 时漏改 state 的问题
-              e.preventDefault();
-              const p = payload();
-              if (!p.bankRefNo) return;
-              await run("confirm", p);
-              bankRefNoRef.current = "";
-              Modal.destroyAll();
-            }}
-          />
-          <DatePicker
-            defaultValue={dayjs()}
-            disabledDate={(d) => d.isAfter(dayjs(), "day")}
-            placeholder="到账日（默认今天）"
-            style={{ width: "100%" }}
-            onChange={(d) => { receivedAtRef.current = d ? d.toISOString() : ""; }}
-          />
-          <Select
-            defaultValue={payment.method}
-            options={Object.entries(METHOD_MAP).map(([value, label]) => ({ value, label }))}
-            onChange={(v) => { methodRef.current = v; }}
-          />
-        </div>
-      ),
-      onOk: async () => {
-        const p = payload();
-        if (!p.bankRefNo) { Modal.destroyAll(); return; }
-        await run("confirm", p);
-        bankRefNoRef.current = "";
-      }
-    });
+  const openActionModal = (kind: Exclude<ModalKind, null>) => {
+    setModalKind(kind);
   };
-  const askReturn = () => {
-    reasonRef.current = "";
-    Modal.confirm({
-      title: "确认退回重录（财务）？",
-      content: (
-        <Input.TextArea
-          rows={2}
-          placeholder="请填写退回原因（金额/流水号/到账日录错等），业务员可见"
-          onChange={(e) => { reasonRef.current = e.target.value; }}
-        />
-      ),
-      onOk: async () => {
-        await run("return", { reason: reasonRef.current });
-        reasonRef.current = "";
-      }
-    });
+
+  const closeActionModal = () => {
+    if (submittingAction) return;
+    setModalKind(null);
+    actionForm.resetFields();
   };
-  const askRefund = () => {
-    reasonRef.current = "";
-    Modal.confirm({
-      title: "确认退款（财务）？",
-      content: (
-        <Input.TextArea
-          rows={2}
-          placeholder="请填写退款原因，将记入操作记录"
-          onChange={(e) => { reasonRef.current = e.target.value; }}
-        />
-      ),
-      onOk: async () => {
-        await run("refund", { reason: reasonRef.current });
-        reasonRef.current = "";
+
+  const handleModalFinish = async (values: ModalValues) => {
+    if (!modalKind || submittingAction) return;
+    setSubmittingAction(true);
+    try {
+      const payload =
+        modalKind === "confirm"
+          ? {
+              bankRefNo: (values.bankRefNo ?? "").trim(),
+              receivedAt: values.receivedAt ? values.receivedAt.toISOString() : undefined,
+              method: values.method || undefined
+            }
+          : { reason: (values.reason ?? "").trim() };
+      const okFlag = await run(modalKind, payload);
+      if (okFlag) {
+        setModalKind(null);
+        actionForm.resetFields();
       }
-    });
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : "操作失败，请稍后重试");
+    } finally {
+      setSubmittingAction(false);
+    }
   };
+
+  const modalTitle =
+    modalKind === "confirm" ? "确认回款（财务）？" : modalKind === "return" ? "确认退回重录（财务）？" : "确认退款（财务）？";
 
   return (
     <Page>
@@ -155,12 +111,12 @@ export default function PaymentDetailPage() {
         actions={
           <Space wrap>
             <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/payments/${id}/pdf`)}>导出 PDF</Button>
-            {status === "PLANNED" && <Button type="primary" onClick={askConfirm} disabled={!isFinance}>财务确认</Button>}
+            {status === "PLANNED" && <Button type="primary" onClick={() => openActionModal("confirm")} disabled={!isFinance}>财务确认</Button>}
             {status === "CONFIRMED" && isFinance && (
               <>
                 <Button onClick={() => run("reconcile")}>对账</Button>
-                <Button onClick={askReturn}>退回重录</Button>
-                <Button danger onClick={askRefund}>退款</Button>
+                <Button onClick={() => openActionModal("return")}>退回重录</Button>
+                <Button danger onClick={() => openActionModal("refund")}>退款</Button>
               </>
             )}
             {canCancel && <Button danger onClick={() => run("cancel")}>取消</Button>}
@@ -209,6 +165,77 @@ export default function PaymentDetailPage() {
           <div style={{ color: "var(--qt-text-disabled)", padding: "12px 0" }}>—</div>
         )}
       </ProCard>
+      <Modal
+        title={modalTitle}
+        open={modalKind !== null}
+        onOk={() => actionForm.submit()}
+        onCancel={closeActionModal}
+        confirmLoading={submittingAction}
+        cancelText="取消"
+        maskClosable={!submittingAction}
+        destroyOnHidden
+      >
+        <Form<ModalValues>
+          key={modalKind ?? "closed"}
+          form={actionForm}
+          layout="vertical"
+          preserve={false}
+          onFinish={handleModalFinish}
+          initialValues={
+            modalKind === "confirm"
+              ? {
+                  bankRefNo: payment.bankRefNo ?? "",
+                  receivedAt: dayjs(),
+                  method: payment.method ?? "BANK_TRANSFER"
+                }
+              : { reason: "" }
+          }
+        >
+          {modalKind === "confirm" ? (
+            <>
+              <Form.Item
+                name="bankRefNo"
+                label="银行流水号"
+                rules={[
+                  { required: true, whitespace: true, message: "请输入银行流水号" },
+                  { max: 50, message: "银行流水号不超过 50 个字符" }
+                ]}
+              >
+                <Input autoFocus placeholder="请输入银行流水号" maxLength={50} />
+              </Form.Item>
+              <Form.Item name="receivedAt" label="实际到账日" rules={[{ required: true, message: "请选择实际到账日" }]}>
+                <DatePicker
+                  disabledDate={(d) => d.isAfter(dayjs(), "day")}
+                  placeholder="到账日（默认今天）"
+                  style={{ width: "100%" }}
+                />
+              </Form.Item>
+              <Form.Item name="method" label="收款方式" rules={[{ required: true, message: "请选择收款方式" }]}>
+                <Select options={Object.entries(METHOD_MAP).map(([value, label]) => ({ value, label }))} />
+              </Form.Item>
+            </>
+          ) : (
+            <Form.Item
+              name="reason"
+              label={modalKind === "return" ? "退回原因" : "退款原因"}
+              rules={[
+                { required: true, whitespace: true, message: modalKind === "return" ? "请填写退回原因" : "请填写退款原因" },
+                { max: 500, message: "原因不超过 500 个字符" }
+              ]}
+            >
+              <Input.TextArea
+                rows={3}
+                maxLength={500}
+                placeholder={
+                  modalKind === "return"
+                    ? "请填写退回原因（金额/流水号/到账日录错等），业务员可见"
+                    : "请填写退款原因，将记入操作记录"
+                }
+              />
+            </Form.Item>
+          )}
+        </Form>
+      </Modal>
     </Page>
   );
 }

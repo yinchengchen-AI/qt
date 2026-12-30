@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar } from "@/components/form";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text } = Typography;
 
@@ -42,6 +43,7 @@ type Invoice = {
   id: string;
   invoiceNo: string;
   amount: string;
+  remainingPayableAmount?: number;
   contractId: string;
   status: string;
 };
@@ -62,18 +64,36 @@ export default function NewPaymentPage() {
   // ProForm 的 ProFormRef 类型未导出,用 any 承载动态表单引用
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const formRef = useRef<any>(null);
+  const [form] = ProForm.useForm();
   const [pickedContract, setPickedContract] = useState<Contract | null>(null);
+  const [selectedContractId, setSelectedContractId] = useState<string | undefined>(presetContract);
+  const [submitting, setSubmitting] = useState(false);
+  const lastAutoAmountRef = useRef<number | undefined>(undefined);
 
-  // URL 直接带 contractId 进入(如完结合同补录链接)时, 预载合同信息,
-  // 让"完结补录"提示/原因输入与手动选择走同一套逻辑。
+  // URL 带 contractId / invoiceId 进入时预载合同与关联关系，使完结补录和单票回款走同一口径。
   useEffect(() => {
-    if (!presetContract) return;
+    if (!presetContract && !presetInvoice) return;
     let cancelled = false;
     void (async () => {
       try {
-        const r = await fetch(`/api/contracts/${presetContract}`, { credentials: "include" });
+        let contractId = presetContract;
+        if (!contractId && presetInvoice) {
+          const ir = await fetch(`/api/invoices/${presetInvoice}`, { credentials: "include" });
+          const ij = await ir.json();
+          if (!cancelled && ij.code === 0 && ij.data?.contractId) {
+            contractId = String(ij.data.contractId);
+            setSelectedContractId(contractId);
+            form.setFieldsValue({ contractId, invoiceId: presetInvoice });
+          }
+        }
+        if (!contractId) return;
+        const r = await fetch(`/api/contracts/${contractId}`, { credentials: "include" });
         const j = await r.json();
-        if (!cancelled && j.code === 0) setPickedContract(j.data as Contract);
+        if (!cancelled && j.code === 0) {
+          setPickedContract(j.data as Contract);
+          setSelectedContractId(String(j.data.id ?? contractId));
+          form.setFieldsValue({ contractId: String(j.data.id ?? contractId) });
+        }
       } catch {
         // 预载失败不阻塞表单, 用户仍可手动搜索选择
       }
@@ -81,7 +101,7 @@ export default function NewPaymentPage() {
     return () => {
       cancelled = true;
     };
-  }, [presetContract]);
+  }, [presetContract, presetInvoice, form]);
 
   // 合同已完结(CLOSED): 仅 ADMIN/FINANCE 可走 force 旁路补录回款, 其余角色拦截并提示
   const pickedClosed = pickedContract?.status === "CLOSED";
@@ -96,13 +116,14 @@ export default function NewPaymentPage() {
       <FormCard
         headerHint={
           pickedContract
-            ? `合同：${pickedContract.contractNo}（${pickedContract.customerName}）；选了发票后金额应与发票一致`
-            : "选合同后，发票下拉会限制为同合同的可选项；留空表示合同预收款"
+            ? `合同：${pickedContract.contractNo}（${pickedContract.customerName}）；选发票后按剩余未回金额建议填写，可改为部分金额`
+            : "选合同后，发票下拉只显示同合同已开具的正额发票；留空表示合同预收款"
         }
       >
         <ProForm
           submitter={false}
           formRef={formRef}
+          form={form}
           layout="vertical"
           initialValues={{
             contractId: presetContract,
@@ -111,6 +132,7 @@ export default function NewPaymentPage() {
             method: "BANK_TRANSFER"
           }}
           onFinish={async (values) => {
+            if (submitting) return false;
             if (pickedClosed && !canBackfill) {
               message.error("合同已完结，仅管理员或财务可补录回款");
               return false;
@@ -125,6 +147,8 @@ export default function NewPaymentPage() {
               });
               if (!confirmed) return false;
             }
+            setSubmitting(true);
+            try {
             const payload = {
               ...values,
               receivedAt: toIsoDateTime(values.receivedAt),
@@ -139,12 +163,18 @@ export default function NewPaymentPage() {
             });
             const j = await res.json();
             if (j.code !== 0) {
-              message.error(j.message);
+              applyApiFormError(formRef.current, j, (text) => void message.error(text), "登记回款失败");
               return false;
             }
-            message.success("回款已登记（计划中）");
+            message.success(pickedClosed && canBackfill ? "补录回款已确认入账" : "回款已登记（计划中）");
             router.push(`/payments/${j.data.id}`);
             return true;
+            } catch (e) {
+              message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
+              return false;
+            } finally {
+              setSubmitting(false);
+            }
           }}
         >
           <FormSection title="合同与发票" description="合同必填；发票选填，留空表示合同预收款">
@@ -163,7 +193,7 @@ export default function NewPaymentPage() {
                   const r = await fetch(`/api/contracts?${qs}`, { credentials: "include" });
                   const j = await r.json();
                   if (j.code !== 0) return [];
-                  return (j.data.list as Contract[])
+                  const mapped = (j.data.list as Contract[])
                     // ACTIVE 正常登记; CLOSED 仅用于"完结补录"(仅 ADMIN/FINANCE 的选项可见, 见 pickedClosed 逻辑)
                     .filter((c) => c.status === "ACTIVE" || (canBackfill && c.status === "CLOSED"))
                     .filter((c) => !isRestricted || c.ownerUserId === me)
@@ -172,13 +202,27 @@ export default function NewPaymentPage() {
                       label: `${c.contractNo} · ${c.title} · ${formatCurrency(c.totalAmount)}${c.status === "CLOSED" ? "（已完结）" : ""}`,
                       contract: c
                     }));
+                  if (pickedContract && !mapped.some((o) => o.value === pickedContract.id)) {
+                    mapped.unshift({
+                      value: pickedContract.id,
+                      label: `${pickedContract.contractNo} · ${pickedContract.title} · ${formatCurrency(pickedContract.totalAmount)}`,
+                      contract: pickedContract
+                    });
+                  }
+                  return mapped;
                 }}
                 onChange={async (
-                  _: unknown,
+                  value: unknown,
                   opt: { value: string; contract?: Contract } | unknown
                 ) => {
                   const o = opt as { value: string; contract?: Contract } | undefined;
                   setPickedContract(o?.contract ?? null);
+                  setSelectedContractId(value ? String(value) : undefined);
+                  form.setFieldValue("invoiceId", undefined);
+                  if (form.getFieldValue("amount") === lastAutoAmountRef.current) {
+                    form.setFieldValue("amount", undefined);
+                  }
+                  lastAutoAmountRef.current = undefined;
                 }}
               />
             </FormGrid>
@@ -186,28 +230,46 @@ export default function NewPaymentPage() {
               <ProFormSelect
                 name="invoiceId"
                 label="发票"
-                placeholder={pickedContract ? "选同合同的发票；留空表示合同预收款" : "请先选择合同"}
-                disabled={!presetContract && !pickedContract}
+                placeholder={selectedContractId ? "选同合同已开具的发票；留空表示合同预收款" : "请先选择合同"}
+                disabled={!selectedContractId}
                 showSearch
                 allowClear
+                params={{ contractId: selectedContractId ?? "" }}
                 fieldProps={{ size: "large", optionFilterProp: "label" }}
-                request={async (params: { keyWords?: string }) => {
-                  const cid = presetContract ?? pickedContract?.id;
+                request={async (params: { keyWords?: string; contractId?: string }) => {
+                  const cid = params.contractId;
                   if (!cid) return [];
                   const qs = new URLSearchParams();
-                  qs.set("pageSize", "1000");
+                  qs.set("pageSize", "100");
+                  qs.set("status", "ISSUED");
                   qs.set("contractId", cid);
                   qs.set("keyword", params.keyWords ?? "");
                   const r = await fetch(`/api/invoices?${qs}`, { credentials: "include" });
                   const j = await r.json();
-                  if (j.code !== 0) return [];
-                  return (j.data.list as Invoice[]).map((i) => ({
-                    value: i.id,
-                    label: `${i.invoiceNo} · ¥${i.amount}`,
-                    amount: i.amount
-                  }));
+                  if (j.code !== 0) {
+                    void message.error(j.message || "加载发票列表失败");
+                    return [];
+                  }
+                  return (j.data.list as Invoice[])
+                    .filter((i) => Number(i.amount) > 0)
+                    .map((i) => {
+                      const remaining = i.remainingPayableAmount ?? Number(i.amount);
+                      return {
+                        value: i.id,
+                        label: `${i.invoiceNo} · ${formatCurrency(i.amount)}（未回 ${formatCurrency(remaining)}）`,
+                        remainingAmount: remaining,
+                        disabled: remaining <= 0
+                      };
+                    });
                 }}
-                onChange={(_: unknown, _opt: { amount?: string } | unknown) => undefined}
+                onChange={(value: unknown, opt: { remainingAmount?: number } | unknown) => {
+                  if (!value) return;
+                  const remaining = (opt as { remainingAmount?: number } | undefined)?.remainingAmount;
+                  if (typeof remaining === "number" && Number.isFinite(remaining) && remaining > 0) {
+                    form.setFieldValue("amount", remaining);
+                    lastAutoAmountRef.current = remaining;
+                  }
+                }}
               />
             </FormGrid>
           </FormSection>
@@ -240,15 +302,18 @@ export default function NewPaymentPage() {
                 fieldProps={{
                   size: "large",
                   precision: 2,
-                  prefix: "¥",
-                  addonAfter: "元"
+                  prefix: "¥"
                 }}
               />
               <ProFormDatePicker
                 name="receivedAt"
                 label="到账日"
                 rules={[{ required: true, message: "请选择到账日（必填）" }]}
-                fieldProps={{ size: "large", style: { width: "100%" } }}
+                fieldProps={{
+                  size: "large",
+                  style: { width: "100%" },
+                  disabledDate: (d: dayjs.Dayjs) => Boolean(d && d.isAfter(dayjs(), "day"))
+                }}
               />
               <ProFormSelect
                 name="method"
@@ -260,8 +325,9 @@ export default function NewPaymentPage() {
               <ProFormText
                 name="bankRefNo"
                 label="银行流水号"
-                placeholder="对账时必填；全局唯一，建议粘贴银行流水"
-                tooltip="已确认状态时必填；用于后续对账"
+                placeholder="财务确认时必填；全局唯一，建议粘贴银行流水"
+                tooltip="确认入账必填；完结补录会直接确认入账，因此补录时必填"
+                rules={[{ required: pickedClosed, message: "完结合同补录直接确认入账，必须填写银行流水号" }]}
                 fieldProps={{ size: "large", maxLength: 50 }}
               />
             </FormGrid>
@@ -291,6 +357,7 @@ export default function NewPaymentPage() {
             </Text>
           </Space>
           <SubmitBar
+            loading={submitting}
             onSubmit={() => formRef.current?.submit()}
             onCancel={goBack}
             submitText="登记回款"

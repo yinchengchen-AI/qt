@@ -1,6 +1,6 @@
 
 // 发票列表导出 XLSX
-import { z } from "zod";
+import { invoiceListQuerySchema } from "@/lib/validators/invoice";
 import { exportFileTimestamp } from "@/lib/shared/date-range";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { err } from "@/server/http/api";
@@ -16,11 +16,7 @@ import {
 } from "@/lib/shared/enum-maps";
 import { formatDate } from "@/lib/shared/format";
 
-const query = z.object({
-  keyword: z.string().optional(),
-  status: z.string().optional(),
-  contractId: z.string().optional(),
-});
+const query = invoiceListQuerySchema.omit({ page: true, pageSize: true });
 
 export async function GET(req: Request) {
   return runWithRequestContext(req, async () => {

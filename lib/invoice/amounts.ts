@@ -22,3 +22,11 @@ export const INVOICE_ISSUED_AMOUNT_STATUSES = [
   "ISSUED",
   "RED_FLUSHED",
 ] as const;
+
+/** 新回款可挂金额 = 票面金额 - (已确认/已对账 + 非系统预建的 PLANNED) 占用，下限 0。 */
+export function computeRemainingPayableAmount(invoiceAmount: unknown, occupiedPaymentAmount: unknown): number {
+  const invoice = Number(invoiceAmount);
+  const occupied = Number(occupiedPaymentAmount ?? 0);
+  if (!Number.isFinite(invoice) || !Number.isFinite(occupied)) return 0;
+  return Math.max(0, Math.round((invoice - occupied + Number.EPSILON) * 100) / 100);
+}

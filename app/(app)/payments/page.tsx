@@ -1,5 +1,5 @@
 "use client";
-import { ProTable } from "@ant-design/pro-components";
+import { ProTable, type ProFormInstance } from "@ant-design/pro-components";
 import { Button, App as AntdApp } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
@@ -14,6 +14,8 @@ import { useDict } from "@/lib/client/dict-client";
 import { downloadExcel } from "@/lib/client/excel-client";
 import { CurrencyCell, DateTimeCell } from "@/components/ui/table-cells";
 import { useResponsive } from "@/lib/client/use-breakpoint";
+import { RemoteEntitySelect } from "@/components/form/remote-entity-select";
+import { useKeywordUrlSync } from "@/lib/client/use-keyword-url-sync";
 
 type Row = {
   id: string;
@@ -38,7 +40,9 @@ export default function PaymentsPage() {
   const methodDict = useDict("PAYMENT_RECEIVE_METHOD");
   const methodEnum = Object.fromEntries(methodDict.map((d) => [d.code, { text: d.label }]));
   const searchRef = useRef<Record<string, unknown>>({});
+  const formRef = useRef<ProFormInstance>(undefined);
   const { message } = AntdApp.useApp();
+  useKeywordUrlSync(initialKeyword, formRef);
 
   const handleExport = async () => {
     const qs = new URLSearchParams();
@@ -71,6 +75,7 @@ export default function PaymentsPage() {
         }
       />
       <ProTable<Row>
+        formRef={formRef}
         rowKey="id"
         form={{ initialValues: { keyword: initialKeyword } }}
         search={{ labelWidth: "auto", defaultCollapsed: isMobile, layout: isMobile ? "vertical" : undefined }}
@@ -90,6 +95,18 @@ export default function PaymentsPage() {
         columns={[
           // 搜索专属列:仅在 ProTable 搜索表单里出现,数据来自 params.keyword
           { title: "关键词", dataIndex: "keyword", hideInTable: true, fieldProps: { placeholder: "回款号 / 银行流水号 / 客户名称" } },
+          {
+            title: "合同",
+            dataIndex: "contractId",
+            hideInTable: true,
+            formItemRender: () => <RemoteEntitySelect entity="contract" placeholder="全部合同（按编号/标题搜索）" />
+          },
+          {
+            title: "发票",
+            dataIndex: "invoiceId",
+            hideInTable: true,
+            formItemRender: () => <RemoteEntitySelect entity="invoice" placeholder="全部已开发票（按发票号搜索）" />
+          },
           {
             title: "回款号",
             dataIndex: "paymentNo",

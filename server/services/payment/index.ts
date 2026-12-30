@@ -14,6 +14,7 @@ import { runTransitionInTx } from "@/server/services/status-machine";
 import { flushPendingKicks } from "@/server/notifications/hub";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
+import { syncAutoPlannedPaymentsForInvoice } from "./planned-sync";
 
 export async function listPayments(
   user: SessionUser,
@@ -386,6 +387,9 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         },
         mismatchError: { ...mismatch, message: (_c, to) => `仅 PLANNED 可确认(目标: ${to})` },
       });
+      if (result.result === "DONE" && result.updated?.invoiceId) {
+        await syncAutoPlannedPaymentsForInvoice(tx, String(result.updated.invoiceId), user.id);
+      }
       return result.updated!;
     }
 

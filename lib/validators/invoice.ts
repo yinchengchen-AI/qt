@@ -63,4 +63,5 @@ export const invoiceListQuerySchema = z.object({
   keyword: z.string().optional(),
   status: z.string().optional(),
   contractId: z.string().optional(),
+  customerId: z.string().optional(),
 });

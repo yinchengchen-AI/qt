@@ -1,6 +1,6 @@
 "use client";
 import { ProCard, ProDescriptions } from "@ant-design/pro-components";
-import { Button, Space, Modal, Input, App as AntdApp } from "antd";
+import { Button, Space, Modal, Input, DatePicker, App as AntdApp } from "antd";
 import { useParams, useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import { hasPermission, RESOURCE, ACTION } from "@/lib/shared/permissions";
@@ -18,6 +18,7 @@ import { EditOutlined, FilePdfOutlined } from "@ant-design/icons";
 import { openPrintWindow } from "@/lib/client/print-client";
 import { AttachmentList } from "@/components/file/attachment-list";
 import { INVOICE_TYPE_MAP, TITLE_TYPE_MAP } from "@/lib/shared/enum-maps";
+import dayjs from "dayjs";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 
@@ -35,11 +36,13 @@ export default function InvoiceDetailPage() {
   const [modalOpen, setModalOpen] = useState<ModalType>(null);
   const [reason, setReason] = useState("");
   const [invoiceNo, setInvoiceNo] = useState("");
+  const [actualIssueDate, setActualIssueDate] = useState<dayjs.Dayjs>(dayjs());
 
   const openModal = (type: NonNullable<ModalType>) => {
     setModalOpen(type);
     setReason("");
     setInvoiceNo(invoice?.invoiceNo ?? "");
+    setActualIssueDate(dayjs());
   };
   const closeModal = () => setModalOpen(null);
 
@@ -65,10 +68,17 @@ export default function InvoiceDetailPage() {
   const canTouch = isAdmin || ((status === "DRAFT" || status === "REJECTED") && (!isRestricted || invoice.contract?.ownerUserId === me));
   // 红冲票 (负数票) 服务端禁止作废/再红冲, 前端同步隐藏按钮
   const isRedFlushTicket = Number(invoice.amount) < 0;
+  const canCreatePayment =
+    session?.user.permissions.some((p) => p.resource === RESOURCE.PAYMENT && p.actions.includes(ACTION.CREATE)) ?? false;
 
   const handleIssue = async () => {
-    if (!invoiceNo) { message.warning("请先填写 20 位电子发票号"); throw new Error("empty invoiceNo"); }
-    const ok = await run("issue", { invoiceNo, actualIssueDate: new Date().toISOString() });
+    const no = invoiceNo.trim();
+    const electronic = invoice.invoiceType === "VAT_ELECTRONIC" || invoice.invoiceType === "ELEC_NORMAL";
+    if (!no || (electronic && !/^\d{20}$/.test(no)) || no.length > 50) {
+      message.warning(electronic ? "电子发票号必须为 20 位数字" : "请填写有效的发票号");
+      throw new Error("invalid invoiceNo");
+    }
+    const ok = await run("issue", { invoiceNo: no, actualIssueDate: actualIssueDate.startOf("day").toISOString() });
     if (!ok) throw new Error("issue failed");
     setInvoiceNo("");
   };
@@ -100,6 +110,14 @@ export default function InvoiceDetailPage() {
         actions={
           <Space wrap>
             <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/invoices/${id}/pdf`)}>导出 PDF</Button>
+            {status === "ISSUED" && !isRedFlushTicket && canCreatePayment && (!isRestricted || invoice.contract?.ownerUserId === me) && (
+              <Button
+                key="payment"
+                onClick={() => router.push(`/payments/new?contractId=${invoice.contractId}&invoiceId=${id}`)}
+              >
+                登记回款
+              </Button>
+            )}
             {canUpdate && canTouch && (
               <Button key="edit" icon={<EditOutlined />} onClick={() => router.push(`/invoices/${id}/edit`)}>编辑</Button>
             )}
@@ -162,8 +180,20 @@ export default function InvoiceDetailPage() {
         onCancel={closeModal}
         destroyOnHidden
       >
-        <div style={{ marginBottom: 6 }}>请填写 20 位电子发票号：</div>
+        <div style={{ marginBottom: 6 }}>
+          {invoice.invoiceType === "VAT_ELECTRONIC" || invoice.invoiceType === "ELEC_NORMAL"
+            ? "请填写 20 位数字电子发票号（可直接修改草稿时登记的号码）："
+            : "请确认正式发票号（可修改草稿时填写的号码）："}
+        </div>
         <Input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} placeholder="如：01100210031112345678" />
+        <div style={{ marginTop: 12, marginBottom: 6 }}>实际开票日期：</div>
+        <DatePicker
+          value={actualIssueDate}
+          onChange={(d) => { if (d) setActualIssueDate(d); }}
+          disabledDate={(d) => d.isAfter(dayjs(), "day")}
+          allowClear={false}
+          style={{ width: "100%" }}
+        />
       </Modal>
       <Modal
         title="确认红冲发票？"
