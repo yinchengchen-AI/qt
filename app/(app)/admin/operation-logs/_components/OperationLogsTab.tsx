@@ -204,14 +204,8 @@ export function OperationLogsTab({
       status: initialFilter.status,
       requestId: initialFilter.requestId,
     });
-    const t = setTimeout(() => {
-      void Promise.resolve(actionRef.current?.reload())
-        .catch(() => {})
-        .then(() => {
-          onConsumeInitialFilter?.();
-        });
-    }, 80);
-    return () => clearTimeout(t);
+    void Promise.resolve(formRef.current?.submit()).catch(() => {});
+    onConsumeInitialFilter?.();
   }, [initialFilter, onConsumeInitialFilter]);
 
   const entityOptions = useMemo(
@@ -620,9 +614,7 @@ export function OperationLogsTab({
           presetRef.current = "all";
           setPreset("all");
           formRef.current?.setFieldsValue({ requestId: rid });
-          setTimeout(() => {
-            void Promise.resolve(actionRef.current?.reload()).catch(() => {});
-          }, 50);
+          void Promise.resolve(formRef.current?.submit()).catch(() => {});
         }}
       />
     </div>

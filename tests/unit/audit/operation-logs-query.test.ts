@@ -68,6 +68,25 @@ describe('buildQuery (operation-log shared query builder)', () => {
     });
   });
 
+  it('requestId + preset 与 entity/keyword/status 同时传入时五个参数全部保留', () => {
+    const qs = buildQuery(
+      {
+        requestId: 'req-five-1',
+        preset: 'auth',
+        entity: 'Auth',
+        keyword: 'E001',
+        status: 'FAILURE',
+      },
+      1,
+      20,
+    );
+    expect(qs.get('requestId')).toBe('req-five-1');
+    expect(qs.get('preset')).toBe('auth');
+    expect(qs.get('entity')).toBe('Auth');
+    expect(qs.get('keyword')).toBe('E001');
+    expect(qs.get('status')).toBe('FAILURE');
+  });
+
   it('特殊字符与中文经 URL 编码后可无损 round-trip', () => {
     const requestId = 'req a&b=c+d%e#f/中文字';
     const keyword = '合同 & 发票=100% + 测试#1';

@@ -262,7 +262,12 @@ type TabProps = {
 
 type ProTablePropsLike = {
   params?: Record<string, unknown>;
-  columns: Array<{ dataIndex?: string; title?: ReactNode; hideInTable?: boolean }>;
+  columns: Array<{
+    dataIndex?: string;
+    title?: ReactNode;
+    hideInTable?: boolean;
+    search?: { transform?: (value: unknown) => Record<string, unknown> };
+  }>;
   actionRef: { current?: unknown };
   formRef: { current?: unknown };
   toolBarRender: () => ReactNode[];
@@ -326,6 +331,112 @@ describe('OperationLogsTab 预设、requestId 与联动行为', () => {
       onChange: (v: string | number) => void;
       options: Array<{ value: string; label: string }>;
     };
+  }
+
+  /**
+   * 模拟 ProTable 3.1.12-0 真实提交/合并合约（Table.js:254-259, 301-308, 550-566）：
+   * - antd Form store（`values`）只由 setFieldsValue/resetFields 修改；
+   * - `formSearchRef.current` 只由 submit()（模拟 ProForm validateFields -> transform -> onFormSearchSubmit）整体替换，
+   *   setFieldsValue / resetFields 不会改它；
+   * - 真实 request 收到的 actionParams 合并顺序为
+   *   `{ current, pageSize, ...formSearchRef.current, ...props.params }`，reload() 同样只读 formSearchRef 而不读 form store；
+   *   因此旧实现若只 setFieldsValue 后调 reload（不 submit），合并参数里没有新表单值，fetch URL 断言必然失败。
+   */
+  function createProTableSubmitSimulator(harness: HookHarness<TabProps>) {
+    const values: Record<string, unknown> = {};
+    const formSearchRef: { current: Record<string, unknown> } = { current: {} };
+    const pendingTasks: Promise<unknown>[] = [];
+    const errors: unknown[] = [];
+
+    const getLiveProps = (): ProTablePropsLike => {
+      const tables = findByType(harness.tree, ProTable);
+      expect(tables).toHaveLength(1);
+      return tables[0]!.props as unknown as ProTablePropsLike;
+    };
+
+    const runFetchCycle = (): Promise<unknown> => {
+      const live = getLiveProps();
+      const actionParams: Record<string, unknown> = {
+        current: 1,
+        pageSize: 20,
+        ...formSearchRef.current,
+        ...(live.params ?? {}),
+      };
+      const task = live.request(actionParams, { at: 'descend' }).then(
+        () => undefined,
+        (e: unknown) => {
+          errors.push(e);
+        },
+      );
+      pendingTasks.push(task);
+      return task;
+    };
+
+    // antd FormInstance.submit() 返回 void；内部 validateFields 异步微任务后走 onFormSearchSubmit
+    const submitSpy = vi.fn(() => {
+      const task = Promise.resolve().then(() => {
+        const nextSearch: Record<string, unknown> = { ...values };
+        // 调用组件真实列定义上的 search.transform（如 atRange -> from/to）
+        for (const col of getLiveProps().columns) {
+          if (
+            typeof col.dataIndex === 'string' &&
+            col.search?.transform &&
+            col.dataIndex in nextSearch
+          ) {
+            const transformed = col.search.transform(nextSearch[col.dataIndex]);
+            delete nextSearch[col.dataIndex];
+            Object.assign(nextSearch, transformed);
+          }
+        }
+        formSearchRef.current = nextSearch;
+        return runFetchCycle();
+      });
+      pendingTasks.push(task);
+    });
+
+    const reloadSpy = vi.fn(() => runFetchCycle());
+    const resetSpy = vi.fn(() => {
+      for (const k of Object.keys(values)) delete values[k];
+    });
+    const formStore = {
+      getFieldsValue: () => ({ ...values }),
+      setFieldsValue: (patch: Record<string, unknown>) => {
+        Object.assign(values, patch);
+      },
+      resetFields: resetSpy,
+      submit: submitSpy,
+    };
+
+    return {
+      values,
+      formSearchRef,
+      errors,
+      submitSpy,
+      reloadSpy,
+      resetSpy,
+      attach() {
+        const live = getLiveProps();
+        live.formRef.current = formStore;
+        live.actionRef.current = { reload: reloadSpy };
+      },
+      async settle() {
+        for (let i = 0; i < 20; i++) {
+          if (pendingTasks.length > 0) {
+            const batch = pendingTasks.splice(0, pendingTasks.length);
+            await Promise.all(batch);
+          }
+          await harness.flush();
+          if (pendingTasks.length === 0) return;
+        }
+        throw new Error('ProTable simulator settle did not converge');
+      },
+    };
+  }
+
+  function listRequestUrls(fetchMockFn: ReturnType<typeof vi.fn>): string[] {
+    return fetchMockFn.mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u.startsWith('/api/operation-logs?'));
   }
 
   it('渲染 6 项预设 Segmented 与唯一 requestId 搜索列；request 透传 preset/requestId/from/to/排序', async () => {
@@ -430,17 +541,29 @@ describe('OperationLogsTab 预设、requestId 与联动行为', () => {
     harness.unmount();
   });
 
-  it('抽屉 onFilterRequestId 回调重置 preset 为 all、写入 requestId 并延迟触发 reload', async () => {
+  it('抽屉 onFilterRequestId 真实回调经 submit 写入 formSearchRef，最终 fetch URL 含 requestId 且 preset=all、保留其它表单筛选与 atRange transform', async () => {
     const harness = await mountTab();
-    const reload = vi.fn().mockResolvedValue(undefined);
-    const setFieldsValue = vi.fn();
-    const table = getTableProps(harness);
-    table.actionRef.current = { reload };
-    table.formRef.current = { setFieldsValue, resetFields: vi.fn() };
+    const sim = createProTableSubmitSimulator(harness);
+    sim.attach();
+
+    // 预置用户已有表单筛选（已提交过一次，进入 formSearchRef）
+    sim.values.keyword = 'old-kw';
+    sim.values.entity = 'Contract';
+    sim.submitSpy();
+    await sim.settle();
+    expect(listRequestUrls(fetchMock).length).toBeGreaterThan(0);
 
     getSegmented(harness).onChange('auth');
     await harness.flush();
     expect(getTableProps(harness).params).toEqual({ preset: 'auth' });
+
+    sim.values.atRange = [
+      dayjs('2026-12-01T00:00:00.000Z'),
+      dayjs('2026-12-03T12:00:00.000Z'),
+    ];
+    fetchMock.mockClear();
+    sim.reloadSpy.mockClear();
+    sim.submitSpy.mockClear();
 
     const drawers = findByType(harness.tree, OperationLogDrawer);
     expect(drawers).toHaveLength(1);
@@ -449,85 +572,130 @@ describe('OperationLogsTab 预设、requestId 与联动行为', () => {
     ) => void;
     expect(typeof onFilterRequestId).toBe('function');
 
-    onFilterRequestId('req-drawer-9');
-    expect(setFieldsValue).toHaveBeenCalledWith({ requestId: 'req-drawer-9' });
-    expect(reload).not.toHaveBeenCalled();
-
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    onFilterRequestId('req-chain-99');
     await harness.flush();
-    expect(reload).toHaveBeenCalledTimes(1);
+    await sim.settle();
+
+    expect(sim.submitSpy).toHaveBeenCalledTimes(1);
+    expect(sim.reloadSpy).not.toHaveBeenCalled();
+    expect(sim.errors).toEqual([]);
+
+    const urls = listRequestUrls(fetchMock);
+    expect(urls.length).toBeGreaterThan(0);
+    const qs = new URL(urls.at(-1)!, 'http://x').searchParams;
+    expect(qs.get('requestId')).toBe('req-chain-99');
+    expect(qs.get('preset')).toBeNull();
+    expect(qs.get('keyword')).toBe('old-kw');
+    expect(qs.get('entity')).toBe('Contract');
+    expect(qs.get('from')).toBe('2026-12-01T00:00:00.000Z');
+    expect(qs.get('to')).toBe('2026-12-03T12:00:00.000Z');
     expect(getSegmented(harness).value).toBe('all');
-    expect(getTableProps(harness).params).toEqual({ preset: 'all' });
     harness.unmount();
   });
 
-  it('initialFilter 联动先 reset/setFields 再在定时器内先 reload 后 consume；consume 清空 initialFilter 不清表单；reload 拒绝仍 consume', async () => {
+  it('initialFilter 联动经 submit 发出含全部字段的真实请求，且在网络未返回时同步 consume、清旧搜索字段', async () => {
     const harness = await mountTab();
-    const order: string[] = [];
-    const resetFields = vi.fn(() => {
-      order.push('reset');
-    });
-    const setFieldsValue = vi.fn(() => {
-      order.push('setFields');
-    });
-    const reload = vi.fn(() => {
-      order.push('reload');
-      return Promise.resolve();
-    });
-    const table = getTableProps(harness);
-    table.formRef.current = { resetFields, setFieldsValue };
-    table.actionRef.current = { reload };
+    const sim = createProTableSubmitSimulator(harness);
+    sim.attach();
 
-    const onConsume = vi.fn(() => {
-      order.push('consume');
+    // 先留下旧表单与旧 formSearch（尤其旧 requestId / 旧 keyword），验证 reset + 整体替换清掉残留
+    sim.values.keyword = 'stale-kw';
+    sim.values.requestId = 'stale-req';
+    sim.values.ip = '9.9.9.9';
+    sim.submitSpy();
+    await sim.settle();
+    sim.submitSpy.mockClear();
+    sim.reloadSpy.mockClear();
+
+    fetchMock.mockClear();
+    let releaseGate!: (r: Response) => void;
+    const gate = new Promise<Response>((resolve) => {
+      releaseGate = resolve;
     });
+    fetchMock.mockImplementationOnce(() => gate);
+
+    const onConsume = vi.fn();
     await harness.updateProps({
       initialFilter: {
-        preset: 'auth',
-        keyword: 'E001',
-        ip: '1.2.3.4',
         entity: 'Auth',
+        keyword: 'E001',
         status: 'FAILURE',
-        requestId: 'req-init-1',
+        ip: '10.1',
+        preset: 'auth',
       },
       onConsumeInitialFilter: onConsume,
     });
 
-    expect(resetFields).toHaveBeenCalledTimes(1);
-    expect(setFieldsValue).toHaveBeenCalledTimes(1);
-    expect(setFieldsValue).toHaveBeenCalledWith({
-      keyword: 'E001',
-      ip: '1.2.3.4',
-      entity: 'Auth',
-      status: 'FAILURE',
-      requestId: 'req-init-1',
-    });
-    expect(order.slice(0, 2)).toEqual(['reset', 'setFields']);
-    expect(onConsume).not.toHaveBeenCalled();
-    expect(getSegmented(harness).value).toBe('auth');
-
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    await harness.flush();
-    expect(reload).toHaveBeenCalledTimes(1);
+    // 网络响应尚未 release，consume 必须已经同步执行（submit 之后、不等请求 settle）
+    expect(sim.submitSpy).toHaveBeenCalledTimes(1);
     expect(onConsume).toHaveBeenCalledTimes(1);
-    expect(order.indexOf('reload')).toBeGreaterThan(-1);
-    expect(order.indexOf('reload')).toBeLessThan(order.indexOf('consume'));
+    expect(sim.submitSpy.mock.invocationCallOrder[0]!).toBeLessThan(
+      onConsume.mock.invocationCallOrder[0]!,
+    );
+    expect(sim.reloadSpy).not.toHaveBeenCalled();
 
-    // 父组件 consume 后把 initialFilter 清成 undefined，effect 不应再清表单
-    await harness.updateProps({ initialFilter: undefined, onConsumeInitialFilter: onConsume });
-    await harness.updateProps({ initialFilter: {}, onConsumeInitialFilter: onConsume });
-    expect(resetFields).toHaveBeenCalledTimes(1);
-    expect(setFieldsValue).toHaveBeenCalledTimes(1);
-
-    // reload reject 也不产生未处理拒绝，且 consume 一定执行避免 pendingFilter 卡死
-    reload.mockImplementationOnce(() => Promise.reject(new Error('reload failed')));
+    // 父组件 consume 后立即把 initialFilter 置 undefined：不应触发 resetFields 清掉已提交表单值
     await harness.updateProps({
-      initialFilter: { keyword: 'second' },
+      initialFilter: undefined,
       onConsumeInitialFilter: onConsume,
     });
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(sim.resetSpy).toHaveBeenCalledTimes(1);
+    expect(onConsume).toHaveBeenCalledTimes(1);
+
+    releaseGate(
+      jsonResponse({ code: 0, data: { list: [], total: 0, page: 1, pageSize: 20 } }),
+    );
+    await sim.settle();
+
+    expect(sim.errors).toEqual([]);
+    const urls = listRequestUrls(fetchMock);
+    expect(urls.length).toBeGreaterThan(0);
+    const qs = new URL(urls.at(-1)!, 'http://x').searchParams;
+    expect(qs.get('entity')).toBe('Auth');
+    expect(qs.get('keyword')).toBe('E001');
+    expect(qs.get('status')).toBe('FAILURE');
+    expect(qs.get('ip')).toBe('10.1');
+    expect(qs.get('preset')).toBe('auth');
+    expect(qs.get('requestId')).toBeNull();
+    expect(getSegmented(harness).value).toBe('auth');
+    expect(onConsume).toHaveBeenCalledTimes(1);
+    harness.unmount();
+  });
+
+  it('连续两次 initialFilter 按最后一次提交；submit 返回 reject 时同步 consume 且不产生未处理拒绝', async () => {
+    const harness = await mountTab();
+    const sim = createProTableSubmitSimulator(harness);
+    sim.attach();
+
+    const consume1 = vi.fn();
+    const consume2 = vi.fn();
+    await harness.updateProps({
+      initialFilter: { entity: 'Auth', keyword: 'first' },
+      onConsumeInitialFilter: consume1,
+    });
+    await harness.updateProps({
+      initialFilter: { entity: 'Contract', keyword: 'second', requestId: 'req-b' },
+      onConsumeInitialFilter: consume2,
+    });
+    await sim.settle();
+    expect(consume1).toHaveBeenCalledTimes(1);
+    expect(consume2).toHaveBeenCalledTimes(1);
+    expect(sim.errors).toEqual([]);
+
+    const qs = new URL(listRequestUrls(fetchMock).at(-1)!, 'http://x').searchParams;
+    expect(qs.get('entity')).toBe('Contract');
+    expect(qs.get('keyword')).toBe('second');
+    expect(qs.get('requestId')).toBe('req-b');
+    expect(qs.get('preset')).toBeNull();
+
+    sim.submitSpy.mockReturnValueOnce(Promise.reject(new Error('validate failed')) as never);
+    const consume3 = vi.fn();
+    await harness.updateProps({
+      initialFilter: { keyword: 'third' },
+      onConsumeInitialFilter: consume3,
+    });
+    expect(consume3).toHaveBeenCalledTimes(1);
     await harness.flush();
-    expect(onConsume).toHaveBeenCalledTimes(2);
     harness.unmount();
   });
 });
