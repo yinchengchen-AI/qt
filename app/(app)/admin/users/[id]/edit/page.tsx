@@ -1,6 +1,6 @@
 "use client";
 import { ProForm, ProFormText, ProFormSelect } from "@ant-design/pro-components";
-import { App as AntdApp, Button, Space, Tag, theme, Typography } from "antd";
+import { App as AntdApp, Button, Form, Space, Tag, theme, Typography } from "antd";
 import { CheckCircleOutlined, EditOutlined, IdcardOutlined, MailOutlined, PhoneOutlined, StopOutlined, UserOutlined, ApartmentOutlined, ArrowRightOutlined, LockOutlined } from "@ant-design/icons";
 import { useParams, useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
@@ -11,6 +11,7 @@ import { FormSection, FormGrid, FormCard } from "@/components/form";
 import { DepartmentTreeSelect } from "@/app/(app)/admin/users/_components/department-tree-select";
 import { FormPageSkeleton } from "@/components/ui/form-page-skeleton";
 import { ErrorBox } from "@/components/ui/callout";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text } = Typography;
 
@@ -38,6 +39,7 @@ export default function EditUserPage() {
   const goBack = useGoBack("/admin/users");
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
+  const [form] = Form.useForm();
 
   const { data: userResp, error, isLoading } = useSWR<User>(`/api/users/${id}`);
   const { data: rolesResp } = useSWR<{ list: Role[] }>("/api/roles?pageSize=100");
@@ -62,12 +64,7 @@ export default function EditUserPage() {
   const user = userResp;
   const roleOptions = (rolesResp?.list ?? []).map((r) => ({
     value: r.id,
-    label: (
-      <Space size={6}>
-        <span>{r.name}</span>
-        <span style={{ color: "var(--qt-text-faint)", fontSize: 12 }}>({r.code})</span>
-      </Space>
-    )
+    label: `${r.name}（${r.code}）`
   }));
 
   return (
@@ -101,6 +98,7 @@ export default function EditUserPage() {
         }
       >
         <ProForm
+          form={form}
           layout="vertical"
           submitter={{
             searchConfig: { resetText: "重置", submitText: "保存" },
@@ -130,28 +128,38 @@ export default function EditUserPage() {
             status: user.status
           }}
           onFinish={async (values) => {
-            const payload = {
-              name: values.name,
-              email: values.email,
-              phone: values.phone || null,
-              roleId: values.roleId,
-              departmentId: values.departmentId || null,
-              status: values.status
-            };
-            const res = await fetch(`/api/users/${id}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              credentials: "include",
-              body: JSON.stringify(payload)
-            });
-            const j = await res.json();
-            if (j.code !== 0) {
-              message.error(j.message);
+            try {
+              const payload = {
+                name: values.name,
+                email: values.email,
+                phone: values.phone || null,
+                roleId: values.roleId,
+                departmentId: values.departmentId || null,
+                status: values.status
+              };
+              const res = await fetch(`/api/users/${id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify(payload)
+              });
+              const j = await res.json().catch(() => null);
+              if (!res.ok || !j || j.code !== 0) {
+                applyApiFormError(
+                  form,
+                  j ?? { message: `请求失败（HTTP ${res.status}）` },
+                  (text) => message.error(text),
+                  "保存账号失败"
+                );
+                return false;
+              }
+              message.success("账号已保存");
+              router.push(`/admin/users/${id}`);
+              return true;
+            } catch {
+              message.error("网络异常，请稍后重试");
               return false;
             }
-            message.success("账号已保存");
-            router.push(`/admin/users/${id}`);
-            return true;
           }}
         >
           <FormSection
@@ -200,6 +208,7 @@ export default function EditUserPage() {
                 label="角色"
                 placeholder="请选择"
                 options={roleOptions}
+                showSearch
                 rules={[{ required: true, message: "请选择角色（决定权限范围）" }]}
                 fieldProps={{ size: "large", optionFilterProp: "label" }}
               />

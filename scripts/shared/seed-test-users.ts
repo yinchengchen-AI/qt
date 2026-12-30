@@ -105,6 +105,10 @@ async function main(): Promise<void> {
           passwordHash,
           roleId,
           status: "ACTIVE",
+          mustChangePassword: false,
+          failedLoginCount: 0,
+          lockedUntil: null,
+          lastFailedLoginAt: null,
           deletedAt: null
         }
       });
@@ -123,7 +127,11 @@ async function main(): Promise<void> {
           email: u.email,
           passwordHash,
           roleId,
-          status: "ACTIVE"
+          status: "ACTIVE",
+          mustChangePassword: false,
+          failedLoginCount: 0,
+          lockedUntil: null,
+          lastFailedLoginAt: null
         }
       });
       console.log(`[RESET] ${u.employeeNo} (password reset to DEV_QUICK_FILL_PASSWORD)`);
@@ -138,7 +146,8 @@ async function main(): Promise<void> {
         email: u.email,
         passwordHash,
         roleId,
-        status: "ACTIVE"
+        status: "ACTIVE",
+        mustChangePassword: false
       }
     });
     console.log(`[CREATE] ${u.employeeNo} (${u.roleCode})  email=${u.email}`);

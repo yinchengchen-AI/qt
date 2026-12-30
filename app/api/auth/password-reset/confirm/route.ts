@@ -5,15 +5,16 @@ import { prisma } from "@/server/db/prisma";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { writeLoginAudit } from "@/server/auth/login-audit";
 import { consumeResetToken } from "@/server/auth/password-reset";
+import { invalidateAuthCache } from "@/server/auth";
 import { ok, ApiError, err } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
+import { passwordSchema } from "@/lib/validators/password";
 
-const MIN_PASSWORD_LENGTH = 8;
 const BCRYPT_COST = 12;
 
 const ConfirmSchema = z.object({
   token: z.string().min(8).max(256),
-  newPassword: z.string().min(MIN_PASSWORD_LENGTH).max(128)
+  newPassword: passwordSchema
 });
 
 export async function POST(req: NextRequest) {
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       throw new ApiError(
         ERROR_CODES.VALIDATION_FAILED,
-        `token 与新密码均必填, 密码至少 ${MIN_PASSWORD_LENGTH} 字符`,
+        parsed.error.issues[0]?.message ?? "token 与新密码格式不正确",
         400
       );
     }
@@ -54,8 +55,14 @@ export async function POST(req: NextRequest) {
           mustChangePassword: false,
           failedLoginCount: 0,
           lockedUntil: null,
-          lastFailedLoginAt: null
+          lastFailedLoginAt: null,
+          sessionVersion: { increment: 1 }
         }
+      });
+      // 一次改密后作废该账号其余未使用的重置链接，避免旧链接再次改密。
+      await tx.passwordResetToken.updateMany({
+        where: { userId: consumed.userId, usedAt: null },
+        data: { usedAt: new Date() }
       });
       return consumed;
     });
@@ -69,6 +76,7 @@ export async function POST(req: NextRequest) {
       throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "重置链接无效或已过期", 400);
     }
 
+    invalidateAuthCache(result.userId);
     await writeLoginAudit({
       action: "PASSWORD_RESET_CONSUMED",
       actorId: result.userId

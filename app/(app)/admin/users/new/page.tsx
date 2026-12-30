@@ -1,8 +1,10 @@
 "use client";
 import { ProForm, ProFormText, ProFormSelect } from "@ant-design/pro-components";
-import { App as AntdApp, Modal, Space, Typography, Button, Input, Alert, theme } from "antd";
+import { App as AntdApp, Form, Space, Typography, Button, Input, Alert, theme } from "antd";
 import { CheckCircleOutlined, CopyOutlined, KeyOutlined, SafetyCertificateOutlined, StopOutlined, UserOutlined, ApartmentOutlined, MailOutlined, PhoneOutlined, IdcardOutlined } from "@ant-design/icons";
 import { copyToClipboard } from "@/lib/client/copy";
+import { applyApiFormError } from "@/lib/client/form-error";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
@@ -22,20 +24,17 @@ export default function NewUserPage() {
   const { message, modal } = AntdApp.useApp();
   const { token } = theme.useToken();
   const { isMobile } = useResponsive();
+  const [form] = Form.useForm();
+  const [selectedRoleCode, setSelectedRoleCode] = useState<string>();
   const { data: rolesResp } = useSWR<{ list: Role[] }>("/api/roles?pageSize=100");
   const roleOptions = (rolesResp?.list ?? []).map((r) => ({
     value: r.id,
-    label: (
-      <Space size={6}>
-        <span>{r.name}</span>
-        <Text type="secondary" style={{ fontSize: 12 }}>({r.code})</Text>
-      </Space>
-    )
+    label: `${r.name}（${r.code}）`
   }));
 
   // PR7: 两段式弹窗保持和 e2e 一致 — 先弹初始密码(info),关闭后再问要不要补档案(confirm)
   function showInitialPassword(initialPassword: string, userId: string, employeeNo: string) {
-    Modal.info({
+    modal.info({
       icon: <KeyOutlined style={{ color: token.colorPrimary }} />,
       title: "账号已创建,初始密码如下(只显示一次)",
       width: isMobile ? "100%" : 480,
@@ -44,12 +43,14 @@ export default function NewUserPage() {
           <Alert
             type="info"
             showIcon
-            message="初始密码仅显示一次"
-            description="请立即转交给本人，并要求首次登录后修改。建议使用密码管理器传递，密码不会再次明文展示。"
+            title="初始密码仅显示一次"
+            description="请立即转交给本人。首次登录后系统会强制要求设置新密码，密码不会再次明文展示。"
             style={{ marginBottom: 16 }}
           />
+          <div style={{ marginBottom: 6, fontSize: 12, color: "var(--qt-text-muted)" }}>登录工号</div>
+          <Input readOnly value={employeeNo} style={{ marginBottom: 12, fontFamily: "ui-monospace, monospace" }} />
           <div style={{ marginBottom: 6, fontSize: 12, color: "var(--qt-text-muted)" }}>初始密码</div>
-          <Input.Group compact style={{ display: "flex" }}>
+          <Space.Compact style={{ display: "flex", width: "100%" }}>
             <Input
               readOnly
               value={initialPassword}
@@ -73,7 +74,19 @@ export default function NewUserPage() {
             >
               复制
             </Button>
-          </Input.Group>
+          </Space.Compact>
+          <Button
+            size="small"
+            icon={<CopyOutlined />}
+            style={{ marginTop: 8 }}
+            onClick={async () => {
+              const ok = await copyToClipboard(`业务管理系统登录账号\n工号：${employeeNo}\n初始密码：${initialPassword}\n首次登录后需修改密码`);
+              if (ok) message.success("账号与初始密码已一并复制");
+              else message.error("自动复制失败，请分别选中复制");
+            }}
+          >
+            复制账号与密码
+          </Button>
           <Text type="secondary" style={{ fontSize: 12, display: "block", marginTop: 12 }}>
             请记录或复制后点击「知道了」继续。
           </Text>
@@ -115,8 +128,17 @@ export default function NewUserPage() {
       />
       <FormCard headerHint="工号、邮箱全局唯一；角色决定权限范围；管理员不能修改自己的角色（后端校验）">
         <ProForm
+          form={form}
           layout="vertical"
           initialValues={{ status: "ACTIVE" }}
+          onValuesChange={(changed, all) => {
+            if (!("roleId" in changed)) return;
+            const role = (rolesResp?.list ?? []).find((r) => r.id === changed.roleId);
+            setSelectedRoleCode(role?.code);
+            if (role?.code === "ADMIN" && all.status === "DISABLED") {
+              form.setFieldsValue({ status: "ACTIVE" });
+            }
+          }}
           submitter={{
             searchConfig: { resetText: "重置", submitText: "保存" },
             resetButtonProps: { style: { display: "none" } },
@@ -136,25 +158,35 @@ export default function NewUserPage() {
             )
           }}
           onFinish={async (values) => {
-            const res = await fetch("/api/users", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "include",
-              body: JSON.stringify(values)
-            });
-            const j = await res.json();
-            if (j.code !== 0) {
-              message.error(j.message);
+            try {
+              const res = await fetch("/api/users", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify(values)
+              });
+              const j = await res.json().catch(() => null);
+              if (!res.ok || !j || j.code !== 0) {
+                applyApiFormError(
+                  form,
+                  j ?? { message: `请求失败（HTTP ${res.status}）` },
+                  (text) => message.error(text),
+                  "创建员工失败"
+                );
+                return false;
+              }
+              message.success("员工已创建，初始密码已生成");
+              const initialPassword: string | undefined = j.data.initialPassword;
+              if (initialPassword) {
+                showInitialPassword(initialPassword, j.data.id, j.data.employeeNo);
+              } else {
+                askCompleteProfile(j.data.id, j.data.employeeNo);
+              }
+              return true;
+            } catch {
+              message.error("网络异常，请稍后重试");
               return false;
             }
-            message.success("员工已创建，初始密码已生成");
-            const initialPassword: string | undefined = j.data.initialPassword;
-            if (initialPassword) {
-              showInitialPassword(initialPassword, j.data.id, j.data.employeeNo);
-            } else {
-              askCompleteProfile(j.data.id, j.data.employeeNo);
-            }
-            return true;
           }}
         >
           <FormSection
@@ -240,15 +272,19 @@ export default function NewUserPage() {
                   },
                   {
                     value: "DISABLED",
+                    disabled: selectedRoleCode === "ADMIN",
                     label: (
                       <Space size={6}>
                         <StopOutlined style={{ color: token.colorError }} />
                         <span>禁用</span>
-                        <Text type="secondary" style={{ fontSize: 12 }}>创建后无法登录(等准备好再启用)</Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {selectedRoleCode === "ADMIN" ? "管理员角色须启用" : "创建后无法登录(等准备好再启用)"}
+                        </Text>
                       </Space>
                     )
                   }
                 ]}
+                extra={selectedRoleCode === "ADMIN" ? "管理员角色不允许直接以禁用状态创建" : undefined}
                 rules={[{ required: true, message: "请选择账号初始状态" }]}
                 fieldProps={{ size: "large" }}
               />

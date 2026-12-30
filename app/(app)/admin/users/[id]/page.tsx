@@ -19,6 +19,8 @@ import { formatGender, formatEmploymentType, formatDate, formatCurrency, maskIdC
 import { EmptyState } from "@/components/ui/empty-state";
 import type { FullEmployeeProfileDto } from "@/lib/types/employee-profile";
 import { useResponsive } from "@/lib/client/use-breakpoint";
+import { passwordFieldRule } from "@/lib/validators/password";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text, Title } = Typography;
 
@@ -675,7 +677,7 @@ function HeroHeader({
               body: JSON.stringify({ password: values.password })
             });
             const j = await r.json();
-            if (j.code !== 0) { message.error(j.message); return; }
+            if (j.code !== 0) { applyApiFormError(resetForm, j, (text) => message.error(text), "重置密码失败"); return; }
             message.success(`已重置 ${user.name} 的登录密码`);
             setResetOpen(false);
           } catch (e) {
@@ -685,15 +687,11 @@ function HeroHeader({
         }}
       >
         <p style={{ marginBottom: 12, color: "var(--qt-text-muted)" }}>
-          请输入新的登录密码。设置后旧密码立即失效,已登录会话会要求重新登录。
+          重置后旧密码与已登录会话立即失效，账号锁定同时解除；该用户下次登录须先修改密码。
         </p>
         <Form form={resetForm} layout="vertical" preserve={false} requiredMark={false}>
-          <Form.Item name="password" label="新密码" rules={[
-            { required: true, message: "请输入新密码（8 ～ 72 个字符）" },
-            { min: 8, message: "密码至少需要 8 个字符" },
-            { max: 72, message: "密码不能超过 72 个字符" }
-          ]}>
-            <Input.Password autoFocus placeholder="8 ～ 72 个字符，建议使用密码管理器生成" size="large" maxLength={72} />
+          <Form.Item name="password" label="新密码" rules={[passwordFieldRule()]}>
+            <Input.Password autoFocus placeholder="至少 8 个字符，编码不超过 72 字节" size="large" />
           </Form.Item>
           <Form.Item name="confirm" label="确认新密码" dependencies={["password"]} rules={[
             { required: true, message: "请再次输入新密码以确认" },

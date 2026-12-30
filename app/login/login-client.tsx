@@ -1,11 +1,13 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { App as AntdApp, Button, Checkbox, Form, Input, Modal, message as antMessage } from "antd";
+import { App as AntdApp, Alert, Button, Checkbox, Form, Input, Modal, Space, message as antMessage } from "antd";
 import { LockOutlined, UserOutlined, FileTextOutlined, TeamOutlined, BarChartOutlined } from "@ant-design/icons";
 import { signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { safeCallbackUrl } from "@/lib/shared/safe-callback-url";
+import { passwordFieldRule } from "@/lib/validators/password";
+import { copyToClipboard } from "@/lib/client/copy";
 import styles from "./login.module.css";
 
 const ERROR_MAP: Record<string, string> = {
@@ -44,7 +46,7 @@ type FormValues = { employeeNo: string; password: string };
 // callbackUrl 安全校验: 抽到 lib/shared/safe-callback-url.ts, 方便单测
 // 见 lib/shared/safe-callback-url.ts 完整注释
 
-/** 改密表单: resetToken 来自 ?resetToken=xxx, 新密码至少 8 字符 */
+/** 改密表单: resetToken 来自 ?resetToken=xxx，密码长度与 bcrypt 72 字节上限保持一致 */
 function ChangePasswordForm({ token, onDone }: { token: string; onDone: () => void }) {
   const [form] = Form.useForm<{ password: string; confirm: string }>();
   const [loading, setLoading] = useState(false);
@@ -83,10 +85,10 @@ function ChangePasswordForm({ token, onDone }: { token: string; onDone: () => vo
         name="password"
         rules={[
           { required: true, message: "请输入新密码" },
-          { min: 8, message: "密码长度至少 8 字符" }
+          passwordFieldRule()
         ]}
       >
-        <Input.Password size="large" prefix={<LockOutlined />} placeholder="新密码（≥ 8 字符）" autoComplete="new-password" />
+        <Input.Password size="large" prefix={<LockOutlined />} placeholder="至少 8 个字符，不超过 72 字节" autoComplete="new-password" />
       </Form.Item>
       <Form.Item
         label="确认新密码"
@@ -111,57 +113,79 @@ function ChangePasswordForm({ token, onDone }: { token: string; onDone: () => vo
   );
 }
 
-/** 申请重置 token 表单 */
-function ResetRequestForm({ onDone }: { onDone: () => void }) {
-  const [form] = Form.useForm<{ employeeNo: string; email: string }>();
-  const [loading, setLoading] = useState(false);
+/** 无自动邮件投递时的诚实重置指引：生成说明供用户发给管理员处理 */
+function ResetRequestForm({ employeeNo, onClose }: { employeeNo: string; onClose: () => void }) {
+  const { message } = AntdApp.useApp();
+  const [form] = Form.useForm<{ employeeNo: string; contact?: string }>();
+  const [requestText, setRequestText] = useState("");
+  const [copied, setCopied] = useState(false);
 
-  async function onFinish(values: { employeeNo: string; email: string }) {
-    if (loading) return;
-    setLoading(true);
-    try {
-      await fetch("/api/auth/password-reset/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ employeeNo: values.employeeNo.trim().toLowerCase(), email: values.email.trim() })
-      });
-      // 永远返回 200, 避免泄漏"该用户是否存在"
-      antMessage.success("若账号与邮箱匹配，重置链接已生成。请联系管理员索取。");
-      onDone();
-    } catch {
-      antMessage.error("网络异常，请稍后重试");
-    } finally {
-      setLoading(false);
-    }
+  async function copyText(text: string) {
+    const ok = await copyToClipboard(text);
+    setCopied(ok);
+    if (ok) message.success("已复制重置说明，请粘贴发送给管理员");
+    else message.warning("自动复制失败，请选中下方文本手动复制");
+  }
+
+  async function onFinish(values: { employeeNo: string; contact?: string }) {
+    const no = values.employeeNo.trim().toLowerCase();
+    const contact = values.contact?.trim();
+    const text = [
+      "【业务管理系统密码重置申请】",
+      `工号：${no}`,
+      ...(contact ? [`联系方式：${contact}`] : []),
+      "请管理员在「员工管理 → 员工列表」中协助重置登录密码，谢谢。"
+    ].join("\n");
+    setRequestText(text);
+    await copyText(text);
   }
 
   return (
-    <Form form={form} layout="vertical" onFinish={onFinish}>
-      <p className={styles.modalHint}>
-        请填写工号和预留邮箱。我们会校验匹配后生成一次性重置链接，
-        由管理员通过内部渠道送达。
-      </p>
-      <Form.Item
-        label="工号"
-        name="employeeNo"
-        rules={[{ required: true, message: "请输入工号" }]}
-      >
-        <Input size="large" prefix={<UserOutlined />} placeholder="工号" autoComplete="username" />
-      </Form.Item>
-      <Form.Item
-        label="邮箱"
-        name="email"
-        rules={[
-          { required: true, message: "请输入邮箱" },
-          { type: "email", message: "邮箱格式不正确" }
-        ]}
-      >
-        <Input size="large" placeholder="name@example.com" autoComplete="email" />
-      </Form.Item>
-      <Button type="primary" htmlType="submit" size="large" block loading={loading}>
-        {loading ? "提交中 …" : "申请重置"}
-      </Button>
-    </Form>
+    <>
+      <Alert
+        type="info"
+        showIcon
+        title="当前未开通邮件或短信自动投递"
+        description="请生成重置说明并发送给管理员，管理员核实身份后会在「员工管理」中为你重置密码。"
+        style={{ marginBottom: 16 }}
+      />
+      <Form form={form} layout="vertical" initialValues={{ employeeNo }} onFinish={onFinish}>
+        <Form.Item
+          label="工号"
+          name="employeeNo"
+          rules={[{ required: true, whitespace: true, message: "请输入工号" }]}
+        >
+          <Input size="large" prefix={<UserOutlined />} placeholder="请输入本人登录工号" autoComplete="username" />
+        </Form.Item>
+        <Form.Item label="联系方式（选填，方便管理员核实身份）" name="contact">
+          <Input size="large" placeholder="手机号或常用邮箱" maxLength={60} />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" size="large" block>
+          生成并复制重置说明
+        </Button>
+      </Form>
+
+      {requestText ? (
+        <div style={{ marginTop: 16 }}>
+          <Alert
+            type={copied ? "success" : "warning"}
+            showIcon
+            title={copied ? "说明已复制，请发送给管理员" : "请手动复制下方说明发送给管理员"}
+            style={{ marginBottom: 8 }}
+          />
+          <Input.TextArea
+            readOnly
+            value={requestText}
+            autoSize={{ minRows: 5, maxRows: 8 }}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <Space style={{ marginTop: 12 }}>
+            <Button onClick={() => void copyText(requestText)}>复制说明</Button>
+            <Button type="text" onClick={onClose}>返回登录</Button>
+          </Space>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -173,12 +197,14 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const callbackUrl = safeCallbackUrl(search.get("callbackUrl"), origin);
   const resetToken = search.get("resetToken");
+  const passwordChanged = search.get("passwordChanged") === "1";
 
   const [form] = Form.useForm<FormValues>();
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  const [resetEmployeeNo, setResetEmployeeNo] = useState("");
 
   // 单点登录:被另一台设备登录踢出时, jwt callback 返 null 触发
   // NextAuth 重定向到 ?error=SessionRequired. 监听并显示提示.
@@ -187,6 +213,9 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
     const err = search.get("error");
     if (reason === "session-revoked" || err === "SessionRequired") {
       setError("您的账号在另一台设备登录,已自动登出。如非本人操作,请尽快修改密码");
+    }
+    if (search.get("resetRequired") === "1") {
+      router.replace("/change-password");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -222,8 +251,7 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
         const sessionJson = await _sessionRes.json().catch(() => null);
         const u = sessionJson?.data?.user;
         if (u?.mustChangePassword) {
-          // 强制改密页
-          router.replace("/login?resetRequired=1");
+          router.replace("/change-password");
           return;
         }
         // P3-4: 用 router.replace + await refresh, 避免 push/refresh 竞态
@@ -279,6 +307,16 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
           <p className={styles.formSubtitle}>使用工号登录，进入您的安全工作台</p>
         </header>
 
+        {passwordChanged ? (
+          <Alert
+            type="success"
+            showIcon
+            title="密码已更新"
+            description="请使用新密码重新登录"
+            style={{ marginBottom: 16 }}
+          />
+        ) : null}
+
         {error ? (
           <div className={styles.error} role="alert">
             <LockOutlined style={{ fontSize: 13 }} />
@@ -331,6 +369,8 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
             href="#"
             onClick={(e) => {
               e.preventDefault();
+              const currentNo = String(form.getFieldValue("employeeNo") ?? "").trim().toLowerCase();
+              setResetEmployeeNo(currentNo);
               setResetOpen(true);
             }}
           >
@@ -353,13 +393,13 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
       </Form>
 
       <Modal
-        title="申请密码重置"
+        title="重置登录密码"
         open={resetOpen}
         onCancel={() => setResetOpen(false)}
         footer={null}
         destroyOnHidden
       >
-        <ResetRequestForm onDone={() => setResetOpen(false)} />
+        <ResetRequestForm employeeNo={resetEmployeeNo} onClose={() => setResetOpen(false)} />
       </Modal>
 
       {SHOW_QUICK_FILL && QUICK_ACCOUNTS.length > 0 ? (

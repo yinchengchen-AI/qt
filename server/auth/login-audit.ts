@@ -22,6 +22,7 @@ export type LoginAuditAction =
   | "PASSWORD_RESET_REQUESTED"
   | "PASSWORD_RESET_CONSUMED"
   | "PASSWORD_RESET_INVALID"
+  | "PASSWORD_CHANGE_FAILED"
   | "PASSWORD_CHANGED";
 
 export type LoginAuditInput = {
@@ -39,6 +40,7 @@ const FAILURE_LOGIN_ACTIONS: readonly LoginAuditAction[] = [
   "LOGIN_LOCKED",
   "LOGIN_RATE_LIMITED",
   "PASSWORD_RESET_INVALID",
+  "PASSWORD_CHANGE_FAILED",
 ];
 
 function pickCtx(providedIp?: string | null, providedUa?: string | null) {

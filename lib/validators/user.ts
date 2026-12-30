@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { employeeProfileUpdateSchema, isoDateOrDateTime } from "./employee-profile";
+import { passwordSchema } from "./password";
 
 export const userStatus = z.enum(["ACTIVE", "DISABLED"]);
 
 export const userCreateSchema = z.object({
-  employeeNo: z.string().min(1, "工号必填").max(40),
-  name: z.string().min(1, "姓名必填").max(40),
-  email: z.string().email("邮箱格式错误").max(120),
+  employeeNo: z.string().trim().toLowerCase().min(1, "工号必填").max(40),
+  name: z.string().trim().min(1, "姓名必填").max(40),
+  email: z.string().trim().toLowerCase().email("邮箱格式错误").max(120),
   phone: z.string().max(20).optional().or(z.literal("")),
   roleId: z.string().min(1, "请选择角色"),
   departmentId: z.string().optional().or(z.literal("")),
@@ -14,8 +15,8 @@ export const userCreateSchema = z.object({
 });
 
 export const userUpdateSchema = z.object({
-  name: z.string().min(1).max(40).optional(),
-  email: z.string().email().max(120).optional(),
+  name: z.string().trim().min(1).max(40).optional(),
+  email: z.string().trim().toLowerCase().email().max(120).optional(),
   phone: z.string().max(20).nullable().optional(),
   roleId: z.string().min(1).optional(),
   departmentId: z.string().nullable().optional(),
@@ -37,12 +38,9 @@ export const userToggleStatusSchema = z.object({
   status: userStatus
 });
 
-// 管理员手动重置密码:8~72 字符(72 是 bcrypt 的硬上限,超出会被静默截断)
+// 管理员手动重置密码:≥8 字符且 UTF-8 编码不超过 72 字节(bcrypt 硬上限)
 export const userResetPasswordSchema = z.object({
-  password: z
-    .string()
-    .min(8, "密码至少 8 个字符")
-    .max(72, "密码不能超过 72 个字符")
+  password: passwordSchema
 });
 
 export const userWithProfileUpdateSchema = z.object({
@@ -57,6 +55,9 @@ export const userWithProfileUpdateSchema = z.object({
     endDate: isoDateOrDateTime().optional().nullable(),
     isFullTime: z.boolean().optional(),
     remark: z.string().max(2000).optional().nullable()
+  }).refine((v) => !v.endDate || new Date(v.startDate).getTime() <= new Date(v.endDate).getTime(), {
+    message: "入学日期不能晚于毕业日期",
+    path: ["endDate"]
   })).optional(),
   workExperiences: z.array(z.object({
     company: z.string().min(1).max(200),
@@ -66,6 +67,9 @@ export const userWithProfileUpdateSchema = z.object({
     leaveReason: z.string().max(200).optional().nullable(),
     referrer: z.string().max(50).optional().nullable(),
     remark: z.string().max(2000).optional().nullable()
+  }).refine((v) => !v.endDate || new Date(v.startDate).getTime() <= new Date(v.endDate).getTime(), {
+    message: "开始日期不能晚于结束日期",
+    path: ["endDate"]
   })).optional(),
   certificates: z.array(z.object({
     name: z.string().min(1).max(200),
@@ -75,6 +79,9 @@ export const userWithProfileUpdateSchema = z.object({
     expiryDate: isoDateOrDateTime().optional().nullable(),
     attachmentId: z.string().min(1).optional().nullable(),
     remark: z.string().max(2000).optional().nullable()
+  }).refine((v) => !v.issueDate || !v.expiryDate || new Date(v.issueDate).getTime() <= new Date(v.expiryDate).getTime(), {
+    message: "颁发日期不能晚于到期日期",
+    path: ["expiryDate"]
   })).optional(),
   skills: z.array(z.object({
     name: z.string().min(1).max(100),

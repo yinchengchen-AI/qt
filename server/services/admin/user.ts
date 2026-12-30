@@ -15,6 +15,7 @@ import { invalidateAuthCache } from "@/server/auth";
 import type { Prisma } from "@prisma/client";
 import type { EmployeeProfileUpdateInput } from "@/lib/validators/employee-profile";
 import { buildProfileUpdateData, decryptProfile, redactForAudit, linkAttachmentsToProfile, auditSafeValue } from "@/server/services/employee/profile";
+import { passwordSchema } from "@/lib/validators/password";
 
 // OWASP 建议 ≥ 12;兼顾登录延迟
 const PASSWORD_SALT_ROUNDS = 12;
@@ -33,6 +34,11 @@ function randomPassword(len = 10): string {
     out += PASSWORD_ALPHABET[v % PASSWORD_ALPHABET.length];
   }
   return out;
+}
+
+function omitPasswordHash<T extends { passwordHash: string }>(row: T): Omit<T, "passwordHash"> {
+  const { passwordHash: _omit, ...safe } = row;
+  return safe;
 }
 
 // list 接口统一禁掉 passwordHash（之前用 include 漏过该字段 → 高危）
@@ -135,13 +141,16 @@ export type UserCreateInput = {
 
 export async function createUser(actor: SessionUser, input: UserCreateInput) {
   requirePermission(actor.roleCode, RESOURCE.USER, ACTION.CREATE);
+  const employeeNo = input.employeeNo.trim().toLowerCase();
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
   const role = await prisma.role.findUnique({ where: { id: input.roleId } });
   if (!role) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "角色不存在", 400);
   if (input.status === "DISABLED" && role.code === "ADMIN") {
     throw new ApiError(ERROR_CODES.FORBIDDEN, "不能直接以 DISABLED 状态创建 ADMIN", 403);
   }
   const existing = await prisma.user.findFirst({
-    where: { OR: [{ employeeNo: input.employeeNo }, { email: input.email }] }
+    where: { OR: [{ employeeNo }, { email }] }
   });
   if (existing) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "工号或邮箱已被使用", 409);
@@ -151,14 +160,15 @@ export async function createUser(actor: SessionUser, input: UserCreateInput) {
   const passwordHash = await bcrypt.hash(initialPassword, PASSWORD_SALT_ROUNDS);
   const u = await prisma.user.create({
     data: {
-      employeeNo: input.employeeNo,
-      name: input.name,
-      email: input.email,
-      phone: input.phone ?? null,
+      employeeNo,
+      name,
+      email,
+      phone: input.phone?.trim() || null,
       roleId: input.roleId,
       departmentId: input.departmentId ?? null,
       status: input.status ?? "ACTIVE",
-      passwordHash
+      passwordHash,
+      mustChangePassword: true
     }
   });
   await audit(prisma, {
@@ -169,7 +179,7 @@ export async function createUser(actor: SessionUser, input: UserCreateInput) {
     after: { employeeNo: u.employeeNo, name: u.name, roleCode: role.code }
   });
   // 把明文初始密码返回给调用方;前端应在创建页一次性展示并提示转交
-  return { ...u, initialPassword };
+  return { ...omitPasswordHash(u), initialPassword };
 }
 
 export type UserUpdateInput = Partial<{
@@ -204,9 +214,9 @@ export async function updateUser(actor: SessionUser, id: string, input: UserUpda
   const updated = await prisma.user.update({
     where: { id },
     data: {
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.email !== undefined ? { email: input.email } : {}),
-      ...(input.phone !== undefined ? { phone: input.phone } : {}),
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.email !== undefined ? { email: input.email.trim().toLowerCase() } : {}),
+      ...(input.phone !== undefined ? { phone: input.phone?.trim() || null } : {}),
       ...(input.roleId !== undefined ? { roleId: input.roleId } : {}),
       ...(input.departmentId !== undefined ? { departmentId: input.departmentId } : {}),
       ...(input.status !== undefined ? { status: input.status } : {})
@@ -221,7 +231,7 @@ export async function updateUser(actor: SessionUser, id: string, input: UserUpda
     before: { name: existing.name, status: existing.status, roleId: existing.roleId },
     after: { name: updated.name, status: updated.status, roleId: updated.roleId }
   });
-  return updated;
+  return omitPasswordHash(updated);
 }
 
 export async function updateUserWithProfile(
@@ -256,9 +266,9 @@ export async function updateUserWithProfile(
     const updatedUser = await tx.user.update({
       where: { id },
       data: {
-        ...(userInput.name !== undefined ? { name: userInput.name } : {}),
-        ...(userInput.email !== undefined ? { email: userInput.email } : {}),
-        ...(userInput.phone !== undefined ? { phone: userInput.phone } : {}),
+        ...(userInput.name !== undefined ? { name: userInput.name.trim() } : {}),
+        ...(userInput.email !== undefined ? { email: userInput.email.trim().toLowerCase() } : {}),
+        ...(userInput.phone !== undefined ? { phone: userInput.phone?.trim() || null } : {}),
         ...(userInput.roleId !== undefined ? { roleId: userInput.roleId } : {}),
         ...(userInput.departmentId !== undefined ? { departmentId: userInput.departmentId } : {}),
         ...(userInput.status !== undefined ? { status: userInput.status } : {})
@@ -321,7 +331,7 @@ export async function updateUserWithProfile(
   }
 
   return {
-    user: result.user,
+    user: omitPasswordHash(result.user),
     profile: profileWithAttachments ? decryptProfile(profileWithAttachments) : null
   };
 }
@@ -345,18 +355,36 @@ export async function softDeleteUser(actor: SessionUser, id: string) {
 
 export async function resetPassword(actor: SessionUser, id: string, password: string): Promise<void> {
   requirePermission(actor.roleCode, RESOURCE.USER, ACTION.UPDATE);
+  passwordSchema.parse(password);
   const existing = await prisma.user.findFirst({ where: { id, deletedAt: null } });
   if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, "用户不存在", 404);
   const passwordHash = await bcrypt.hash(password, PASSWORD_SALT_ROUNDS);
-  await prisma.user.update({ where: { id }, data: { passwordHash } });
-  invalidateAuthCache(id);
-  await audit(prisma, {
-    actorId: actor.id,
-    action: "USER_RESET_PASSWORD",
-    entity: "User",
-    entityId: id,
-    before: { employeeNo: existing.employeeNo }
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id },
+      data: {
+        passwordHash,
+        mustChangePassword: true,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        lastFailedLoginAt: null,
+        sessionVersion: { increment: 1 }
+      }
+    });
+    await tx.passwordResetToken.updateMany({
+      where: { userId: id, usedAt: null },
+      data: { usedAt: new Date() }
+    });
+    await audit(tx, {
+      actorId: actor.id,
+      action: "USER_RESET_PASSWORD",
+      entity: "User",
+      entityId: id,
+      before: { employeeNo: existing.employeeNo },
+      after: { mustChangePassword: true, sessionRevoked: true }
+    });
   });
+  invalidateAuthCache(id);
 }
 
 export async function toggleStatus(actor: SessionUser, id: string, status: "ACTIVE" | "DISABLED") {
@@ -364,7 +392,7 @@ export async function toggleStatus(actor: SessionUser, id: string, status: "ACTI
   const existing = await prisma.user.findFirst({ where: { id, deletedAt: null }, include: { role: true } });
   if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, "用户不存在", 404);
   if (existing.status === status) {
-    return existing; // noop
+    return omitPasswordHash(existing); // noop
   }
   if (status === "DISABLED") {
     await assertNotSelfAndNotLastAdmin(actor, existing.id, existing.role.code);
@@ -379,7 +407,7 @@ export async function toggleStatus(actor: SessionUser, id: string, status: "ACTI
     before: { status: existing.status },
     after: { status: updated.status }
   });
-  return updated;
+  return omitPasswordHash(updated);
 }
 
 

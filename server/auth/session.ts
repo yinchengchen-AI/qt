@@ -14,5 +14,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
 export async function requireSession(): Promise<SessionUser> {
   const u = await getSessionUser();
   if (!u) throw new ApiError(ERROR_CODES.UNAUTHORIZED, "请先登录", 401);
+  if (u.mustChangePassword) {
+    throw new ApiError(ERROR_CODES.FORBIDDEN, "请先修改登录密码后再操作", 403);
+  }
   return u;
 }

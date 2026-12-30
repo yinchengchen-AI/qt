@@ -12,6 +12,7 @@ import { prisma } from "@/server/db/prisma";
 import bcrypt from "bcrypt";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { passwordSchema } from "@/lib/validators/password";
 
 type Args = {
   id?: string;
@@ -82,15 +83,29 @@ async function main(): Promise<void> {
   // Resolve password
   let pwd = args.password ?? process.env.RESET_PASSWORD;
   if (!pwd) pwd = await promptPassword();
-  if (pwd.length < 8) {
-    console.error("Password too short (min 8 chars).");
+  const parsedPassword = passwordSchema.safeParse(pwd);
+  if (!parsedPassword.success) {
+    console.error(parsedPassword.error.issues[0]?.message ?? "Password format invalid.");
     process.exit(2);
   }
 
   const passwordHash = await bcrypt.hash(pwd, 12);
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { passwordHash }
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        mustChangePassword: true,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        lastFailedLoginAt: null,
+        sessionVersion: { increment: 1 }
+      }
+    });
+    await tx.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: new Date() }
+    });
   });
 
   console.log(JSON.stringify({
@@ -98,7 +113,7 @@ async function main(): Promise<void> {
     user: { id: user.id, employeeNo: user.employeeNo, name: user.name, email: user.email }
   }, null, 2));
   console.log(`\n[OK] ${user.employeeNo} (${user.name}) 密码已重置为上面的 ${pwd.length} 字符值。`);
-  console.log(`     请立即复制走或首次登录后改密。`);
+  console.log(`     已踢出该账号所有旧会话，请转交本人并在首次登录后立即修改密码。`);
 }
 
 main()

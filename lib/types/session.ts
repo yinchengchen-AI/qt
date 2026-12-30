@@ -8,4 +8,5 @@ export type SessionUser = {
   email: string;
   roleCode: RoleCode;
   permissions: { resource: Resource; actions: Action[] }[];
+  mustChangePassword?: boolean;
 };
