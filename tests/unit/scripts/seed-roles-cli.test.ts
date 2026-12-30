@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { ROLE_PERMISSIONS } from '@/lib/shared/permissions';
 import { prisma } from '@/server/db/prisma';
+import { assertAllowedTestDatabaseUrl } from '@/tests/helpers/test-db-guard';
 
 type RoleSnapshot = {
   name: string;
@@ -19,14 +20,7 @@ const ROLE_SELECT = {
 } as const;
 
 function assertIsolatedTestDatabase(): void {
-  const rawUrl = process.env.DATABASE_URL;
-  if (!rawUrl) {
-    throw new Error('seed-roles CLI 测试拒绝执行：DATABASE_URL 未设置');
-  }
-  const pathname = new URL(rawUrl).pathname;
-  if (pathname !== '/qt_biz_ci_test') {
-    throw new Error(`seed-roles CLI 测试拒绝执行：DATABASE_URL 必须指向 /qt_biz_ci_test，当前为 ${pathname}`);
-  }
+  assertAllowedTestDatabaseUrl(process.env.DATABASE_URL);
 }
 
 assertIsolatedTestDatabase();
@@ -69,7 +63,8 @@ function runSeedRolesCli(extraArgs: string[]): { stdout: string; stderr: string 
 describe('seed-roles CLI 权限保留与手动重置契约', () => {
   it('--preserve-permissions 保留已有角色 DB 权限/名称/描述，默认模式仍重置回代码矩阵', async () => {
     assertIsolatedTestDatabase();
-    expect(new URL(process.env.DATABASE_URL!).pathname).toBe('/qt_biz_ci_test');
+    const expectedPathname = new URL(process.env.DATABASE_URL!).pathname;
+    expect(assertAllowedTestDatabaseUrl(process.env.DATABASE_URL).pathname).toBe(expectedPathname);
 
     salesSnapshot = await prisma.role.findUniqueOrThrow({
       where: { code: 'SALES' },

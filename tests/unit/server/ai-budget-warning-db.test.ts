@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
 import { prisma } from '@/server/db/prisma';
 import { runCleanupSteps } from '@/tests/helpers/run-cleanup-steps';
+import { assertAllowedTestDatabaseUrl } from '@/tests/helpers/test-db-guard';
 import { computeMonthStart, recordBudgetWarningIfCrossed } from '@/server/services/ai/budget';
 
 vi.mock('@/server/services/system/config', () => ({
@@ -37,9 +38,13 @@ async function queryMonthRows() {
 
 beforeAll(async () => {
   try {
+    const allowedUrl = assertAllowedTestDatabaseUrl(process.env.DATABASE_URL);
+    const expectedDbName = allowedUrl.pathname.replace(/^\//, '');
     const rows = await prisma.$queryRaw<Array<{ db: string }>>`SELECT current_database() AS db`;
     const dbName = rows[0]?.db ?? '';
-    if (dbName !== 'qt_biz_ci_test') throw new Error(`拒绝在非隔离库运行预算预警集成测试: ${dbName}`);
+    if (dbName !== expectedDbName) {
+      throw new Error(`拒绝在非隔离库运行测试: 实际连接库 ${dbName} 与允许目标 ${expectedDbName} 不符`);
+    }
     dbReachable = true;
     monthStart = computeMonthStart(new Date());
     baselineMonthCount = await prisma.operationLog.count({
