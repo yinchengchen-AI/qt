@@ -48,7 +48,7 @@ Node `>=20.9.0`. Use `npm`; `pnpm-lock.yaml` is kept in sync.
 
 ## Deploy Quick Reference
 
-- **日常部署** (server 上, 在 `/opt/qt`,v0.16.0+): `sudo -E ./scripts/prod/deploy.sh` — 全程自动 (`preflight` → `git pull` → **native build** (`.next/cache` 增量) → `compose up -d postgres minio` → `prisma migrate deploy` → `release:publish` → **`systemctl restart qt-app.service`** → `smoke` → `cron 健康检查`)。日志写到 `/var/log/qt-deploy.log`。日常部署 ~30s-2min (vs v0.15.x 的 ~14min)。PG/MinIO 仍在 docker, qt-app 由 native systemd 托管。
+- **日常部署** (server 上, 在 `/opt/qt`,v0.16.0+): `sudo -E ./scripts/prod/deploy.sh` — 全程自动 (`preflight` → `git pull` → **native build** (`.next/cache` 增量) → `compose up -d postgres minio` → `prisma migrate deploy` → `release:publish` → `seed-roles --preserve-permissions` (只补缺角色/system user,不覆盖 DB 角色权限) → **`systemctl restart qt-app.service`** → `smoke` → `cron 健康检查`)。日志写到 `/var/log/qt-deploy.log`。日常部署 ~30s-2min (vs v0.15.x 的 ~14min)。PG/MinIO 仍在 docker, qt-app 由 native systemd 托管。
 - **本地 Mac 触发远端** (v0.13.8+): `./scripts/prod/remote-deploy.sh` — 用 `~/Downloads/QT.pem` (或 `~/.ssh/qt_deploy.pem`) ssh 进 server, 在远端 tmux 里跑 deploy.sh, 本地断线不中断 deploy。配置在 `.deploy-target` (gitignored)。
 - **一键回滚** (server 上,v0.17.0+ native only): `bash scripts/prod/rollback.sh` — 默认切到 HEAD~1 (`.next/cache` 增量, 秒级到 1-2min); `--to <sha>` 任意 commit; `--list` 看候选; `--skip-smoke` 紧急跳过。当前位置自动备份到 `.rollback-<sha>` 分支。
 - **shared lib**: `scripts/prod/_lib.sh` 提供 `log / preflight_check / smoke_test / require_root_or_docker`;`deploy.sh` / `rollback.sh` 都通过 self-rewrite 护栏复制它到 `/tmp` 再 source。

@@ -288,7 +288,7 @@ qt-biz/
 | 命令 | 用途 |
 |---|---|
 | `npm run seed` | 系统管理数据(幂等):5 角色 + system actor + 5 部门 + 17 类字典 |
-| `npm run seed-roles` | 只插 5 角色 |
+| `npm run seed-roles` | upsert 5 内置角色与 system user：默认手动执行重置回代码矩阵；加 `-- --preserve-permissions` 只补缺并保留已有角色权限/名称/描述（日常 `deploy.sh` 用此模式） |
 | `npm run seed-dicts` | 只插 17 类字典 |
 | `npm run sync-dict` | 同步字典 |
 | `npm run create-admin` | CLI 创建业务管理员 |
@@ -528,7 +528,7 @@ v0.25.13 的 next 16.3.5 在生产机(3.5GB 内存)next build 持续 OOM,回退 
 
 - **不要**提交 `.env` / `docker-data/` / `backups/`(`.gitignore` 已守)
 - 上传 / 下载走 Next.js 代理,MinIO 留在 `:9000` 内网,**不公网暴露**
-- `npm run seed` 仅系统管理数据;生产种子在干净环境手动跑,**不**随例行更新跑
+- `npm run seed` 全量系统种子在干净环境手动跑,**不**随例行更新跑;日常 `deploy.sh` 不跑全量 `seed`/`seed-dicts`,只运行 `seed-roles --preserve-permissions` 补缺内置角色/system user,**不覆盖** DB 已有角色权限/名称/描述
 - dev 默认账号(`minioadmin/minioadmin`、`postgres/postgres`)**仅本地用**,生产前必轮换
 - `DEV_QUICK_FILL_PASSWORD` 仅供 `seed:dev-users`,**不要**在生产 `.env` 设置
 

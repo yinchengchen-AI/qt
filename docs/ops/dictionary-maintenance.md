@@ -69,10 +69,10 @@
 
 ### 日常升级（现有生产库）
 
-直接走标准部署（见 [deploy-current.md](deploy-current.md)），由 `deploy.sh` 执行 `prisma migrate deploy` 与 `sync-cron.sh`。**日常升级不要跑 `seed`、`seed-roles` 或 `seed-dicts`**：
-- `deploy.sh` 本身不跑任何 seed，因此页面上在线改过的字典 label/sort、启停状态和 `SystemConfig` 参数覆盖在部署后原样保留。
+直接走标准部署（见 [deploy-current.md](deploy-current.md)）。日常 `deploy.sh` 按顺序执行 `sync-cron.sh`（前置同步阶段）、`prisma migrate deploy`、`release:publish`、`seed-roles.ts --preserve-permissions`，然后重启 `qt-app.service`；**不会执行全量 `npm run seed` 或 `seed-dicts`**：
+- **角色权限、字典与在线参数跨部署保留**：`seed-roles.ts --preserve-permissions` 对已存在的 5 个内置角色只执行 `update: { isSystem: true }`，**绝不覆盖** DB 中的 `permissions`、`name`、`description`；只有缺失的内置角色才按代码默认矩阵 `create` 补建，`system` 占位用户照旧 upsert。数据库迁移负责把默认权限新增/角色兼容映射**一次性幂等合并**到 `Role.permissions`，之后日常部署不再用代码矩阵重置权限。因此：① 迁移合入的权限映射保留；② 管理员在【角色权限】页给内置角色（含给非 ADMIN 角色授 `AI_USAGE`/`SYSTEM_*` 等）额外做的自定义授权在后续日常部署后仍然有效；③ 在线改过的字典 `label`/`sort`/启停状态与 `SystemConfig` 参数覆盖也原样保留。
+- **手动重置命令要分清**：只有运维**手动执行不带参数的 `npm run seed-roles`**（直接 `tsx` 调用时不传 `--preserve-permissions`）才会把 5 个内置角色的 `permissions`/`name`/`description` 重置回静态 `ROLE_PERMISSIONS`；显式执行全量 `npm run seed` 也会经 `prisma/seed.ts` 把内置角色重置回代码矩阵。运维日常补跑部署种子步骤时务必带 `--preserve-permissions`（`deploy.sh` 告警中给出的补跑命令已带该参数）。
 - `scripts/shared/seed-dicts.ts` 的 upsert 是 `update: { label, sort }`（保留已有行 `isActive` 不变）：**手工重跑 `npm run seed-dicts` 会把 `DICT_DEFS` 收录条目的 label 和 sort 覆盖回种子初始值**！若确需重跑，先用字典导出功能备份，并知悉自定义新增但不在 `DICT_DEFS` 中的编码不会被删。
-- `seed-roles` 同理会用 `ROLE_PERMISSIONS` 覆盖角色权限，可能冲掉【角色权限】页或迁移补齐的 DB 权限，非全新初始化不要运行。
 
 ### 全新装机初始化（空库一次性）
 
@@ -96,10 +96,10 @@ npm run create-admin -- --employeeNo admin --name "系统管理员" --email admi
 
 ## 七、缓存机制与已知限制
 
-- **启用下拉缓存**：`lib/client/dict-client.ts` 的 `useDict(category)` 同时维护模块级 `Map` 与 SWR key `["dict", category]`，数据来自 `/api/dictionaries?category=<cat>`（只返回 `isActive=true`，按 `sort` 排序）；模块 `Map` 命中时再次 mount 默认不重复请求。
+- **启用下拉缓存**：`lib/client/dict-client.ts` 的 `useDict(category)` 同时维护模块级 `Map` 与 SWR key `["dict", category]`，数据来自 `/api/dictionaries?category=<cat>`（只返回 `isActive=true`，按 `sort` 排序）；SWR 配置 `revalidateOnMount: !cache.has(category)`，因此模块 `Map` 命中时再次 mount 或 SPA 内切换路由都不会重新请求。
 - **全量 labelMap 缓存**：`useDictLabelMap(category)` 使用 SWR key `["dict-label-map", category]`，请求 `/api/dictionaries?view=labelMap&category=...`，`revalidateOnFocus=false`，覆盖含停用项的中文名。
 - **同标签页刷新**：字典管理页新增/编辑/启停/批量操作完成后调用 `refreshDict(category)`，清模块 `Map` 缓存、重新拉启用列表，无重验证地更新 `["dict", category]`，并触发 `["dict-label-map", category]` 重新拉取；当前标签页内下拉和历史 label 即刻一致。
-- **跨标签页不主动广播**：没有 BroadcastChannel 推送；其他已打开标签页需刷新页面或重新进入相关视图拉取最新值。直接 SQL 改库同样不会触发前端缓存刷新，应避免手工改库。
+- **跨标签页不主动广播**：没有 BroadcastChannel 推送，且其它标签页的模块级 `Map` 同样已命中缓存；其它已打开的标签页需**刷新整个页面**（或关闭后重开标签页）才能拉到最新字典下拉与 label——SPA 内路由切换不会清该缓存、不会触发重新拉取（与本节“同标签页刷新”由 `refreshDict` 主动清缓存的路径不同）。直接 SQL 改库同样不会触发前端缓存刷新，应避免手工改库。
 
 ## 八、在线参数白名单（23 项，免重启）
 
