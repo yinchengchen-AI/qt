@@ -379,6 +379,7 @@ describe('合同与客户详情页 EntityDeleteButton 接入', () => {
     ];
 
     for (const item of cases) {
+      navState.push.mockClear();
       sessionState.id = item.userId;
       sessionState.roleCode = item.roleCode;
       sessionState.permissions = item.permissions;

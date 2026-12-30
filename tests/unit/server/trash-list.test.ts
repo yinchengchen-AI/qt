@@ -80,6 +80,79 @@ describe('业务回收站 4 实体列表', () => {
     expect(g2.map((x) => x.id)).toEqual(snapshot);
   });
 
+  it('全类型非空跨类型第 1/2 页按窗口取数、合并排序后无交集且 total/counts 精确', async () => {
+    const baseMs = Date.UTC(2026, 11, 29, 12, 0, 0);
+    const customerRows = Array.from({ length: 25 }, (_, i) => ({
+      id: `cust-${String(i).padStart(3, '0')}`,
+      code: `KH${String(i).padStart(3, '0')}`,
+      name: `客户${i}`,
+      unifiedSocialCreditCode: null,
+      updatedById: null,
+      deletedAt: new Date(baseMs - i * 4 * 60_000),
+    }));
+    const contractRows = Array.from({ length: 25 }, (_, j) => ({
+      id: `cont-${String(j).padStart(3, '0')}`,
+      title: `合同${j}`,
+      contractNo: `HT${String(j).padStart(3, '0')}`,
+      status: 'DRAFT',
+      customerName: `客户${j}`,
+      updatedById: null,
+      deletedAt: new Date(baseMs - (j * 4 + 2) * 60_000),
+      customer: null,
+    }));
+
+    mocks.count.mockResolvedValue(15);
+    mocks.customerFindMany.mockImplementation(async (args?: { skip?: number; take?: number }) => {
+      const skip = args?.skip ?? 0;
+      return customerRows.slice(skip, skip + (args?.take ?? customerRows.length));
+    });
+    mocks.contractFindMany.mockImplementation(async (args?: { skip?: number; take?: number }) => {
+      const skip = args?.skip ?? 0;
+      return contractRows.slice(skip, skip + (args?.take ?? contractRows.length));
+    });
+
+    const expectedOrderedIds = [
+      ...customerRows.map((r) => ({ id: r.id, deletedAt: r.deletedAt.toISOString() })),
+      ...contractRows.map((r) => ({ id: r.id, deletedAt: r.deletedAt.toISOString() })),
+    ]
+      .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt) || b.id.localeCompare(a.id))
+      .map((x) => x.id);
+
+    const page1 = await getTrashList(OPS, { page: 1, pageSize: 20 });
+    const page2 = await getTrashList(OPS, { page: 2, pageSize: 20 });
+
+    for (const findMany of [
+      mocks.customerFindMany,
+      mocks.contractFindMany,
+      mocks.attachmentFindMany,
+      mocks.announcementFindMany,
+    ]) {
+      expect(findMany).toHaveBeenCalledTimes(2);
+      expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({ skip: 0, take: 20 }));
+      expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({ skip: 0, take: 40 }));
+    }
+
+    expect(page1).toMatchObject({
+      total: 60,
+      page: 1,
+      pageSize: 20,
+      counts: { Customer: 15, Contract: 15, Attachment: 15, Announcement: 15 },
+    });
+    expect(page2).toMatchObject({
+      total: 60,
+      page: 2,
+      pageSize: 20,
+      counts: { Customer: 15, Contract: 15, Attachment: 15, Announcement: 15 },
+    });
+    expect(page1.list).toHaveLength(20);
+    expect(page2.list).toHaveLength(20);
+    expect(page1.list.map((x) => x.id)).toEqual(expectedOrderedIds.slice(0, 20));
+    expect(page2.list.map((x) => x.id)).toEqual(expectedOrderedIds.slice(20, 40));
+
+    const page1Ids = new Set(page1.list.map((x) => x.id));
+    expect(page2.list.filter((x) => page1Ids.has(x.id))).toEqual([]);
+  });
+
   it('非法 entityType 抛 400；空页不查审计与用户', async () => {
     await expect(getTrashList(OPS, { entityType: 'Invoice' })).rejects.toMatchObject({ status: 400 });
     expect(mocks.count).not.toHaveBeenCalled();

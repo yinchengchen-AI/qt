@@ -103,6 +103,8 @@ describe("合同删除级联与硬阻碍规则", () => {
       softDeleteContract(ADMIN, "c-1", { includeAttachments: true, includeDrafts: true })
     ).rejects.toMatchObject({ status: 403, errorCode: "ENTITY_IMMUTABLE" });
     expect(mocks.attachmentUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.invoiceUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
     expect(mocks.contractUpdate).not.toHaveBeenCalled();
   });
 

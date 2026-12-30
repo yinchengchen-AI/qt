@@ -250,8 +250,6 @@ describe('/admin/trash 三 Tab 容器与 /admin/messages 重定向', () => {
       { contexts: appContext() },
     );
     await harness.flush();
-    const selects = findByType(harness.tree, 'div');
-    expect(selects.length).toBeGreaterThan(0);
     const { Select } = await import('antd');
     const selectEls = findByType(harness.tree, Select);
     expect(selectEls).toHaveLength(1);
