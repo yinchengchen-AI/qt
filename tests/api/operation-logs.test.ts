@@ -12,13 +12,14 @@
 //
 // DB 不可达时整组 skip；数据用唯一 TAG 前缀，跑完自清理。
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import {
   listOperationLogs,
   getOperationLogMeta,
   getOperationLogDetail,
 } from "@/server/services/admin/operation-log";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import { ApiError } from "@/server/http/api";
 import type { SessionUser } from "@/lib/types/session";
@@ -105,21 +106,37 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    if (cleanupOpLogIds.length > 0) {
-      await prisma.operationLog.deleteMany({ where: { id: { in: cleanupOpLogIds } } });
-    }
-    if (cleanupCustomerIds.length > 0) {
-      await prisma.customer.deleteMany({ where: { id: { in: cleanupCustomerIds } } });
-    }
-  } catch {
-    // ignore
-  }
-  await prisma.$disconnect();
+  await runCleanupSteps(
+    [
+      {
+        name: "清理测试 OperationLog",
+        run: async () => {
+          if (cleanupOpLogIds.length > 0) {
+            await prisma.operationLog.deleteMany({ where: { id: { in: cleanupOpLogIds } } });
+          }
+        },
+      },
+      {
+        name: "清理测试 Customer",
+        run: async () => {
+          if (cleanupCustomerIds.length > 0) {
+            await prisma.customer.deleteMany({ where: { id: { in: cleanupCustomerIds } } });
+          }
+        },
+      },
+    ],
+    () => prisma.$disconnect(),
+  );
 });
 
-const guard = (fn: () => Promise<void>) => async () => {
-  if (!dbReachable || !adminUser || !salesUser || !customerId) return;
+const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
+  if (!dbReachable) {
+    ctx.skip();
+    return;
+  }
+  if (!adminUser || !salesUser || !customerId) {
+    throw new Error("fixture setup failed: operation-log fixtures not initialized");
+  }
   await fn();
 };
 

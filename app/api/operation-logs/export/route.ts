@@ -24,6 +24,8 @@ const query = z.object({
   status: z.enum(["SUCCESS", "FAILURE"]).optional(),
   keyword: z.string().trim().min(1).max(100).optional(),
   dictCategory: z.string().trim().min(1).max(60).optional(),
+  requestId: z.string().trim().min(1).max(100).optional(),
+  preset: z.enum(["all", "failure", "auth", "delete", "role", "dict"]).optional(),
   sortBy: z.enum(["at", "action", "entity"]).optional(),
   sortOrder: z.enum(["asc", "desc"]).optional(),
   from: z.string().optional(),

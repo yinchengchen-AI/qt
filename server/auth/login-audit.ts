@@ -34,6 +34,12 @@ export type LoginAuditInput = {
 };
 
 const ENTITY = "Auth";
+const FAILURE_LOGIN_ACTIONS: readonly LoginAuditAction[] = [
+  "LOGIN_FAIL",
+  "LOGIN_LOCKED",
+  "LOGIN_RATE_LIMITED",
+  "PASSWORD_RESET_INVALID",
+];
 
 function pickCtx(providedIp?: string | null, providedUa?: string | null) {
   const ctx = getRequestContext();
@@ -73,7 +79,7 @@ export async function writeLoginAudit(input: LoginAuditInput): Promise<void> {
         requestId: ctx.requestId,
         method: ctx.method,
         path: ctx.path,
-        status: "SUCCESS"
+        status: FAILURE_LOGIN_ACTIONS.includes(input.action) ? "FAILURE" : "SUCCESS"
       }
     });
   } catch (e) {

@@ -21,6 +21,8 @@ import { SYSTEM_USER_ID, isSystemUser } from "@/lib/shared/system";
 import { entityLabel, entityHref } from "@/lib/operation-log/format";
 import type { Prisma } from "@prisma/client";
 
+export type OperationLogPreset = "all" | "failure" | "auth" | "delete" | "role" | "dict";
+
 export type OperationLogQuery = {
   page: number;
   pageSize: number;
@@ -29,6 +31,7 @@ export type OperationLogQuery = {
   actorId?: string;
   entityId?: string;
   ip?: string;
+  requestId?: string;
   status?: "SUCCESS" | "FAILURE";
   /** 模糊关键字：匹配 对象ID / 请求路径 / 请求ID / 失败原因 + 关联实体可读名（不区分大小写） */
   keyword?: string;
@@ -40,6 +43,8 @@ export type OperationLogQuery = {
   to?: Date;
   /** 字典类目过滤：匹配 Dictionary 日志 diff.after.category */
   dictCategory?: string;
+  /** 场景快捷筛选（与显式过滤条件按 AND 叠加） */
+  preset?: OperationLogPreset;
 };
 
 export type OperationLogActor =
@@ -76,39 +81,51 @@ export type OperationLogPage = {
   pageSize: number;
 };
 
+const DELETE_PRESET_ACTIONS = [
+  "CUSTOMER_SOFT_DELETE",
+  "CONTRACT_SOFT_DELETE",
+  "ATTACHMENT_SOFT_DELETE",
+  "ANNOUNCEMENT_DELETE",
+  "USER_DELETE",
+  "TRASH_RESTORE",
+  "INVOICE_VOID",
+  "INVOICE_RED_FLUSH",
+];
+const ROLE_PRESET_ACTIONS = [
+  "ROLE_UPDATE",
+  "ROLE_DELETE",
+  "USER_CREATE",
+  "USER_UPDATE",
+  "USER_DELETE",
+  "USER_RESET_PASSWORD",
+  "USER_TOGGLE_STATUS",
+  "USER_KICK_SESSIONS",
+];
+
 /** 纯函数：查询参数 -> Prisma where。导出供单测直接断言 */
 export function buildOperationLogWhere(
   p: Omit<OperationLogQuery, "page" | "pageSize">,
 ): Prisma.OperationLogWhereInput {
-  return {
-    ...(p.entity ? { entity: p.entity } : {}),
-    ...(p.action ? { action: p.action } : {}),
-    ...(p.actorId ? { actorId: p.actorId } : {}),
-    ...(p.entityId ? { entityId: p.entityId } : {}),
-    ...(p.ip ? { ip: { contains: p.ip } } : {}),
-    ...(p.status ? { status: p.status } : {}),
-    ...(p.keyword
-      ? {
-          OR: [
-            { entityId: { contains: p.keyword, mode: "insensitive" as const } },
-            { path: { contains: p.keyword, mode: "insensitive" as const } },
-            { requestId: { contains: p.keyword, mode: "insensitive" as const } },
-            { errorMessage: { contains: p.keyword, mode: "insensitive" as const } },
-          ],
-        }
-      : {}),
-    ...(p.from || p.to
-      ? {
-          at: {
-            ...(p.from ? { gte: p.from } : {}),
-            ...(p.to ? { lte: p.to } : {}),
-          },
-        }
-      : {}),
-    ...(p.dictCategory
-      ? { AND: [{ entity: "Dictionary" }, { diff: { path: ["after", "category"], equals: p.dictCategory } }] }
-      : {}),
-  };
+  const and: Prisma.OperationLogWhereInput[] = [];
+  if (p.preset === "failure") and.push({ status: "FAILURE" });
+  if (p.preset === "auth") and.push({ entity: "Auth" });
+  if (p.preset === "delete") and.push({ action: { in: DELETE_PRESET_ACTIONS } });
+  if (p.preset === "role") and.push({ action: { in: ROLE_PRESET_ACTIONS } });
+  if (p.preset === "dict") and.push({ entity: "Dictionary" });
+  if (p.entity) and.push({ entity: p.entity });
+  if (p.action) and.push({ action: p.action });
+  if (p.actorId) and.push({ actorId: p.actorId });
+  if (p.entityId) and.push({ entityId: p.entityId });
+  if (p.ip) and.push({ ip: { contains: p.ip } });
+  if (p.requestId) and.push({ requestId: p.requestId });
+  if (p.status) and.push({ status: p.status });
+  if (p.dictCategory) and.push({ entity: "Dictionary" }, { diff: { path: ["after", "category"], equals: p.dictCategory } });
+  if (p.keyword) {
+    const c = { contains: p.keyword, mode: "insensitive" as const };
+    and.push({ OR: [{ entityId: c }, { path: c }, { requestId: c }, { errorMessage: c }, { ip: c }] });
+  }
+  if (p.from || p.to) and.push({ at: { ...(p.from ? { gte: p.from } : {}), ...(p.to ? { lte: p.to } : {}) } });
+  return and.length > 0 ? { AND: and } : {};
 }
 
 /** 纯函数：排序参数 -> Prisma orderBy（白名单 at/action/entity，id 做分页稳定兜底）。导出供单测直接断言 */
@@ -299,8 +316,18 @@ export async function listOperationLogs(
     // keyword 额外命中关联实体可读名(合同号/客户名/发票号等),并入同一个 OR
     const extra = await resolveDisplayMatchConditions(p.keyword);
     if (extra.length > 0) {
-      const or = Array.isArray(where.OR) ? where.OR : [];
-      where.OR = [...or, ...extra];
+      const andArr: Prisma.OperationLogWhereInput[] = Array.isArray(where.AND)
+        ? [...(where.AND as Prisma.OperationLogWhereInput[])]
+        : [];
+      const idx = andArr.findIndex((c) => c && typeof c === "object" && "OR" in c && Array.isArray((c as { OR?: unknown }).OR));
+      if (idx >= 0) {
+        const target = andArr[idx] as { OR: Prisma.OperationLogWhereInput[] };
+        andArr[idx] = { OR: [...target.OR, ...extra] };
+      } else {
+        andArr.push({ OR: extra });
+      }
+      where.AND = andArr;
+      delete (where as Record<string, unknown>).OR;
     }
   }
   const [list, total] = await Promise.all([

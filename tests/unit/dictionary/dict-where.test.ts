@@ -4,8 +4,10 @@ import { buildOperationLogWhere } from "@/server/services/admin/operation-log";
 describe("buildOperationLogWhere dictCategory", () => {
   it("生成 after.category JSON 路径条件", () => {
     const w = buildOperationLogWhere({ dictCategory: "CUSTOMER_INDUSTRY", action: "DICTIONARY_UPDATE" });
-    expect(w.action).toBe("DICTIONARY_UPDATE");
+    expect(w.action).toBeUndefined();
+    expect(Array.isArray(w.AND)).toBe(true);
     expect(w.AND).toEqual(expect.arrayContaining([
+      { action: "DICTIONARY_UPDATE" },
       { entity: "Dictionary" },
       { diff: { path: ["after", "category"], equals: "CUSTOMER_INDUSTRY" } },
     ]));
@@ -15,17 +17,23 @@ describe("buildOperationLogWhere dictCategory", () => {
     expect(buildOperationLogWhere({})).toEqual({});
     expect(buildOperationLogWhere({ dictCategory: "" })).toEqual({});
     expect(buildOperationLogWhere({ action: "DICTIONARY_UPDATE", dictCategory: undefined })).toEqual({
-      action: "DICTIONARY_UPDATE",
+      AND: [{ action: "DICTIONARY_UPDATE" }],
     });
   });
 
   it("dictCategory 与 keyword 过滤并存时互不覆盖", () => {
     const w = buildOperationLogWhere({ dictCategory: "SERVICE_TYPE", keyword: "abc" });
-    expect(w.AND).toEqual([
+    expect(w).not.toHaveProperty("OR");
+    expect(w.AND).toEqual(expect.arrayContaining([
       { entity: "Dictionary" },
       { diff: { path: ["after", "category"], equals: "SERVICE_TYPE" } },
-    ]);
-    expect(Array.isArray(w.OR)).toBe(true);
-    expect(w.OR).toHaveLength(4);
+    ]));
+    const kw = (w.AND as Array<{ OR?: unknown }>).find((x) => Array.isArray(x.OR));
+    expect(kw).toBeDefined();
+    expect(kw?.OR).toHaveLength(5);
+    expect(kw?.OR).toEqual(expect.arrayContaining([
+      { entityId: { contains: "abc", mode: "insensitive" } },
+      { ip: { contains: "abc", mode: "insensitive" } },
+    ]));
   });
 });

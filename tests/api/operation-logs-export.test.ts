@@ -162,4 +162,18 @@ describe("操作日志 Excel 导出", () => {
     expect(response.status).toBe(403);
     expect(listOperationLogsMock).not.toHaveBeenCalled();
   });
+
+  it("透传 preset / requestId / dictCategory 筛选参数且不重复定义字段", async () => {
+    const response = await GET(new Request(
+      "http://localhost/api/operation-logs/export?preset=failure&requestId=req-export-1&dictCategory=SERVICE_TYPE",
+    ));
+
+    expect(response.status).toBe(200);
+    expect(listOperationLogsMock).toHaveBeenCalledTimes(1);
+    expect(listOperationLogsMock).toHaveBeenCalledWith(sessionHolder.actor, expect.objectContaining({
+      preset: "failure",
+      requestId: "req-export-1",
+      dictCategory: "SERVICE_TYPE",
+    }));
+  });
 });
