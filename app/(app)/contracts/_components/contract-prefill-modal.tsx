@@ -62,6 +62,26 @@ export function ContractPrefillModal(props: Props) {
       setProposal(null);
     }
   }, [open, supportedAttachments, selectedId]);
+  useEffect(() => {
+    if (open) return;
+    abortRef.current?.abort();
+    setRunning(false);
+    setProposal(null);
+    setChecked({});
+    setCustomerChoice(undefined);
+    setError(null);
+    setStageText("");
+  }, [open]);
+  const closeModal = () => {
+    abortRef.current?.abort();
+    setRunning(false);
+    setProposal(null);
+    setChecked({});
+    setCustomerChoice(undefined);
+    setError(null);
+    setStageText("");
+    onClose();
+  };
   const start = async (reextract = false) => {
     if (!selectedId || running) return;
     abortRef.current?.abort();
@@ -135,7 +155,7 @@ export function ContractPrefillModal(props: Props) {
     }
     if (appliedFields.length === 0) return;
     onApply({ values, ...(customerLabel ? { customerLabel } : {}), taskId: proposal.taskId, appliedFields });
-    onClose();
+    closeModal();
   };
   const renderEvidence = (attId: string, evidence: PrefillProposalField["evidence"]) => evidence ? (
     <div style={{ marginTop: 4 }}>
@@ -154,12 +174,12 @@ export function ContractPrefillModal(props: Props) {
       <Modal
         open={open}
         title="从合同原件识别预填"
-        onCancel={onClose}
+        onCancel={closeModal}
         width={isMobile ? "96vw" : 920}
         destroyOnHidden
         styles={{ body: { maxHeight: "70vh", overflowY: "auto" } }}
         footer={[
-          <Button key="cancel" onClick={onClose}>关闭</Button>,
+          <Button key="cancel" onClick={closeModal}>关闭</Button>,
           <Button key="apply" type="primary" disabled={!proposal || running || selectedCount === 0} onClick={apply}>
             应用所选（{selectedCount}）项
           </Button>

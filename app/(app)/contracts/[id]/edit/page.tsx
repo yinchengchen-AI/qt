@@ -32,6 +32,7 @@ import type { PrefillFieldName } from "@/lib/validators/contract";
 import { ContractPrefillModal, toPrefillAttachmentOptions, type PrefillAttachmentOption } from "@/app/(app)/contracts/_components/contract-prefill-modal";
 import { getAiJson } from "@/lib/client/ai-task-poll";
 import type { AiCapabilities } from "@/server/services/ai/orchestrator";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text } = Typography;
 
@@ -75,6 +76,7 @@ export default function EditContractPage() {
   const [prefillEnabled, setPrefillEnabled] = useState(false);
   const [newAttachments, setNewAttachments] = useState<PrefillAttachmentOption[]>([]);
   const [appliedAi, setAppliedAi] = useState<{ taskId: string; appliedFields: PrefillFieldName[] } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     let cancelled = false;
     getAiJson<AiCapabilities>("/api/ai/capabilities")
@@ -164,6 +166,7 @@ export default function EditContractPage() {
             // 合同结构化交付物 (deliverables) 已下线; 实际交付文件走 Attachment.isDeliverable
           }}
           onFinish={async (values) => {
+            if (submitting) return false;
             // 新上传的(从 ProFormUploadButton):[{ uid, name, status, response: { id, ... } }]
             // 与已有(data.attachments)合并,一起发给后端
             const existing = (data.attachments ?? []) as Array<{ id: string; name: string; mimeType: string; size: number; uploadedBy: string; uploadedAt: string }>;
@@ -171,6 +174,12 @@ export default function EditContractPage() {
               .map((f: { response?: { id?: string; name?: string; mimeType?: string; size?: number; uploadedBy?: string; uploadedAt?: string } }) => f.response)
               .filter((r: { id?: string } | undefined): r is { id: string; name: string; mimeType: string; size: number; uploadedBy: string; uploadedAt: string } => Boolean(r && r.id));
             const merged = [...existing, ...newlyUploaded];
+            if (merged.length > 5) {
+              applyApiFormError(formRef.current, { message: "附件最多 5 个", details: [{ path: ["attachments"], message: "附件最多 5 个（含已有附件），请先删除部分旧附件" }] }, (text) => void message.error(text));
+              return false;
+            }
+            setSubmitting(true);
+            try {
             const payload = {
               ...values,
               signDate: toIsoDateTime(values.signDate),
@@ -197,12 +206,21 @@ export default function EditContractPage() {
             });
             const j = await res.json();
             if (j.code !== 0) {
-              message.error(j.message);
+              const mappedError = j.errorCode === "INVOICE_OVER_LIMIT" || j.errorCode === "PAYMENT_OVER_CONTRACT"
+                ? { ...j, details: [{ path: ["totalAmount"], message: j.message }] }
+                : j;
+              applyApiFormError(formRef.current, mappedError, (text) => void message.error(text), "保存合同失败");
               return false;
             }
             message.success("合同已保存");
             router.push(`/contracts/${id}`);
             return true;
+            } catch (e) {
+              message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
+              return false;
+            } finally {
+              setSubmitting(false);
+            }
           }}
         >
           <FormSection title="客户">
@@ -215,7 +233,7 @@ export default function EditContractPage() {
           </FormSection>
 
           <FormSection title="合同信息">
-            <FormGrid columns={1}>
+            <FormGrid columns={2}>
               <ProFormText
                 name="contractNo"
                 label="合同编号"
@@ -376,22 +394,26 @@ export default function EditContractPage() {
             </FormGrid>
           </FormSection>
 
-          <FormSection title="合同附件" description="可继续添加附件；已有附件的删除请到详情页操作">
+          <FormSection title="合同附件" description={`已有附件 ${(data.attachments ?? []).length} 个，合计最多 5 个；已有附件删除请到详情页操作`}>
             <FormGrid columns={1}>
               <AttachmentList
                 items={(data.attachments ?? []) as AttachmentItem[]}
                 allowDelete={false}
                 showHeader={false}
               />
-              <UploadButton
-                name="attachments"
-                label="新增附件"
-                max={5}
-                fieldProps={{
-                  name: "file",
-                  customRequest: proCustomRequest({ contractId: id })
-                }}
-              />
+              {(data.attachments ?? []).length >= 5 ? (
+                <Text type="secondary" style={{ fontSize: 12 }}>已达 5 个附件上限，如需追加请先在详情页删除旧附件。</Text>
+              ) : (
+                <UploadButton
+                  name="attachments"
+                  label="新增附件"
+                  max={Math.max(1, 5 - (data.attachments ?? []).length)}
+                  fieldProps={{
+                    name: "file",
+                    customRequest: proCustomRequest({ contractId: id })
+                  }}
+                />
+              )}
             </FormGrid>
           </FormSection>
 
@@ -401,6 +423,7 @@ export default function EditContractPage() {
             </Text>
           </Space>
           <SubmitBar
+            loading={submitting}
             onSubmit={() => formRef.current?.submit()}
             onCancel={() => router.push(`/contracts/${id}`)}
             submitText="保存修改"

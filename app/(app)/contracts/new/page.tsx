@@ -13,7 +13,7 @@ import { App as AntdApp, Button, Form, Space, Tooltip, Typography } from "antd";
 import { FileSearchOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useGoBack } from "@/lib/client/navigation";
 import { useDict, useDictLabelMap, groupDictByLegacy } from "@/lib/client/dict-client";
 import { appendDisabledOptionToGroups } from "@/lib/shared/dict-options";
@@ -34,6 +34,7 @@ import {
 } from "@/app/(app)/contracts/_components/contract-prefill-modal";
 import { getAiJson } from "@/lib/client/ai-task-poll";
 import type { AiCapabilities } from "@/server/services/ai/orchestrator";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text } = Typography;
 
@@ -67,6 +68,8 @@ type ActiveUser = {
 
 export default function NewContractPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const presetCustomerId = searchParams.get("customerId") ?? undefined;
   const goBack = useGoBack("/contracts");
   const { message } = AntdApp.useApp();
   const { data: session } = useSession();
@@ -93,6 +96,8 @@ export default function NewContractPage() {
   const [prefillEnabled, setPrefillEnabled] = useState(false);
   const [formAttachments, setFormAttachments] = useState<PrefillAttachmentOption[]>([]);
   const [appliedAi, setAppliedAi] = useState<{ taskId: string; appliedFields: PrefillFieldName[] } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [presetCustomer, setPresetCustomer] = useState<Customer | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,12 +115,59 @@ export default function NewContractPage() {
     }
   }, [currentUserId]);
 
+  useEffect(() => {
+    if (!presetCustomerId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await fetch(`/api/customers/${presetCustomerId}`, { credentials: "include" });
+        const j = await r.json();
+        if (cancelled || j.code !== 0 || !j.data) return;
+        const c = j.data as Customer;
+        setPresetCustomer(c);
+        setSelectedCustomerLabel(c.name);
+        setCustomerNameById((prev) => new Map(prev).set(c.id, c.name));
+        if (c.ownerUserId) setCustomerOwnerById((prev) => new Map(prev).set(c.id, c.ownerUserId!));
+        if (!formRef.current?.getFieldValue?.("customerId")) {
+          formRef.current?.setFieldValue?.("customerId", c.id);
+        }
+      } catch {
+        // 预填失败不阻塞手工选客户
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [presetCustomerId]);
+
+  useEffect(() => {
+    if (!isAdmin || !presetCustomer?.ownerUserId || !formRef.current) return;
+    if (!formRef.current.getFieldValue?.("ownerUserId")) {
+      formRef.current.setFieldValue?.("ownerUserId", presetCustomer.ownerUserId);
+    }
+  }, [isAdmin, presetCustomer]);
+
+  const inheritOwnerForAiCustomer = async (cid: string) => {
+    if (!isAdmin) return;
+    let ownerId = customerOwnerById.get(cid);
+    if (!ownerId) {
+      try {
+        const r = await fetch(`/api/customers/${cid}`, { credentials: "include" });
+        const j = await r.json();
+        if (j.code === 0) ownerId = (j.data as Customer | undefined)?.ownerUserId ?? undefined;
+      } catch {
+        // 拉取失败时让用户手工选择负责人
+      }
+    }
+    if (ownerId && formRef.current) formRef.current.setFieldValue("ownerUserId", ownerId);
+  };
+
   return (
     <Page compact>
       <PageHeader
         back={goBack}
         title="新建合同"
-        subtitle="为客户创建合同，保存即生成草稿，字段完整且附件就位后自动发布为生效"
+        subtitle="为客户创建合同：字段完整且合同附件就位时保存即自动生效；未传附件则保留为草稿"
         actions={(
           <Tooltip title={prefillEnabled ? "从已上传合同原件提取字段，核对后再填入表单" : "AI 服务未配置或预填功能未开启"}>
             <Button icon={<FileSearchOutlined />} disabled={!prefillEnabled} onClick={() => setPrefillOpen(true)}>
@@ -129,10 +181,14 @@ export default function NewContractPage() {
           formRef={formRef}
           layout="vertical"
           submitter={false}
+          initialValues={presetCustomerId ? { customerId: presetCustomerId } : undefined}
           onValuesChange={(changed) => {
             if (changed && typeof changed === "object" && "attachments" in changed) setFormAttachments(toPrefillAttachmentOptions(changed.attachments));
           }}
           onFinish={async (values) => {
+            if (submitting) return false;
+            setSubmitting(true);
+            try {
             const payload = {
               ...values,
               signDate: toIsoDateTime(values.signDate),
@@ -160,12 +216,18 @@ export default function NewContractPage() {
             });
             const j = await res.json();
             if (j.code !== 0) {
-              message.error(j.message);
+              applyApiFormError(formRef.current, j, (text) => void message.error(text), "保存合同失败");
               return false;
             }
-            message.success("合同已创建（草稿），字段完整且附件就位后会自动发布为生效");
+            message.success(j.data?.status === "ACTIVE" ? "合同已保存并自动生效" : "合同草稿已保存，补齐合同附件后保存将自动生效");
             router.push(`/contracts/${j.data.id}`);
             return true;
+            } catch (e) {
+              message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
+              return false;
+            } finally {
+              setSubmitting(false);
+            }
           }}
         >
           <FormSection title="签约主体" description="选定客户作为合同甲方，并预填该客户的业务负责人（可手动修改）">
@@ -220,7 +282,7 @@ export default function NewContractPage() {
                     }
                     return m;
                   });
-                  return list.map((c) => ({
+                  const mapped = list.map((c) => ({
                     value: c.id,
                     label: c.name,
                     // name 字段作为字符串备份:ProFormSelect 高亮时改写 label 但不会动 name
@@ -230,6 +292,17 @@ export default function NewContractPage() {
                     contactName: c.contactName,
                     contactTitle: c.contactTitle,
                   }));
+                  if (presetCustomer && !mapped.some((o) => o.value === presetCustomer.id)) {
+                    mapped.unshift({
+                      value: presetCustomer.id,
+                      label: presetCustomer.name,
+                      name: presetCustomer.name,
+                      contactPhone: presetCustomer.contactPhone,
+                      contactName: presetCustomer.contactName,
+                      contactTitle: presetCustomer.contactTitle
+                    });
+                  }
+                  return mapped;
                 }}
               />
               {selectedCustomerLabel && (
@@ -242,11 +315,11 @@ export default function NewContractPage() {
           </FormSection>
 
           <FormSection title="合同信息">
-            <FormGrid columns={1}>
+            <FormGrid columns={2}>
               <ProFormText
                 name="contractNo"
                 label="合同编号"
-                placeholder="如：QT-HT-2026-0001（保存后不再校验可改）"
+                placeholder="如：QT-HT-2026-0001（草稿状态可修改）"
                 rules={[
                   { required: true, message: "请输入合同编号（必填）" },
                   { min: 1, max: 50 }
@@ -277,7 +350,7 @@ export default function NewContractPage() {
                 fieldProps={{ size: "large" }}
               />
             </FormGrid>
-            <FormGrid columns={1}>
+            <FormGrid columns={2}>
               <ProFormSelect
                 name="signerId"
                 label="签订人"
@@ -397,7 +470,7 @@ export default function NewContractPage() {
             </FormGrid>
           </FormSection>
 
-          <FormSection title="合同附件" description="至少上传 1 个盖章版的合同 PDF，保存后满足条件即自动发布为生效">
+          <FormSection title="合同附件" description="未上传附件时保存为草稿；上传合同附件（推荐盖章 PDF）且必填项完整时自动生效，最多 5 个">
             <UploadButton
               name="attachments"
               label="上传"
@@ -415,9 +488,10 @@ export default function NewContractPage() {
             </Text>
           </Space>
           <SubmitBar
+            loading={submitting}
             onSubmit={() => formRef.current?.submit()}
-            onCancel={() => goBack}
-            submitText="保存草稿"
+            onCancel={goBack}
+            submitText="保存合同"
           />
         </ProForm>
       </FormCard>
@@ -444,10 +518,13 @@ export default function NewContractPage() {
         isAutoTitle={isAutoGeneratedTitle}
         onApply={(res: PrefillApplyResult) => {
           formRef.current?.setFieldsValue(res.values);
-          if (res.values.customerId && res.customerLabel) {
+          if (res.values.customerId) {
             const cid = String(res.values.customerId);
-            setSelectedCustomerLabel(res.customerLabel);
-            setCustomerNameById((prev) => new Map(prev).set(cid, res.customerLabel!));
+            if (res.customerLabel) {
+              setSelectedCustomerLabel(res.customerLabel);
+              setCustomerNameById((prev) => new Map(prev).set(cid, res.customerLabel!));
+            }
+            void inheritOwnerForAiCustomer(cid);
           }
           if (typeof res.values.title === "string") setAutoFilledBaseline("");
           setAppliedAi({ taskId: res.taskId, appliedFields: res.appliedFields });

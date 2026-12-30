@@ -1,5 +1,5 @@
 "use client";
-import { ProTable } from "@ant-design/pro-components";
+import { ProTable, type ProFormInstance } from "@ant-design/pro-components";
 import { Button, App as AntdApp, Tag } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
@@ -18,6 +18,8 @@ import { downloadExcel } from "@/lib/client/excel-client";
 import { CurrencyCell, DateCell } from "@/components/ui/table-cells";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { BILLING_STATUS_MAP } from "@/lib/shared/enum-maps";
+import { RemoteEntitySelect } from "@/components/form/remote-entity-select";
+import { useKeywordUrlSync } from "@/lib/client/use-keyword-url-sync";
 
 type Row = {
   id: string;
@@ -53,7 +55,9 @@ export default function ContractsPage() {
     serviceTypeDict.map((d) => [d.code, { text: d.label }])
   );
   const searchRef = useRef<Record<string, unknown>>({});
+  const formRef = useRef<ProFormInstance>(undefined);
   const { message } = AntdApp.useApp();
+  useKeywordUrlSync(initialKeyword, formRef);
   // 地区级联 options 走共享 hook (含"未知"节点, 见 lib/shared/region.ts); 失败时显式提示, 不再静默空面板
   const { regionOptions, regionError } = useRegionOptions();
   useEffect(() => {
@@ -91,6 +95,7 @@ export default function ContractsPage() {
         }
       />
       <ProTable<Row>
+        formRef={formRef}
         rowKey="id"
         form={{ initialValues: { keyword: initialKeyword } }}
         search={{ labelWidth: "auto", defaultCollapsed: isMobile, layout: isMobile ? "vertical" : undefined }}
@@ -116,6 +121,12 @@ export default function ContractsPage() {
         columns={[
           // 搜索专属列:仅在 ProTable 搜索表单里出现,数据来自 params.keyword
           { title: "关键词", dataIndex: "keyword", hideInTable: true, fieldProps: { placeholder: "合同号 / 标题 / 客户名" } },
+          {
+            title: "客户",
+            dataIndex: "customerId",
+            hideInTable: true,
+            formItemRender: () => <RemoteEntitySelect entity="customer" placeholder="全部客户（按名称/编号搜索）" />
+          },
           {
             title: "含历史占位合同",
             dataIndex: "includeLegacyZeroAmount",

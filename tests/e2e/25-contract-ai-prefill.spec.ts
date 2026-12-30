@@ -167,7 +167,7 @@ test("新建合同：AI 预填不覆盖手动已改标题、按页证据预览�
   await expect(page.getByRole("textbox", { name: /合同标题/ })).toHaveValue(`${TAG}-手工标题`);
   const totalInput = page.getByLabel("合同总额（含税）", { exact: true });
   await expect(totalInput).toHaveValue(/66,?000/);
-  await page.getByRole("button", { name: "保存草稿" }).click();
+  await page.getByRole("button", { name: "保存合同" }).click();
   await page.waitForURL((url) => /^\/contracts\/[^/]+$/.test(url.pathname) && url.pathname !== "/contracts/new", { timeout: 30000 });
   const createdId = new URL(page.url()).pathname.split("/").pop()!;
   const saved = await page.request.get(`/api/contracts/${createdId}`);

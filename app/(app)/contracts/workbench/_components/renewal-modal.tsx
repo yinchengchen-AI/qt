@@ -1,9 +1,12 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { App as AntdApp, DatePicker, Form, Input, InputNumber, Modal, Select, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { toIsoDateTime } from "@/lib/shared/format";
+import { TAX_RATE_OPTIONS, TAX_RATE_LABELS } from "@/lib/validators/_shared";
+import { useDict } from "@/lib/client/dict-client";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text } = Typography;
 
@@ -38,6 +41,8 @@ type FormValues = {
   endDate: Dayjs;
   totalAmount: number;
   paymentMethod: string;
+  serviceType: string;
+  taxRate: number;
   remark?: string;
 };
 
@@ -60,6 +65,8 @@ type Props = {
 export function RenewalModal({ sourceContractId, onClose, onSuccess }: Props) {
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm<FormValues>();
+  const [submitting, setSubmitting] = useState(false);
+  const serviceTypeDict = useDict("SERVICE_TYPE");
   const { data: source, isLoading } = useSWR<SourceContract>(
     sourceContractId ? `/api/contracts/${sourceContractId}` : null,
     fetcher
@@ -80,13 +87,22 @@ export function RenewalModal({ sourceContractId, onClose, onSuccess }: Props) {
       endDate: newStart.add(spanDays, "day"),
       totalAmount: Number(source.totalAmount),
       paymentMethod: source.paymentMethod,
+      serviceType: source.serviceType,
+      taxRate: Number(source.taxRate),
       remark: source.remark ?? undefined
     });
   }, [source, form]);
 
   const submit = async () => {
-    const values = await form.validateFields();
-    if (!source) return;
+    if (submitting || !source) return;
+    let values: FormValues;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    setSubmitting(true);
+    try {
     const res = await fetch("/api/contracts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -95,12 +111,12 @@ export function RenewalModal({ sourceContractId, onClose, onSuccess }: Props) {
         customerId: source.customerId,
         contractNo: values.contractNo.trim(),
         title: values.title,
-        serviceType: source.serviceType,
+        serviceType: values.serviceType,
         signDate: toIsoDateTime(values.signDate),
         startDate: toIsoDateTime(values.startDate),
         endDate: toIsoDateTime(values.endDate),
         totalAmount: values.totalAmount,
-        taxRate: Number(source.taxRate),
+        taxRate: values.taxRate,
         paymentMethod: values.paymentMethod,
         remark: values.remark ?? null,
         renewedFromId: source.id
@@ -108,11 +124,16 @@ export function RenewalModal({ sourceContractId, onClose, onSuccess }: Props) {
     });
     const j = await res.json();
     if (j.code !== 0) {
-      message.error(j.message);
+      applyApiFormError(form, j, (text) => void message.error(text), "创建续签合同失败");
       return;
     }
-    message.success("续签合同已创建（草稿），走正常审批/发布流程");
+    message.success(j.data?.status === "ACTIVE" ? "续签合同已创建并自动生效" : "续签合同已创建（草稿）");
     onSuccess(j.data.id as string);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -123,7 +144,8 @@ export function RenewalModal({ sourceContractId, onClose, onSuccess }: Props) {
       onOk={submit}
       okText="创建续签"
       cancelText="取消"
-      confirmLoading={false}
+      confirmLoading={submitting}
+      okButtonProps={{ disabled: isLoading || !source || submitting }}
       width={560}
       destroyOnHidden
     >
@@ -148,11 +170,38 @@ export function RenewalModal({ sourceContractId, onClose, onSuccess }: Props) {
             <Form.Item name="signDate" label="签订日" rules={[{ required: true }]}>
               <DatePicker style={{ width: "100%" }} />
             </Form.Item>
-            <Form.Item name="startDate" label="开始日期" rules={[{ required: true }]}>
+            <Form.Item name="startDate" label="开始日期" rules={[{ required: true, message: "请选择开始日期" }]}>
               <DatePicker style={{ width: "100%" }} />
             </Form.Item>
-            <Form.Item name="endDate" label="结束日期" rules={[{ required: true }]}>
+            <Form.Item
+              name="endDate"
+              label="结束日期"
+              dependencies={["startDate"]}
+              rules={[
+                { required: true, message: "请选择结束日期" },
+                ({ getFieldValue }) => ({
+                  validator(_, value) {
+                    const start = getFieldValue("startDate");
+                    if (!value || !start) return Promise.resolve();
+                    if (dayjs(value).valueOf() <= dayjs(start).valueOf()) {
+                      return Promise.reject(new Error("结束日期必须晚于开始日期"));
+                    }
+                    return Promise.resolve();
+                  }
+                })
+              ]}
+            >
               <DatePicker style={{ width: "100%" }} />
+            </Form.Item>
+            <Form.Item name="serviceType" label="服务类型" rules={[{ required: true, message: "请选择服务类型" }]}>
+              <Select
+                showSearch
+                optionFilterProp="label"
+                options={serviceTypeDict.map((d) => ({ value: d.code, label: d.label }))}
+              />
+            </Form.Item>
+            <Form.Item name="taxRate" label="税率" rules={[{ required: true, message: "请选择税率" }]}>
+              <Select options={TAX_RATE_OPTIONS.map((v, i) => ({ value: v, label: TAX_RATE_LABELS[i] }))} />
             </Form.Item>
             <Form.Item name="totalAmount" label="合同总额（元）" rules={[{ required: true, message: "请填写金额" }]}>
               <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
