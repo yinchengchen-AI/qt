@@ -1,8 +1,10 @@
+import { Suspense } from "react";
 import { getSessionUser } from "@/server/auth/session";
 import { ACTION, RESOURCE } from "@/lib/shared/permissions";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { ErrorBox } from "@/components/ui/callout";
+import { SystemOverviewClient } from "./_components/SystemOverviewClient";
 
 export default async function SystemOverviewPage() {
   const user = await getSessionUser();
@@ -19,7 +21,9 @@ export default async function SystemOverviewPage() {
   return (
     <Page>
       <PageHeader title="系统概览" subtitle="应用健康、备份状态与定时任务运行情况" />
-      {/* SYSTEM_OVERVIEW_PLACEHOLDER: Batch 6 Task 7 替换为完整客户端看板组件 */}
+      <Suspense fallback={<div style={{ padding: 24 }}>加载中…</div>}>
+        <SystemOverviewClient />
+      </Suspense>
     </Page>
   );
 }
