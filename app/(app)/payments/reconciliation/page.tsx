@@ -1,16 +1,17 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatGrid } from "@/components/ui/stat-grid";
 import { ProTable } from "@ant-design/pro-components";
 import type { ActionType } from "@ant-design/pro-components";
-import { Button, App as AntdApp, Drawer, Space, Tag, Descriptions, List, Modal, Input, Upload } from "antd";
-import { UploadOutlined, SyncOutlined, CloseOutlined, EyeOutlined, InboxOutlined } from "@ant-design/icons";
+import { Button, App as AntdApp, Drawer, Space, Tag, Descriptions, List, Modal, Input, Upload, Select, Alert, Pagination } from "antd";
+import { UploadOutlined, SyncOutlined, CloseOutlined, EyeOutlined, InboxOutlined, CopyOutlined, DownloadOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { useActionCall } from "@/lib/client/use-action-call";
+import { copyToClipboard } from "@/lib/client/copy";
 import { formatDateTime, formatCurrency } from "@/lib/shared/format";
 import { CurrencyCell, DateTimeCell } from "@/components/ui/table-cells";
 import useSWR from "swr";
@@ -95,19 +96,120 @@ type SummaryData = {
   discrepancyCount: number;
 };
 
+type ImportBatchResult = {
+  batchId: string;
+  total: number;
+  success: number;
+  skipped: number;
+  failed: number;
+  errors: Array<{ row: number; message: string }>;
+  skippedRows?: Array<{ row: number; message: string }>;
+};
+
+type DiscrepancyItem = {
+  id: string;
+  type: string;
+  severity: string;
+  description: string;
+  status: string;
+  expectedAmount?: string;
+  actualAmount?: string;
+  difference?: string;
+  resolution?: string | null;
+  paymentId?: string | null;
+  bankTransactionId?: string | null;
+  invoiceId?: string | null;
+  createdAt: string;
+};
+
+function downloadCsv(filename: string, headers: string[], rows: unknown[][]) {
+  const escape = (v: unknown) => {
+    const s = v == null ? "" : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = "\uFEFF" + [headers, ...rows].map((r) => r.map(escape).join(",")).join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function ReconciliationPage() {
   const { isMobile } = useResponsive();
-  const { message } = AntdApp.useApp();
+  const { message, modal } = AntdApp.useApp();
   const { data: session } = useSession();
   const actionRef = useRef<ActionType>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedTx, setSelectedTx] = useState<BankTransactionRow | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [manualPaymentId, setManualPaymentId] = useState<string>();
+  const [manualOptions, setManualOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [manualSearching, setManualSearching] = useState(false);
+  const [manualMatching, setManualMatching] = useState(false);
+  const manualSelectedRef = useRef<{ id: string; label: string } | null>(null);
+  const manualSearchSeqRef = useRef(0);
+  const manualSearchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [importFileList, setImportFileList] = useState<UploadFile[]>([]);
   const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<ImportBatchResult | null>(null);
+  const [batchMatching, setBatchMatching] = useState(false);
   const [discrepancyDrawerOpen, setDiscrepancyDrawerOpen] = useState(false);
+
+  useEffect(() => () => {
+    if (manualSearchTimerRef.current) clearTimeout(manualSearchTimerRef.current);
+  }, []);
+
+  const loadManualPaymentOptions = useCallback(async (keyword: string) => {
+    const seq = ++manualSearchSeqRef.current;
+    setManualSearching(true);
+    try {
+      const qs = new URLSearchParams({ page: "1", pageSize: "100", status: "PLANNED,CONFIRMED" });
+      if (keyword.trim()) qs.set("keyword", keyword.trim());
+      const res = await fetch(`/api/payments?${qs}`, { credentials: "include" });
+      const j = await res.json();
+      if (seq !== manualSearchSeqRef.current) return;
+      if (j.code !== 0) {
+        message.error(j.message ?? "回款列表加载失败");
+        return;
+      }
+      type PaymentRow = {
+        id: string;
+        paymentNo: string;
+        amount: string;
+        status: string;
+        bankRefNo?: string | null;
+        contract?: { customerName?: string | null } | null;
+      };
+      const mapped = ((j.data?.list ?? []) as PaymentRow[]).map((p) => ({
+        value: p.id,
+        label: `${p.paymentNo} · ${formatCurrency(p.amount)} · ${p.contract?.customerName || "—"} · ${p.status === "PLANNED" ? "待确认" : "已确认"}${p.bankRefNo ? ` · ${p.bankRefNo}` : ""}`,
+      }));
+      const selected = manualSelectedRef.current;
+      if (selected && !mapped.some((o) => o.value === selected.id)) {
+        mapped.unshift({ value: selected.id, label: selected.label });
+      }
+      setManualOptions(mapped);
+    } catch (e) {
+      if (seq === manualSearchSeqRef.current) message.error("搜索回款失败: " + (e as Error).message);
+    } finally {
+      if (seq === manualSearchSeqRef.current) setManualSearching(false);
+    }
+  }, [message]);
+
+  const scheduleManualSearch = (keyword: string) => {
+    if (manualSearchTimerRef.current) clearTimeout(manualSearchTimerRef.current);
+    manualSearchTimerRef.current = setTimeout(() => void loadManualPaymentOptions(keyword), 300);
+  };
+
+  const resetManualSelection = () => {
+    setManualPaymentId(undefined);
+    manualSelectedRef.current = null;
+  };
 
   const { data: summary, mutate: mutateSummary } = useSWR<SummaryData>(
     "/api/reconciliation/summary"
@@ -130,7 +232,9 @@ export default function ReconciliationPage() {
         if (j.code === 0) {
           setSelectedTx(j.data);
           setCandidates(j.data.candidates ?? []);
+          resetManualSelection();
           setDrawerOpen(true);
+          void loadManualPaymentOptions("");
         } else {
           message.error("打开流水详情失败: " + (j.message ?? "未知错误"));
         }
@@ -138,7 +242,7 @@ export default function ReconciliationPage() {
         message.error("打开流水详情失败: " + (e as Error).message);
       }
     })();
-  }, [searchParams, message]);
+  }, [searchParams, message, loadManualPaymentOptions]);
 
   // 所有写操作后统一刷新: 统计卡 + 流水表格
   const reloadAll = () => {
@@ -149,6 +253,17 @@ export default function ReconciliationPage() {
   const { run: runAction } = useActionCall({
     baseUrl: "/api/reconciliation/transactions",
     reload: reloadAll,
+    formatSuccessMessage: (_action, data) => {
+      const d = data as { action?: string; matchStatus?: string } | undefined;
+      if (d?.action === "AUTO_MATCHED") return "已自动匹配，待财务确认";
+      if (d?.action === "SUGGESTED") return "已给出候选建议，请确认匹配";
+      if (d?.action === "NO_MATCH") return "未找到合适的自动匹配，可在详情中手工选择回款";
+      if (d?.matchStatus === "CONFIRMED_MATCHED") return "匹配已确认";
+      if (d?.matchStatus === "MANUAL_MATCHED") return "已手工匹配";
+      if (d?.matchStatus === "UNMATCHED") return "已恢复为待匹配";
+      if (d?.matchStatus === "IGNORED") return "已忽略该流水";
+      return "操作成功";
+    },
   });
 
   const refreshSelectedTx = async (id: string) => {
@@ -174,29 +289,76 @@ export default function ReconciliationPage() {
     if (okFlag) setDrawerOpen(false);
   };
 
-  const handleUnmatch = async (id: string) => {
-    const okFlag = await runAction(`${id}/match`, { action: "unmatch" });
-    if (okFlag && selectedTx?.id === id) await refreshSelectedTx(id);
+  const handleManualMatch = async () => {
+    if (!selectedTx || !manualPaymentId) {
+      message.warning("请先选择要匹配的回款记录");
+      return;
+    }
+    setManualMatching(true);
+    try {
+      const okFlag = await runAction(`${selectedTx.id}/match`, { action: "manual-match", paymentId: manualPaymentId });
+      if (okFlag) {
+        resetManualSelection();
+        setDrawerOpen(false);
+      }
+    } finally {
+      setManualMatching(false);
+    }
   };
 
-  const handleIgnore = async (id: string) => {
-    const okFlag = await runAction(`${id}/match`, { action: "ignore" });
-    if (okFlag && selectedTx?.id === id) await refreshSelectedTx(id);
+  const confirmUnmatch = (id: string, currentStatus: string) => {
+    const isIgnored = currentStatus === "IGNORED";
+    modal.confirm({
+      title: isIgnored ? "恢复为待匹配流水？" : "取消这条流水的匹配？",
+      content: isIgnored
+        ? "恢复后该流水会重新参与自动匹配。"
+        : "若本次匹配推进了回款入账状态，取消后会回滚到匹配前状态并清除写入的银行流水号。",
+      okText: isIgnored ? "确认恢复" : "确认取消匹配",
+      okButtonProps: { danger: !isIgnored },
+      cancelText: "返回",
+      onOk: async () => {
+        const okFlag = await runAction(`${id}/match`, { action: "unmatch" });
+        if (!okFlag) throw new Error("操作未完成");
+        if (selectedTx?.id === id) await refreshSelectedTx(id);
+      },
+    });
+  };
+
+  const confirmIgnore = (id: string) => {
+    modal.confirm({
+      title: "忽略这条银行流水？",
+      content: "适用于内部划转等非销售回款流水；忽略后仍可在列表中恢复为待匹配。",
+      okText: "确认忽略",
+      cancelText: "取消",
+      onOk: async () => {
+        const okFlag = await runAction(`${id}/match`, { action: "ignore" });
+        if (!okFlag) throw new Error("操作未完成");
+        if (selectedTx?.id === id) await refreshSelectedTx(id);
+      },
+    });
   };
 
   const handleBatchMatch = async () => {
-    const res = await fetch("/api/reconciliation/transactions/batch-match", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({}),
-    });
-    const j = await res.json();
-    if (j.code === 0) {
-      message.success(`批量匹配完成: 自动匹配 ${j.data.matched} 条, 建议 ${j.data.suggested} 条`);
-      reloadAll();
-    } else {
-      message.error(j.message);
+    if (batchMatching) return;
+    setBatchMatching(true);
+    try {
+      const res = await fetch("/api/reconciliation/transactions/batch-match", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({}),
+      });
+      const j = await res.json();
+      if (j.code === 0) {
+        message.success(`批量匹配完成：自动匹配 ${j.data.matched} 条，建议确认 ${j.data.suggested} 条，未匹配 ${j.data.unmatched} 条`);
+        reloadAll();
+      } else {
+        message.error(j.message);
+      }
+    } catch (e) {
+      message.error("批量匹配失败: " + (e as Error).message);
+    } finally {
+      setBatchMatching(false);
     }
   };
 
@@ -236,27 +398,22 @@ export default function ReconciliationPage() {
           body: JSON.stringify({ rows }),
         });
       }
-      const j = await res.json();
-      if (j.code === 0) {
-        message.success(`导入完成: 成功 ${j.data.success} 条, 失败 ${j.data.failed} 条`);
-        if (j.data.errors?.length) {
-          Modal.warning({
-            title: "部分行导入失败",
-            content: (
-              <div style={{ maxHeight: 300, overflow: "auto" }}>
-                {j.data.errors.slice(0, 20).map((e: { row: number; message: string }, i: number) => (
-                  <div key={i}>第 {e.row} 行: {e.message}</div>
-                ))}
-              </div>
-            ),
-          });
-        }
-        setImportModalOpen(false);
-        setImportText("");
-        setImportFileList([]);
+      const j = await res.json().catch(() => null);
+      if (res.ok && j?.code === 0) {
+        const result = j.data as ImportBatchResult;
+        setImportResult(result);
         reloadAll();
+        if (result.failed === 0 && result.skipped === 0) {
+          message.success(`成功导入 ${result.success} 条流水`);
+          setImportModalOpen(false);
+          setImportText("");
+          setImportFileList([]);
+          setImportResult(null);
+        } else {
+          message.warning(`新增 ${result.success} 条，跳过重复 ${result.skipped} 条，失败 ${result.failed} 条；未关闭窗口，可修正后直接重试`);
+        }
       } else {
-        message.error(j.message);
+        message.error(j?.message ?? `导入失败（HTTP ${res.status}）`);
       }
     } catch (e) {
       message.error("导入失败: " + (e as Error).message);
@@ -267,7 +424,9 @@ export default function ReconciliationPage() {
 
   const openTxDetail = async (tx: BankTransactionRow) => {
     setSelectedTx(tx);
+    resetManualSelection();
     setDrawerOpen(true);
+    void loadManualPaymentOptions("");
     if (tx.matchStatus === "UNMATCHED") {
       await refreshSelectedTx(tx.id);
     } else {
@@ -348,11 +507,11 @@ export default function ReconciliationPage() {
     },
     {
       title: "操作",
-      width: 180,
+      width: 240,
       search: false,
       fixed: isMobile ? undefined : ("right" as const),
       render: (_: unknown, r: BankTransactionRow) => (
-        <Space size="small">
+        <Space size={4} wrap>
           <Button size="small" icon={<EyeOutlined />} onClick={() => openTxDetail(r)}>
             详情
           </Button>
@@ -361,8 +520,18 @@ export default function ReconciliationPage() {
               匹配
             </Button>
           )}
+          {r.matchStatus === "AUTO_MATCHED" && r.payment && isFinance && (
+            <Button size="small" type="primary" onClick={() => handleConfirmMatch(r.id, r.payment!.id)}>
+              确认
+            </Button>
+          )}
+          {r.matchStatus === "IGNORED" && isFinance && (
+            <Button size="small" onClick={() => confirmUnmatch(r.id, r.matchStatus)}>
+              恢复
+            </Button>
+          )}
           {(r.matchStatus === "AUTO_MATCHED" || r.matchStatus === "CONFIRMED_MATCHED" || r.matchStatus === "MANUAL_MATCHED") && isFinance && (
-            <Button size="small" icon={<CloseOutlined />} onClick={() => handleUnmatch(r.id)}>
+            <Button size="small" icon={<CloseOutlined />} onClick={() => confirmUnmatch(r.id, r.matchStatus)}>
               取消
             </Button>
           )}
@@ -378,12 +547,16 @@ export default function ReconciliationPage() {
         subtitle="银行流水导入、自动匹配、差异处理与对账确认"
         actions={
           <Space wrap>
-            <Button icon={<UploadOutlined />} onClick={() => setImportModalOpen(true)}>
-              导入流水
-            </Button>
-            <Button type="primary" icon={<SyncOutlined />} onClick={handleBatchMatch} disabled={!isFinance}>
-              批量自动匹配
-            </Button>
+            {isFinance && (
+              <Button icon={<UploadOutlined />} onClick={() => setImportModalOpen(true)}>
+                导入流水
+              </Button>
+            )}
+            {isFinance && (
+              <Button type="primary" icon={<SyncOutlined />} onClick={handleBatchMatch} loading={batchMatching}>
+                批量自动匹配
+              </Button>
+            )}
             <Button onClick={() => setDiscrepancyDrawerOpen(true)}>
               差异处理 ({summary?.discrepancyCount ?? 0})
             </Button>
@@ -561,21 +734,70 @@ export default function ReconciliationPage() {
               </div>
             )}
 
+            {isFinance && (selectedTx.matchStatus === "UNMATCHED" || selectedTx.matchStatus === "AUTO_MATCHED") && (
+              <div style={{ marginTop: 16 }}>
+                <h4 style={{ marginBottom: 4 }}>手工指定回款</h4>
+                <div style={{ fontSize: 12, color: "var(--qt-text-muted)", marginBottom: 8 }}>
+                  候选列表中没有目标回款时，可搜索待确认或已确认的回款单进行匹配
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <Select
+                    showSearch
+                    allowClear
+                    value={manualPaymentId}
+                    placeholder="回款单号 / 客户名称 / 银行流水号"
+                    filterOption={false}
+                    onSearch={scheduleManualSearch}
+                    onOpenChange={(open) => {
+                      if (open && manualOptions.length === 0) void loadManualPaymentOptions("");
+                    }}
+                    loading={manualSearching}
+                    options={manualOptions}
+                    onChange={(value) => {
+                      setManualPaymentId(value);
+                      const opt = manualOptions.find((o) => o.value === value);
+                      manualSelectedRef.current = value ? { id: value, label: opt?.label ?? String(value) } : null;
+                    }}
+                    style={{ flex: 1, minWidth: 240 }}
+                  />
+                  <Button type="primary" onClick={() => void handleManualMatch()} disabled={!manualPaymentId} loading={manualMatching}>
+                    手工匹配
+                  </Button>
+                </div>
+              </div>
+            )}
+
             <div style={{ marginTop: 24 }}>
-              <Space>
+              <Space wrap>
                 {selectedTx.matchStatus === "UNMATCHED" && isFinance && (
                   <>
                     <Button type="primary" onClick={() => handleAutoMatch(selectedTx.id)}>
                       自动匹配
                     </Button>
-                    <Button onClick={() => handleIgnore(selectedTx.id)}>
+                    <Button onClick={() => confirmIgnore(selectedTx.id)}>
                       忽略（非回款）
                     </Button>
                   </>
                 )}
-                {(selectedTx.matchStatus === "AUTO_MATCHED" || selectedTx.matchStatus === "MANUAL_MATCHED") && isFinance && (
-                  <Button danger onClick={() => handleUnmatch(selectedTx.id)}>
+                {selectedTx.matchStatus === "AUTO_MATCHED" && isFinance && (
+                  <Button
+                    type="primary"
+                    disabled={!selectedTx.payment}
+                    onClick={() => {
+                      if (selectedTx.payment) void handleConfirmMatch(selectedTx.id, selectedTx.payment.id);
+                    }}
+                  >
+                    确认匹配
+                  </Button>
+                )}
+                {(selectedTx.matchStatus === "AUTO_MATCHED" || selectedTx.matchStatus === "MANUAL_MATCHED" || selectedTx.matchStatus === "CONFIRMED_MATCHED") && isFinance && (
+                  <Button danger onClick={() => confirmUnmatch(selectedTx.id, selectedTx.matchStatus)}>
                     取消匹配
+                  </Button>
+                )}
+                {selectedTx.matchStatus === "IGNORED" && isFinance && (
+                  <Button onClick={() => confirmUnmatch(selectedTx.id, selectedTx.matchStatus)}>
+                    恢复为待匹配
                   </Button>
                 )}
               </Space>
@@ -589,18 +811,29 @@ export default function ReconciliationPage() {
         title="导入银行流水"
         open={importModalOpen}
         onOk={handleImport}
-        onCancel={() => { setImportModalOpen(false); setImportFileList([]); }}
+        onCancel={() => { if (!importing) setImportModalOpen(false); }}
         width={isMobile ? "100%" : 640}
         okText="导入"
         cancelText="取消"
         confirmLoading={importing}
       >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+          <span style={{ fontSize: 12, color: "var(--qt-text-muted)" }}>支持上传文件或直接粘贴表格；部分失败时可修正后直接重试</span>
+          <Button
+            type="link"
+            size="small"
+            disabled={importing}
+            onClick={() => { setImportText(""); setImportFileList([]); setImportResult(null); }}
+          >
+            清空内容
+          </Button>
+        </div>
         <Upload.Dragger
           accept=".xlsx,.csv"
           maxCount={1}
           fileList={importFileList}
           beforeUpload={() => false}
-          onChange={({ fileList }) => setImportFileList(fileList.slice(-1))}
+          onChange={({ fileList }) => { setImportFileList(fileList.slice(-1)); setImportResult(null); }}
         >
           <p className="ant-upload-drag-icon"><InboxOutlined /></p>
           <p className="ant-upload-text">点击或拖拽上传银行导出的流水文件</p>
@@ -612,9 +845,72 @@ export default function ReconciliationPage() {
         <Input.TextArea
           rows={8}
           value={importText}
-          onChange={(e) => setImportText(e.target.value)}
+          onChange={(e) => { setImportText(e.target.value); setImportResult(null); }}
           placeholder={"流水号\t交易日期\t金额\t对方户名\t摘要\n20260820001\t2026-08-20\t50000.00\t杭州某某科技有限公司\t合同款"}
         />
+
+        {importResult && (importResult.failed > 0 || importResult.skipped > 0) && (
+          <div style={{ marginTop: 16 }}>
+            <Alert
+              type={importResult.failed > 0 ? "warning" : "info"}
+              showIcon
+              title={`本次结果：新增 ${importResult.success} 条，跳过重复 ${importResult.skipped} 条，失败 ${importResult.failed} 条`}
+              description={importResult.failed > 0
+                ? "弹窗与输入内容已保留。已成功导入或原本就存在的流水，重新导入时会自动跳过，请修正失败行后再次点击导入。"
+                : "重复流水已自动跳过，无需额外处理；重新导入也不会重复入库。"}
+            />
+            {importResult.errors.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <Space wrap style={{ marginBottom: 8 }}>
+                  <Button
+                    size="small"
+                    icon={<CopyOutlined />}
+                    onClick={async () => {
+                      const text = importResult.errors.map((e) => `第 ${e.row} 行：${e.message}`).join("\n");
+                      const ok = await copyToClipboard(text);
+                      if (ok) message.success("全部失败明细已复制");
+                      else message.warning("自动复制失败，请使用下载按钮导出明细");
+                    }}
+                  >
+                    复制全部失败原因
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<DownloadOutlined />}
+                    onClick={() => downloadCsv(
+                      `对账导入失败明细_${new Date().toISOString().slice(0, 10)}.csv`,
+                      ["Excel行号", "失败原因"],
+                      importResult.errors.map((e) => [e.row, e.message])
+                    )}
+                  >
+                    下载完整明细 CSV
+                  </Button>
+                </Space>
+                <div style={{ maxHeight: 220, overflow: "auto", padding: 8, background: "var(--qt-bg-subtle, #fafafa)", borderRadius: 6, fontSize: 12 }}>
+                  {importResult.errors.slice(0, 100).map((e, i) => (
+                    <div key={`${e.row}-${i}`} style={{ padding: "2px 0" }}>第 {e.row} 行：{e.message}</div>
+                  ))}
+                  {importResult.errors.length > 100 && (
+                    <div style={{ color: "var(--qt-text-muted)", marginTop: 4 }}>
+                      共 {importResult.errors.length} 条失败记录，此处预览前 100 条，完整列表请复制或下载 CSV。
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            {importResult.skippedRows && importResult.skippedRows.length > 0 && (
+              <details style={{ marginTop: 8, fontSize: 12 }}>
+                <summary style={{ cursor: "pointer" }}>查看已跳过的重复记录（{importResult.skipped} 条）</summary>
+                <div style={{ maxHeight: 140, overflow: "auto", marginTop: 4, color: "var(--qt-text-muted)" }}>
+                  {importResult.skippedRows.slice(0, 50).map((s, i) => (
+                    <div key={`${s.row}-${i}`}>第 {s.row} 行：{s.message}</div>
+                  ))}
+                  {importResult.skippedRows.length > 50 && <div>…共 {importResult.skipped} 条</div>}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
       </Modal>
 
       {/* 差异处理 Drawer */}
@@ -637,20 +933,24 @@ function DiscrepancyList({ onResolved }: { onResolved: () => void }) {
   const [resolveTarget, setResolveTarget] = useState<string | null>(null);
   const [resolution, setResolution] = useState("");
   const [resolving, setResolving] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("OPEN");
+  const [severityFilter, setSeverityFilter] = useState<string>();
+  const [page, setPage] = useState(1);
 
   const isFinance = session?.user?.roleCode === "FINANCE" || session?.user?.roleCode === "ADMIN";
 
-  const { data, loading, error, reload } = useListRequest<{
-    id: string;
-    type: string;
-    severity: string;
-    description: string;
-    status: string;
-    expectedAmount?: string;
-    actualAmount?: string;
-    difference?: string;
-    createdAt: string;
-  }>("/api/reconciliation/discrepancies", { pageSize: 50 });
+  const { data, total, loading, error, reload } = useListRequest<DiscrepancyItem>(
+    "/api/reconciliation/discrepancies",
+    {
+      page,
+      pageSize: 20,
+      extra: () => ({
+        ...(statusFilter !== "ALL" ? { status: statusFilter } : {}),
+        ...(severityFilter ? { severity: severityFilter } : {}),
+      }),
+      deps: [statusFilter, severityFilter],
+    }
+  );
 
   const handleResolve = async () => {
     if (!resolveTarget) return;
@@ -676,20 +976,54 @@ function DiscrepancyList({ onResolved }: { onResolved: () => void }) {
       } else {
         message.error(j.message);
       }
+    } catch (e) {
+      message.error("处理失败: " + (e as Error).message);
     } finally {
       setResolving(false);
     }
   };
 
-  if (error) {
-    return <div style={{ color: "var(--qt-text-danger, #ff4d4f)" }}>差异列表加载失败: {error}</div>;
-  }
-
   return (
     <div>
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Select
+          value={statusFilter}
+          style={{ width: 120 }}
+          onChange={(v) => { setStatusFilter(v); setPage(1); }}
+          options={[
+            { value: "OPEN", label: "待处理" },
+            { value: "RESOLVED", label: "已处理" },
+            { value: "ALL", label: "全部状态" },
+          ]}
+        />
+        <Select
+          allowClear
+          placeholder="全部严重度"
+          value={severityFilter}
+          style={{ width: 130 }}
+          onChange={(v) => { setSeverityFilter(v); setPage(1); }}
+          options={[
+            { value: "CRITICAL", label: "严重" },
+            { value: "HIGH", label: "高" },
+            { value: "MEDIUM", label: "中" },
+            { value: "LOW", label: "低" },
+          ]}
+        />
+        <span style={{ fontSize: 12, color: "var(--qt-text-muted)" }}>共 {total} 条</span>
+      </Space>
+      {error && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title={`差异列表加载失败：${error}`}
+          action={<Button size="small" onClick={reload}>重试</Button>}
+        />
+      )}
       <List
         loading={loading}
         dataSource={data}
+        locale={{ emptyText: statusFilter === "OPEN" ? "暂无待处理差异" : "暂无差异记录" }}
         renderItem={(item) => (
           <List.Item
             actions={
@@ -718,6 +1052,13 @@ function DiscrepancyList({ onResolved }: { onResolved: () => void }) {
                       期望: {formatCurrency(item.expectedAmount)} | 实际: {formatCurrency(item.actualAmount)} | 差额: {formatCurrency(item.difference ?? 0)}
                     </div>
                   )}
+                  <Space size={12} wrap style={{ fontSize: 12, marginTop: 4 }}>
+                    {item.paymentId && <Link href={`/payments/${item.paymentId}`}>查看关联回款</Link>}
+                    {item.bankTransactionId && <Link href={`/payments/reconciliation?txId=${item.bankTransactionId}`}>查看银行流水</Link>}
+                  </Space>
+                  {item.status !== "OPEN" && item.resolution && (
+                    <div style={{ fontSize: 12, marginTop: 4 }}>处理说明：{item.resolution}</div>
+                  )}
                   <div style={{ fontSize: 12, color: "#999" }}>{formatDateTime(item.createdAt)}</div>
                 </div>
               }
@@ -725,6 +1066,18 @@ function DiscrepancyList({ onResolved }: { onResolved: () => void }) {
           </List.Item>
         )}
       />
+      {total > 20 && (
+        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
+          <Pagination
+            size="small"
+            current={page}
+            pageSize={20}
+            total={total}
+            onChange={(p) => setPage(p)}
+            showSizeChanger={false}
+          />
+        </div>
+      )}
       <Modal
         title="标记差异已处理"
         open={resolveTarget != null}

@@ -267,14 +267,26 @@ describe("parseBankTransactionRow", () => {
     expect(() =>
       parseBankTransactionRow({ "流水号": "001", "交易日期": "2026-08-20", "金额": "abc" }, 2)
     ).toThrow("金额格式无效");
+    expect(() =>
+      parseBankTransactionRow({ "流水号": "001", "交易日期": "2026-08-20", "金额": "100abc" }, 2)
+    ).toThrow("金额格式无效");
+    expect(() =>
+      parseBankTransactionRow({ "流水号": "001", "交易日期": "2026-08-20", "金额": "100.123" }, 2)
+    ).toThrow("金额格式无效");
   });
 
-  it("金额为负数取绝对值", () => {
-    const result = parseBankTransactionRow(
-      { "流水号": "001", "交易日期": "2026-08-20", "金额": "-5000" },
-      2
-    );
-    expect(result.amount).toBe(5000);
+  it("负数支出拒绝导入，绝不取绝对值冒充回款", () => {
+    expect(() =>
+      parseBankTransactionRow({ "流水号": "001", "交易日期": "2026-08-20", "金额": "-5000" }, 2)
+    ).toThrow(/负数金额.*不属于回款导入/);
+  });
+
+  it("非法日历日期拒绝自动进位，支持带时间的日期文本", () => {
+    expect(() =>
+      parseBankTransactionRow({ "流水号": "001", "交易日期": "2026-02-30", "金额": "100" }, 2)
+    ).toThrow("交易日期无效");
+    const r = parseBankTransactionRow({ "流水号": "001", "交易日期": "2026/08/20 10:30", "金额": "¥1,200.50" }, 2);
+    expect(r.amount).toBe(1200.5);
   });
 });
 
@@ -302,6 +314,10 @@ describe("importBankTransactions", () => {
     const result = await importBankTransactions(buildFinance(), rows);
     expect(result.total).toBe(2);
     expect(result.success).toBe(1); // 只有一条成功
+    expect(result.skipped).toBe(1);
+    expect(result.failed).toBe(0);
+    expect(result.skippedRows).toHaveLength(1);
+    expect(result.skippedRows[0]?.row).toBe(3);
   }));
 
   it("跨批次重复流水静默跳过", guard(async () => {
@@ -309,6 +325,25 @@ describe("importBankTransactions", () => {
     await importBankTransactions(buildFinance(), [row]);
     const result = await importBankTransactions(buildFinance(), [row]);
     expect(result.success).toBe(0); // 已存在，跳过
+    expect(result.skipped).toBe(1);
+    expect(result.failed).toBe(0);
+    expect(result.total).toBe(result.success + result.skipped + result.failed);
+  }));
+
+  it("混合部分失败时计数守恒且保留真实 Excel 行号", guard(async () => {
+    const rows = [
+      { "流水号": `${TAG}-MIX-OK`, "交易日期": "2026-08-20", "金额": "100" },
+      { "流水号": `${TAG}-MIX-NEG`, "交易日期": "2026-08-20", "金额": "-50" },
+      { "流水号": `${TAG}-MIX-OK`, "交易日期": "2026-08-20", "金额": "100" },
+      { "流水号": `${TAG}-MIX-BAD`, "交易日期": "2026-08-20", "金额": "100abc" },
+    ];
+    const result = await importBankTransactions(buildFinance(), rows);
+    expect(result.total).toBe(4);
+    expect(result.success).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(result.failed).toBe(2);
+    expect(result.errors.map((e) => e.row)).toEqual([3, 5]);
+    for (const e of result.errors) expect(e.message).not.toContain("第 3 行");
   }));
 
   it("非财务角色拒绝导入", guard(async () => {

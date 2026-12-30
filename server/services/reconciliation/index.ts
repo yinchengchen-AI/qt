@@ -9,6 +9,7 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION, type Action } from "@/lib/shared/permissions";
 import { Prisma } from "@prisma/client";
 import { audit } from "@/server/audit";
+import { syncAutoPlannedPaymentsForInvoice } from "@/server/services/payment/planned-sync";
 import { emit } from "@/server/events/bus";
 import { listAdminUserIds } from "@/server/events/bus";
 import { flushPendingKicks } from "@/server/notifications/hub";
@@ -34,8 +35,10 @@ export type ImportBatchResult = {
   batchId: string;
   total: number;
   success: number;
+  skipped: number;
   failed: number;
   errors: Array<{ row: number; message: string }>;
+  skippedRows: Array<{ row: number; message: string }>;
 };
 
 export type ReconciliationSummary = {
@@ -69,7 +72,7 @@ function requireFinanceOrAdmin(user: SessionUser): void {
  * 解析银行流水 Excel/CSV 数据
  * 支持标准格式: 交易日期 | 流水号 | 金额 | 对方户名 | 对方账号 | 摘要 | 用途
  */
-export function parseBankTransactionRow(row: Record<string, unknown>, rowIndex: number): {
+export function parseBankTransactionRow(row: Record<string, unknown>, _rowIndex: number): {
   bankRefNo: string;
   transactionDate: Date;
   amount: number;
@@ -94,41 +97,55 @@ export function parseBankTransactionRow(row: Record<string, unknown>, rowIndex: 
   const purpose = get("用途") || get("附言") || get("purpose") || "";
 
   if (!bankRefNo) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `第 ${rowIndex} 行: 流水号不能为空`, 400);
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "流水号不能为空", 400);
   }
   if (!dateStr) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `第 ${rowIndex} 行: 交易日期不能为空`, 400);
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "交易日期不能为空", 400);
   }
   if (!amountStr) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `第 ${rowIndex} 行: 金额不能为空`, 400);
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "金额不能为空", 400);
   }
 
-  // 解析日期: 支持 YYYY-MM-DD, YYYY/MM/DD, YYYYMMDD
+  // 解析日期: 支持 YYYY-MM-DD, YYYY/MM/DD, YYYYMMDD，并校验真实日历日期（拒绝 2026-02-30 自动进位）
   let transactionDate: Date;
-  const cleaned = dateStr.replace(/[/\s]/g, "-");
-  if (/^\d{8}$/.test(cleaned)) {
-    const y = cleaned.slice(0, 4);
-    const m = cleaned.slice(4, 6);
-    const d = cleaned.slice(6, 8);
-    transactionDate = new Date(`${y}-${m}-${d}T00:00:00`);
+  const cleaned = dateStr.replace(/\//g, "-").trim();
+  const compactMatch = /^(\d{4})(\d{2})(\d{2})$/.exec(cleaned);
+  const dashMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[T\s])/.exec(cleaned);
+  const ymd = compactMatch
+    ? { y: Number(compactMatch[1]), m: Number(compactMatch[2]), d: Number(compactMatch[3]) }
+    : dashMatch
+      ? { y: Number(dashMatch[1]), m: Number(dashMatch[2]), d: Number(dashMatch[3]) }
+      : null;
+  if (ymd) {
+    const dayStart = new Date(ymd.y, ymd.m - 1, ymd.d);
+    if (dayStart.getFullYear() !== ymd.y || dayStart.getMonth() !== ymd.m - 1 || dayStart.getDate() !== ymd.d) {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `交易日期无效 "${dateStr}"`, 400);
+    }
+    transactionDate = compactMatch || cleaned.length <= 10 ? dayStart : new Date(cleaned);
   } else {
     transactionDate = new Date(cleaned);
   }
-  if (isNaN(transactionDate.getTime())) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `第 ${rowIndex} 行: 交易日期格式无效 "${dateStr}"`, 400);
+  if (Number.isNaN(transactionDate.getTime())) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `交易日期格式无效 "${dateStr}"`, 400);
   }
 
-  // 解析金额: 去除逗号、¥ 符号
+  // 解析金额: 去除千分位与货币符号；支出/退款（负数）绝不取绝对值冒充回款
   const amountClean = amountStr.replace(/[,¥￥\s]/g, "");
-  const amount = parseFloat(amountClean);
-  if (isNaN(amount) || amount === 0) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `第 ${rowIndex} 行: 金额格式无效 "${amountStr}"`, 400);
+  if (/^-/.test(amountClean)) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `负数金额 "${amountStr}" 属于支出/退款，不属于回款导入`, 400);
+  }
+  if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(amountClean)) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额格式无效 "${amountStr}"（须为最多 2 位小数的正数）`, 400);
+  }
+  const amount = Number(amountClean);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额必须大于 0 "${amountStr}"`, 400);
   }
 
   return {
     bankRefNo,
     transactionDate,
-    amount: Math.abs(amount), // 回款只取正数
+    amount,
     counterpartyName: counterpartyName || undefined,
     counterpartyAccount: counterpartyAccount || undefined,
     counterpartyBank: counterpartyBank || undefined,
@@ -219,9 +236,16 @@ export async function importBankTransactions(
 ): Promise<ImportBatchResult> {
   requireReconciliationPermission(user, ACTION.CREATE);
   requireFinanceOrAdmin(user);
+  if (rows.length === 0) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "至少导入一行数据", 400);
+  }
+  if (rows.length > MAX_IMPORT_ROWS) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `单次最多导入 ${MAX_IMPORT_ROWS} 行`, 400);
+  }
 
   const batchId = `BATCH-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const errors: Array<{ row: number; message: string }> = [];
+  const skippedRows: Array<{ row: number; message: string }> = [];
   let success = 0;
 
   // 先解析所有行，收集错误
@@ -236,17 +260,23 @@ export async function importBankTransactions(
     }
   }
 
-  // 去重: 同批次内 (bankRefNo, transactionDate, amount) 重复的行只保留第一条
-  const seen = new Set<string>();
-  const uniqueRows = parsedRows.filter(({ data }) => {
+  // 去重: 同批次内 (bankRefNo, transactionDate, amount) 重复的行只保留第一条，其余明确记为跳过并保留行号
+  const uniqueRows: typeof parsedRows = [];
+  const firstSeenRow = new Map<string, number>();
+  for (const item of parsedRows) {
+    const { rowIndex, data } = item;
     const key = `${data.bankRefNo}|${data.transactionDate.toISOString()}|${data.amount}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    const firstRow = firstSeenRow.get(key);
+    if (firstRow !== undefined) {
+      skippedRows.push({ row: rowIndex, message: `与第 ${firstRow} 行流水号、日期、金额重复，已跳过` });
+      continue;
+    }
+    firstSeenRow.set(key, rowIndex);
+    uniqueRows.push(item);
+  }
 
-  // 批量插入（跳过已存在的）
-  for (const { data } of uniqueRows) {
+  // 批量插入（已存在的记为跳过；真实插入异常计入失败并保留原始 Excel 行号）
+  for (const { rowIndex, data } of uniqueRows) {
     try {
       await prisma.bankTransaction.create({
         data: {
@@ -257,20 +287,26 @@ export async function importBankTransactions(
       });
       success++;
     } catch (e) {
-      // P2002 唯一约束冲突 = 已存在，静默跳过
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        skippedRows.push({ row: rowIndex, message: "相同流水号、交易日期、金额的流水已存在，已跳过" });
         continue;
       }
-      errors.push({ row: 0, message: `插入失败: ${e instanceof Error ? e.message : "未知错误"}` });
+      errors.push({ row: rowIndex, message: `插入失败: ${e instanceof Error ? e.message : "未知错误"}` });
     }
   }
+
+  // 按原始 Excel 行号排序，方便对照源表逐行核对
+  errors.sort((a, b) => a.row - b.row);
+  skippedRows.sort((a, b) => a.row - b.row);
 
   return {
     batchId,
     total: rows.length,
     success,
-    failed: rows.length - success,
+    skipped: skippedRows.length,
+    failed: errors.length,
     errors,
+    skippedRows,
   };
 }
 
@@ -759,6 +795,9 @@ async function writebackPaymentOnMatch(
       ...(wasPlanned ? { receivedAt: transaction.transactionDate } : {}),
     },
   });
+  if (wasPlanned && payment.invoiceId) {
+    await syncAutoPlannedPaymentsForInvoice(tx, payment.invoiceId, user.id);
+  }
 
   // 审计
   await audit(tx, {

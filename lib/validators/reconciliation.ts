@@ -5,7 +5,7 @@ import { z } from "zod";
 // =====================================================
 
 export const bankTransactionImportSchema = z.object({
-  rows: z.array(z.record(z.string(), z.unknown())).min(1, "至少导入一行数据"),
+  rows: z.array(z.record(z.string(), z.unknown())).min(1, "至少导入一行数据").max(5000, "单次最多导入 5000 行"),
 });
 
 export type BankTransactionImportInput = z.infer<typeof bankTransactionImportSchema>;
@@ -34,6 +34,10 @@ export type BankTransactionListQuery = z.infer<typeof bankTransactionListQuerySc
 export const matchActionSchema = z.object({
   action: z.enum(["auto-match", "confirm-match", "manual-match", "unmatch", "ignore"]),
   paymentId: z.string().optional(),
+}).superRefine((value, ctx) => {
+  if ((value.action === "confirm-match" || value.action === "manual-match") && !value.paymentId) {
+    ctx.addIssue({ code: "custom", path: ["paymentId"], message: "请选择要匹配的回款记录" });
+  }
 });
 
 export type MatchActionInput = z.infer<typeof matchActionSchema>;
