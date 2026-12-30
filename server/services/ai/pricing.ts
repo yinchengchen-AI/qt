@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { getConfig } from "@/server/services/system/config";
 
 // DeepSeek 官方 Models & Pricing (核对日期 2026-12-28):
 // https://api-docs.deepseek.com/quick_start/pricing/
@@ -18,7 +19,16 @@ export function estimateTokenCostUsd(
   model = "deepseek-flash",
   promptCacheHitTokens = 0
 ): number {
-  const price = PEAK_PRICE_USD_PER_1M[model] ?? DEFAULT_MODEL_PRICE;
+  const overrides = getConfig<Record<string, { cacheHit: string; cacheMiss: string; completion: string }> | undefined>(
+    "ai.modelPricesUsdPer1M"
+  ) ?? {};
+  const base = PEAK_PRICE_USD_PER_1M[model] ?? DEFAULT_MODEL_PRICE;
+  const overrideForModel = overrides[model];
+  const price = {
+    cacheHit: overrideForModel?.cacheHit ?? base.cacheHit,
+    cacheMiss: overrideForModel?.cacheMiss ?? base.cacheMiss,
+    completion: overrideForModel?.completion ?? base.completion
+  };
   const prompt = Math.max(0, promptTokens);
   const hit = Math.min(prompt, Math.max(0, promptCacheHitTokens));
   const miss = prompt - hit;
@@ -31,5 +41,6 @@ export function estimateTokenCostUsd(
 }
 
 export function estimateOcrCostUsd(pageCount: number): number {
-  return new Prisma.Decimal(Math.max(0, pageCount)).mul(OCR_USD_PER_PAGE).toDecimalPlaces(6).toNumber();
+  const ocrPrice = getConfig<string | undefined>("ai.ocrPriceUsdPerPage") || OCR_USD_PER_PAGE;
+  return new Prisma.Decimal(Math.max(0, pageCount)).mul(ocrPrice).toDecimalPlaces(6).toNumber();
 }

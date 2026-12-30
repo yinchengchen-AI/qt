@@ -1,3 +1,5 @@
+import { getConfig } from "@/server/services/system/config";
+
 export type AiProfileName = "EXTRACT" | "REVIEW" | "REPORT" | "SEARCH";
 export type ReasoningEffort = "low" | "high" | "max";
 
@@ -62,11 +64,12 @@ function flagEnabled(raw: string | undefined): boolean {
 }
 
 export function isAiOutboundEnabled(feature: string): boolean {
-  if (!flagEnabled(process.env.DEEPSEEK_ENABLED)) return false;
+  if (!(getConfig<boolean>("ai.enabled") ?? true)) return false;
   if (feature === "BUSINESS_REPORT") return flagEnabled(process.env.DEEPSEEK_BUSINESS_REPORT_ENABLED);
-  if (feature === "CONTRACT_OCR" || feature === "CONTRACT_EXTRACT" || feature === "CONTRACT_PREFILL") {
-    return flagEnabled(process.env.DEEPSEEK_PREFILL_ENABLED) || flagEnabled(process.env.DEEPSEEK_REVIEW_ENABLED);
-  }
-  if (feature === "CONTRACT_REVIEW") return flagEnabled(process.env.DEEPSEEK_REVIEW_ENABLED);
+  const prefillOn = getConfig<boolean>("ai.prefillEnabled") ?? true;
+  const reviewOn = getConfig<boolean>("ai.reviewEnabled") ?? true;
+  if (feature === "CONTRACT_PREFILL") return prefillOn;
+  if (feature === "CONTRACT_REVIEW") return reviewOn;
+  if (feature === "CONTRACT_OCR" || feature === "CONTRACT_EXTRACT") return prefillOn || reviewOn;
   return true;
 }

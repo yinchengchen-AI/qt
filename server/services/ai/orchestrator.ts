@@ -4,6 +4,7 @@ import type { RoleCode } from "@/lib/types/enums";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
 import { prisma } from "@/server/db/prisma";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import { ACTION, RESOURCE, setRuntimePermissions, type Action, type Permission, type Resource } from "@/lib/shared/permissions";
 import { hasPermission } from "@/lib/shared/permissions";
 import { canEditContract } from "@/server/services/contract/policy";
@@ -24,17 +25,31 @@ export type AiCapabilities = {
 function flagOn(raw: string | undefined): boolean {
   return raw !== "false";
 }
-export function buildCapabilities(): AiCapabilities {
-  const globalOn = flagOn(process.env.DEEPSEEK_ENABLED);
+export function buildCapabilitiesFromValues(input: {
+  globalOn: boolean;
+  prefillOn: boolean;
+  reviewOn: boolean;
+  prefillLimit: number;
+  reviewLimit: number;
+}): AiCapabilities {
   return {
-    configured: Boolean(process.env.DEEPSEEK_API_KEY && globalOn),
+    configured: Boolean(process.env.DEEPSEEK_API_KEY && input.globalOn),
     enabled: {
-      prefill: flagOn(process.env.DEEPSEEK_PREFILL_ENABLED),
-      review: flagOn(process.env.DEEPSEEK_REVIEW_ENABLED),
+      prefill: input.prefillOn,
+      review: input.reviewOn,
       businessReport: flagOn(process.env.DEEPSEEK_BUSINESS_REPORT_ENABLED)
     },
-    limits: { prefillPerHour: PREFILL_HOURLY_LIMIT, reviewPerHour: REVIEW_HOURLY_LIMIT }
+    limits: { prefillPerHour: input.prefillLimit, reviewPerHour: input.reviewLimit }
   };
+}
+export function buildCapabilities(): AiCapabilities {
+  return buildCapabilitiesFromValues({
+    globalOn: getConfig<boolean>("ai.enabled") ?? true,
+    prefillOn: getConfig<boolean>("ai.prefillEnabled") ?? true,
+    reviewOn: getConfig<boolean>("ai.reviewEnabled") ?? true,
+    prefillLimit: getConfig<number>("ai.prefillHourlyLimit") ?? PREFILL_HOURLY_LIMIT,
+    reviewLimit: getConfig<number>("ai.reviewHourlyLimit") ?? REVIEW_HOURLY_LIMIT
+  });
 }
 export function assertScenarioEnabled(kind: "PREFILL" | "REVIEW"): void {
   const cap = buildCapabilities();
@@ -78,6 +93,7 @@ async function refreshHttpRolePermissions(user: SessionUser): Promise<SessionUse
 }
 
 const executeScenarioTask: AiTaskHandler = async (task: AiTask) => {
+  await ensureConfigFresh();
   const user = await loadActiveDbSessionUser(task.requestedById);
   if (task.kind === "CONTRACT_PREFILL") {
     assertScenarioEnabled("PREFILL");
@@ -104,6 +120,7 @@ export function kickScenarioWorker(): void {
   kickAiWorker();
 }
 export async function runScheduledAiWorker(): Promise<{ job: string; created: number; scanned: number; durationMs: number }> {
+  await ensureConfigFresh();
   ensureAiTaskHandlerRegistered();
   const t0 = Date.now();
   const r = await drainAiTasks({ budgetMs: 120_000, maxConcurrent: 4 });
@@ -114,6 +131,7 @@ export async function enqueuePrefillTask(
   user: SessionUser,
   input: PrefillTargetInput & { force?: boolean; reextract?: boolean }
 ): Promise<{ taskId: string; status: string; reused: boolean }> {
+  await ensureConfigFresh();
   assertScenarioEnabled("PREFILL");
   const fresh = await refreshHttpRolePermissions(user);
   const target = await validatePrefillTarget(fresh, input);
@@ -131,7 +149,7 @@ export async function enqueuePrefillTask(
     attachmentId: input.attachmentId,
     mode: input.mode,
     options: { sha256: meta.sha256, contractId: input.contractId ?? null, forceOcr: input.reextract === true, forceExtract: input.reextract === true },
-    hourlyLimit: PREFILL_HOURLY_LIMIT,
+    hourlyLimit: getConfig<number>("ai.prefillHourlyLimit") ?? PREFILL_HOURLY_LIMIT,
     force: effectiveForce,
     reuseCompleted: !effectiveForce
   });
@@ -144,6 +162,7 @@ export async function enqueueReviewTask(
   contractId: string,
   input: { attachmentId: string; focus?: string; force?: boolean; reextract?: boolean }
 ): Promise<{ taskId: string; status: string; reused: boolean }> {
+  await ensureConfigFresh();
   assertScenarioEnabled("REVIEW");
   const fresh = await refreshHttpRolePermissions(user);
   await loadReviewTarget(fresh, contractId);
@@ -163,7 +182,7 @@ export async function enqueueReviewTask(
     entityId: contractId,
     attachmentId: input.attachmentId,
     options: { focus, sha256: fp.sha256, forceOcr: input.reextract === true, forceExtract: input.reextract === true },
-    hourlyLimit: REVIEW_HOURLY_LIMIT,
+    hourlyLimit: getConfig<number>("ai.reviewHourlyLimit") ?? REVIEW_HOURLY_LIMIT,
     force: effectiveForce,
     reuseCompleted: !effectiveForce
   });
@@ -239,6 +258,7 @@ export async function getContractReviewPageState(
   contractId: string,
   requestedAttachmentId?: string
 ): Promise<ReviewPageState> {
+  await ensureConfigFresh();
   const fresh = await refreshHttpRolePermissions(sessionUser);
   const contract = await loadReviewTarget(fresh, contractId);
   const options = await listReviewAttachments(contractId);
