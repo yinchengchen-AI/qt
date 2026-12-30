@@ -87,6 +87,9 @@ export default function CustomerDetailPage() {
         permission.resource === 'CUSTOMER' &&
         (permission.actions as string[]).includes('DELETE'),
     );
+  const canCreateContract = sessionPerms.some(
+    (permission) => permission.resource === "CONTRACT" && (permission.actions as string[]).includes("CREATE")
+  );
   const roleCode = (session?.user as { roleCode?: string } | undefined)?.roleCode;
   const isRowRestrictedRole = roleCode === 'SALES' || roleCode === 'EXPERT';
   const canShowDeleteCustomer =
@@ -228,10 +231,15 @@ export default function CustomerDetailPage() {
       <PageHeader
         back={goBack}
         title={`${data.name}（${data.code}）`}
-        subtitle="客户 360 度视图：概览 / 基本信息 / 合同 / 项目 / 开票 / 回款"
+        subtitle="客户 360 度视图：概览 / 基本信息 / 合同 / 开票 / 回款"
         actions={
           <Space wrap>
             <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/customers/${id}/pdf`)}>导出 PDF</Button>
+            {canCreateContract && (
+              <Button key="new-contract" onClick={() => router.push(`/contracts/new?customerId=${id}`)}>
+                新建合同
+              </Button>
+            )}
             {(isAdmin || data.ownerUserId === me) && (
               <Button key="edit" type="primary" onClick={() => router.push(`/customers/${id}/edit`)}>
                 编辑

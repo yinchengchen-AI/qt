@@ -60,7 +60,7 @@ export default function EditCustomerPage() {
         });
         const j = await res.json();
         if (j.code !== 0) {
-          return { ok: false, message: j.message };
+          return { ok: false, message: j.message, errorCode: j.errorCode, details: j.details };
         }
         router.push(`/customers/${id}`);
         return { ok: true };

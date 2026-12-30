@@ -4,8 +4,7 @@ import { Button, App as AntdApp } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
-import useSWR from "swr";
+import React, { useEffect, useRef } from "react";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { DateCell } from "@/components/ui/table-cells";
@@ -16,6 +15,8 @@ import { useRegionOptions } from "@/lib/client/use-region-options";
 import { formatRegion, splitRegionPath } from "@/lib/shared/region";
 import { downloadExcel } from "@/lib/client/excel-client";
 import { useResponsive } from "@/lib/client/use-breakpoint";
+import { RemoteEntitySelect } from "@/components/form/remote-entity-select";
+import { useKeywordUrlSync } from "@/lib/client/use-keyword-url-sync";
 
 type Customer = {
   id: string;
@@ -44,22 +45,6 @@ export default function CustomersPage() {
   const customerScaleDict = useDict("CUSTOMER_SCALE");
   const industryDict = useDict("CUSTOMER_INDUSTRY");
   const industryLabelMap = useDictLabelMap("CUSTOMER_INDUSTRY");
-  // 负责人筛选: 拉一次全员 (pageSize=100 够用), 失败时回落到空 options, 控件仍可下拉但没有可选项
-  const usersFetcher = useCallback(async (url: string) => {
-    const res = await fetch(url, { credentials: "include" });
-    const j = await res.json();
-    if (j.code !== 0) throw new Error(j.message);
-    return (j.data?.list ?? []) as Array<{ id: string; name: string }>;
-  }, []);
-  const { data: ownerOptions = [] } = useSWR<Array<{ id: string; name: string }>>(
-    "/api/users?pageSize=100",
-    usersFetcher,
-    { revalidateOnFocus: false, dedupingInterval: 60_000 }
-  );
-  const ownerEnum = useMemo(
-    () => Object.fromEntries(ownerOptions.map((u) => [u.id, { text: u.name }])),
-    [ownerOptions]
-  );
   // 地区级联 options 走共享 hook (含"未知"节点, 见 lib/shared/region.ts); 失败/加载中时 regionOptions 为空
   // 控件不显示 (而不是只显示一个空的 cascader), 等数据回来再渲染. dedupe 60s.
   const { regionOptions, regionError } = useRegionOptions();
@@ -72,6 +57,7 @@ export default function CustomersPage() {
   const search = useSearchParams();
   // 全局搜索"查看全部"深链: ?keyword= 预填关键词表单
   const initialKeyword = search.get("keyword") ?? undefined;
+  useKeywordUrlSync(initialKeyword, formRef);
   // 从其它页面下钻过来 (e.g. /statistics/by-region) 时, 把 ?district=&town= 预填到地区级联并触发查询。
   // 双轨: (a) 写到 form 让 cascader UI 回显; (b) 存到 regionOverrideRef 供 request 回调兜底,避免 cascader
   // value 与 form state 同步时序问题导致首次查询拿不到 region 过滤条件(此前依赖 formRef.setFieldsValue
@@ -259,9 +245,7 @@ export default function CustomersPage() {
             title: "负责人",
             dataIndex: "ownerUserId",
             hideInTable: true,
-            valueType: "select",
-            valueEnum: ownerEnum,
-            fieldProps: { placeholder: "全部", allowClear: true, showSearch: true }
+            formItemRender: () => <RemoteEntitySelect entity="user" placeholder="全部负责人" />
           },
           {
             // 创建时间范围: valueType=dateRange 返回 [start, end], request 回调里拆成 createdAtFrom/To

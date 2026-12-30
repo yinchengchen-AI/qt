@@ -23,6 +23,7 @@ type Props = {
    * 客户管理只用浙江省时, 传 ZHEJIANG_DIVISIONS 即可限制选项.
    */
   options?: DivisionNode[];
+  showSearch?: boolean;
 };
 
 export function LocationCascader({
@@ -30,7 +31,8 @@ export function LocationCascader({
   onChange,
   placeholder = "选择省 / 市 / 区 / 镇街",
   size = "large",
-  options = DIVISIONS
+  options = DIVISIONS,
+  showSearch = false
 }: Props) {
   // 透传 antd Cascader 的 onChange, 把 value 路径 / labels / selectedOptions 三件套都交给父组件.
   // 受控用法 (如客户编辑页) 必须拿第一参数 setCascadeValue, 不然 Cascader 内部显示会被 value prop 拉回到预填值.
@@ -38,12 +40,15 @@ export function LocationCascader({
     <Cascader<DivisionNode>
       value={value}
       onChange={(newValue, selectedOptions) => {
-        if (!onChange || !selectedOptions) return;
-        const opts = selectedOptions as DivisionNode[];
+        if (!onChange) return;
+        // antd Cascader 单选清空时底层传 onChange(undefined, undefined)，必须归一为 [] 回传，否则会吞掉清空操作
+        const values = Array.isArray(newValue) ? (newValue as string[]) : [];
+        const opts = Array.isArray(selectedOptions) ? (selectedOptions as DivisionNode[]) : [];
         const labels = opts.map((o) => o.label);
-        onChange(newValue as string[], labels, opts);
+        onChange(values, labels, opts);
       }}
       options={options}
+      showSearch={showSearch}
       placeholder={placeholder}
       size={size}
       style={{ width: "100%" }}

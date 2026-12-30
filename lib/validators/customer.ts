@@ -5,11 +5,14 @@ import { isValidCreditCode } from "@/lib/customer/credit-code";
 export const customerCreateSchema = z.object({
   name: z.string().min(2, "客户名称至少 2 个字符").max(100),
   shortName: z.string().max(50).optional(),
-  unifiedSocialCreditCode: z
-    .string()
-    .optional()
-    .or(z.literal(""))
-    .refine((v) => !v || isValidCreditCode(v), { message: "统一社会信用代码格式错误" }),
+  unifiedSocialCreditCode: z.preprocess(
+    (v) => (typeof v === "string" ? v.trim().toUpperCase() : v),
+    z
+      .string()
+      .max(18, "统一社会信用代码不超过 18 位")
+      .refine((v) => !v || isValidCreditCode(v), { message: "统一社会信用代码格式错误" })
+      .optional()
+  ),
   customerType: z.enum(CUSTOMER_TYPE),
   industry: z.string().max(50).optional(),
   scale: z.enum(CUSTOMER_SCALE).optional(),

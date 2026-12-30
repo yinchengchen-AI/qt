@@ -128,67 +128,36 @@ describe("渲染 4 处全部拼接 district (省 / 市 / 区)", () => {
   });
 });
 
-describe("表单 4 级: onChange 写 district, 编辑预填走 4 级", () => {
-  // 新建/编辑页已抽成 CustomerForm 组件, 表单行为集中在组件内
+describe("表单 4 级: 单 region 可见字段 + 提交拆分 4 级 + 门牌保护", () => {
   const formSrc = () => read("app/(app)/customers/_components/customer-form.tsx");
 
-  it("CustomerForm onChange 写 district / town, 并把级联名 join 到 address 自动填充", () => {
+  it("用单个可见 Form.Item(name=region) 管校验与显示，不再用隐藏 province/city 导致错误不可见", () => {
     const src = formSrc();
-    expect(src).toMatch(/district:\s*labels\[2\]\s*\|\|\s*""/);
-    expect(src).toMatch(/town:\s*labels\[3\]\s*\|\|\s*""/);
-    // address 自动填充级联名 (用户可继续追加门牌号 / 楼层)
-    expect(src).toMatch(/address:\s*labels\.filter\(Boolean\)\.join\(""\)/);
+    expect(src).toMatch(/<Form\.Item\s+name="region"\s+label="所在地"/);
+    expect(src).not.toMatch(/<Form\.Item\s+name="province"\s+rules=[\s\S]*?noStyle>/);
+    expect(src).not.toMatch(/<Form\.Item\s+name="city"\s+rules=[\s\S]*?noStyle>/);
+    expect(src).toMatch(/mergeRegionIntoAddress\(currentAddress,\s*prevRegionLabelsRef\.current,\s*labels\)/);
   });
 
-  it("CustomerForm 用 ZHEJIANG_DIVISIONS 限制级联选项到浙江省", () => {
+  it("提交时拆回 province/city/district/town，保留 district/town 后端契约", () => {
     const src = formSrc();
-    expect(src).toMatch(/import\s*\{[^}]*ZHEJIANG_DIVISIONS[^}]*\}\s*from\s*"@\/lib\/shared\/china-divisions"/);
-    expect(src).toMatch(/<LocationCascader[\s\S]*?options=\{ZHEJIANG_DIVISIONS\}/);
+    expect(src).toMatch(/district:\s*labels\[2\]\s*\|\|\s*undefined/);
+    expect(src).toMatch(/town:\s*labels\[3\]\s*\|\|\s*undefined/);
   });
 
-  it("CustomerForm onChange 把 value 路径 setCascadeValue, 同步 Cascader 受控显示", () => {
+  it("CustomerForm 用 ZHEJIANG_DIVISIONS 限制级联选项到浙江省并支持搜索", () => {
     const src = formSrc();
-    // 受控用法的 onChange 必须回写 cascadeValue, 不然 React 重渲染时 Cascader 选中显示
-    // 会被 value prop 拉回初始 codes, 表现为"选完不显示"
-    expect(src).toMatch(/onChange=\{handleCascadeChange\}/);
-    const handler = src.match(
-      /const handleCascadeChange = \(value: string\[\], labels: string\[\]\) => \{[\s\S]*?\};/
-    );
-    expect(handler, "应能定位 handleCascadeChange 函数").toBeTruthy();
-    expect(handler![0]).toMatch(/setCascadeValue\(value\)/);
-  });
-
-  it("CustomerForm useEffect 从浙江子树预填, 并走 4 级 (province/city/district/town)", () => {
-    const src = formSrc();
-    const effect = src.match(
-      /useEffect\(\(\)\s*=>\s*\{[\s\S]*?for\s*\(\s*const\s+label\s+of\s+\[initialValues\.[^\]]+\][\s\S]*?setCascadeValue\(codes\);\s*\},?\s*\[initialValues\]\);/
-    );
-    expect(effect, "应能定位 4 级预填 useEffect").toBeTruthy();
-    expect(effect![0]).toMatch(/ZHEJIANG_DIVISIONS/);
-    expect(effect![0]).toMatch(/initialValues\.district/);
-    expect(effect![0]).toMatch(/initialValues\.town/);
-  });
-
-  it("CustomerForm 有 district / town 的 hidden Form.Item", () => {
-    const src = formSrc();
-    expect(src).toMatch(/<Form\.Item\s+name="district"\s+noStyle>/);
-    expect(src).toMatch(/<Form\.Item\s+name="town"\s+noStyle>/);
-    // 收集所有 ProFormText 闭标签块, 断言没有 name="town" 的可见控件
-    const proFormTexts = src.match(/<ProFormText[\s\S]*?\/>/g) ?? [];
-    expect(
-      proFormTexts.some((b) => /name="town"/.test(b)),
-      "CustomerForm ProFormText 中不应有 name=\"town\" 的可见控件"
-    ).toBe(false);
+    expect(src).toMatch(/ZHEJIANG_DIVISIONS/);
+    expect(src).toMatch(/<LocationCascader\s+options=\{ZHEJIANG_DIVISIONS\}\s+showSearch/);
   });
 
   it("CustomerForm 把所在地 cascader + 详细地址 同行排版 (FormGrid columns=2)", () => {
     const src = formSrc();
-    // 截取 "位置与联系" section 内的 FormGrid, 找同时含 LocationCascader 和 name="address" 的那一格
-    const sec = src.match(/<FormSection title="\u4f4d\u7f6e\u4e0e\u8054\u7cfb"[\s\S]*?(?=<FormSection[\s>]|SubmitBar|\n\s*<\/FormCard)/);
-    expect(sec, "应能定位位置与联系 section").toBeTruthy();
+    const sec = src.match(/<FormSection title="位置与联系"[\s\S]*?(?=<FormSection[\s>]|SubmitBar|\n\s*<\/FormCard)/);
+    expect(sec).toBeTruthy();
     const grids = sec![0].match(/<FormGrid columns=\{2\}>[\s\S]*?<\/FormGrid>/g) ?? [];
     const locationGrid = grids.find((g) => /<LocationCascader/.test(g) && /name="address"/.test(g));
-    expect(locationGrid, "位置 section 内应有一个 FormGrid 同时装下 cascader 和 详细地址").toBeTruthy();
+    expect(locationGrid).toBeTruthy();
   });
 
   it("编辑页把 initialValues 透传给 CustomerForm", () => {
@@ -224,6 +193,9 @@ describe("ZHEJIANG_DIVISIONS / LocationCascader.options 浙江省限制", () => 
     const src = read("components/form/LocationCascader.tsx");
     // 透传: 内部 Cascader.onChange 触发时, 必须把 antd 给的 newValue 作为 onChange 第一参数
     expect(src).toMatch(/onChange\?\s*:\s*\(?\s*value:\s*string\[\][\s\S]*?labels:[\s\S]*?selectedOptions/);
-    expect(src).toMatch(/onChange=\{\(newValue,[\s\S]*?onChange\(newValue as string\[\][\s\S]*?labels/);
+    expect(src).toMatch(/onChange=\{\(newValue,[\s\S]*?onChange\(values, labels, opts\)/);
+    // antd 单选清空传 (undefined, undefined)，必须归一为 [] 而不是因 selectedOptions 为空提前 return
+    expect(src).toMatch(/Array\.isArray\(newValue\)/);
+    expect(src).not.toMatch(/!selectedOptions\)\s*return/);
   });
 });

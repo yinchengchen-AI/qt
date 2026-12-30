@@ -66,7 +66,8 @@ export async function listCustomers(
             { name: { contains: keyword, mode: "insensitive" } },
             { shortName: { contains: keyword, mode: "insensitive" } },
             { code: { contains: keyword, mode: "insensitive" } },
-            { contactPhone: { contains: keyword, mode: "insensitive" } }
+            { contactPhone: { contains: keyword, mode: "insensitive" } },
+            { unifiedSocialCreditCode: { contains: keyword, mode: "insensitive" } }
           ]
         }
       : {})

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 
 import {
   ProForm,
@@ -8,15 +8,17 @@ import {
   ProFormSelect,
   ProFormTextArea
 } from "@ant-design/pro-components";
-import { App as AntdApp, Form, Input } from "antd";
+import { App as AntdApp, Form } from "antd";
 import { useDict, useDictLabelMap } from "@/lib/client/dict-client";
 import { withInactiveCurrentOption } from "@/lib/shared/dict-options";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar } from "@/components/form";
 import { LocationCascader } from "@/components/form/LocationCascader";
-import { ZHEJIANG_DIVISIONS, type DivisionNode } from "@/lib/shared/china-divisions";
+import { ZHEJIANG_DIVISIONS } from "@/lib/shared/china-divisions";
 import { isValidCreditCode } from "@/lib/customer/credit-code";
+import { applyApiFormError } from "@/lib/client/form-error";
+import { codesForDivisionLabels, labelsForDivisionCodes, mergeRegionIntoAddress } from "@/lib/customer/region-form";
 
 export type CustomerFormValues = {
   name?: string;
@@ -46,7 +48,12 @@ type Props = {
   back: () => void;
   /** 编辑页传当前客户数据, 用于状态机下拉预填 / 高亮 */
   initialValues?: CustomerFormValues & { code?: string };
-  onSubmit: (values: CustomerFormValues) => Promise<{ ok: boolean; message?: string }>;
+  onSubmit: (values: CustomerFormValues) => Promise<{
+    ok: boolean;
+    message?: string;
+    errorCode?: unknown;
+    details?: unknown;
+  }>;
   children?: React.ReactNode;
 };
 
@@ -55,7 +62,14 @@ export function CustomerForm(props: Props) {
   const { message } = AntdApp.useApp();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const formRef = useRef<any>(null);
-  const [cascadeValue, setCascadeValue] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const initialRegionCodes = codesForDivisionLabels(
+    [initialValues?.province, initialValues?.city, initialValues?.district, initialValues?.town],
+    ZHEJIANG_DIVISIONS
+  );
+  const prevRegionLabelsRef = useRef<string[]>(
+    labelsForDivisionCodes(ZHEJIANG_DIVISIONS, initialRegionCodes) ?? []
+  );
   const customerType = useDict("CUSTOMER_TYPE");
   const industryDict = useDict("CUSTOMER_INDUSTRY");
   const sourceDict = useDict("CUSTOMER_SOURCE");
@@ -63,52 +77,53 @@ export function CustomerForm(props: Props) {
   const industryLabelMap = useDictLabelMap("CUSTOMER_INDUSTRY");
   const sourceLabelMap = useDictLabelMap("CUSTOMER_SOURCE");
 
-useEffect(() => {
-    if (!initialValues) return;
-    const codes: string[] = [];
-    let current: DivisionNode[] | undefined = ZHEJIANG_DIVISIONS;
-    for (const label of [initialValues.province, initialValues.city, initialValues.district, initialValues.town]) {
-      if (!label) break;
-      const node: DivisionNode | undefined = current?.find((n) => n.label === label);
-      if (!node) break;
-      codes.push(node.value);
-      current = node.children;
-      if (!current) break;
-    }
-    setCascadeValue(codes);
-  }, [initialValues]);
-
-const handleCascadeChange = (value: string[], labels: string[]) => {
-    setCascadeValue(value);
-    formRef.current?.setFieldsValue({
-      province: labels[0] || "",
-      city: labels[1] || "",
-      district: labels[2] || "",
-      town: labels[3] || "",
-      address: labels.filter(Boolean).join("")
-    });
-  };
-
   return (
     <Page compact>
       <PageHeader back={back} title={title} subtitle={subtitle} />
       {children}
       {!children && (
-      <ProForm<CustomerFormValues>
+      <ProForm<CustomerFormValues & { region?: string[] }>
         formRef={formRef}
         layout="vertical"
         submitter={false}
-        initialValues={initialValues}
+        initialValues={initialValues ? { ...initialValues, region: initialRegionCodes } : { region: [] }}
+        onValuesChange={(changed) => {
+          if (!changed || typeof changed !== "object" || !("region" in changed)) return;
+          const codes = Array.isArray(changed.region) ? (changed.region as string[]) : [];
+          const labels = labelsForDivisionCodes(ZHEJIANG_DIVISIONS, codes) ?? [];
+          const currentAddress = formRef.current?.getFieldValue?.("address") as string | undefined;
+          const nextAddress = mergeRegionIntoAddress(currentAddress, prevRegionLabelsRef.current, labels);
+          prevRegionLabelsRef.current = labels;
+          formRef.current?.setFieldValue?.("address", nextAddress);
+        }}
         onFinish={async (values) => {
-          const res = await onSubmit(values);
-          if (!res.ok) {
-            if (res.message) message.error(res.message);
+          if (submitting) return false;
+          const { region, ...rest } = values;
+          const labels = labelsForDivisionCodes(ZHEJIANG_DIVISIONS, region ?? []) ?? [];
+          const payload: CustomerFormValues = {
+            ...rest,
+            province: labels[0] ?? "",
+            city: labels[1] ?? "",
+            district: labels[2] || undefined,
+            town: labels[3] || undefined
+          };
+          setSubmitting(true);
+          try {
+            const res = await onSubmit(payload);
+            if (!res.ok) {
+              applyApiFormError(formRef.current, res, (text) => void message.error(text), "保存客户失败");
+              return false;
+            }
+            return true;
+          } catch (e) {
+            void message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
             return false;
+          } finally {
+            setSubmitting(false);
           }
-          return true;
         }}
       >
-        <FormCard headerHint={mode === "create" ? "标 * 为必填；字典项（类型、行业、来源、规模）请到「系统管理 → 数据字典」维护" : undefined}>
+        <FormCard headerHint={mode === "create" ? "标 * 为必填；字典项（类型、行业、来源、规模）请在「系统 → 字典与参数」维护" : undefined}>
           <FormSection title="客户基础信息" description="将用于合同、发票、报告等正式抬头，请确保与营业执照一致">
             <ProFormText
               name="name"
@@ -130,21 +145,30 @@ const handleCascadeChange = (value: string[], labels: string[]) => {
               <ProFormText
                 name="unifiedSocialCreditCode"
                 label="统一社会信用代码"
-                placeholder="18 位字符；企业必填，政府 / 事业单位可空"
+                placeholder="18 位字符，选填（企业开票建议填写；自动清理空格与小写）"
                 rules={[
                   {
                     validator: async (_, value) => {
                       if (!value) return;
-                      if (!isValidCreditCode(value)) throw new Error("统一社会信用代码格式错误");
+                      if (!isValidCreditCode(String(value).trim().toUpperCase())) {
+                        throw new Error("统一社会信用代码格式错误");
+                      }
                     }
                   }
                 ]}
-                fieldProps={{ size: "large", maxLength: 18 }}
+                fieldProps={{
+                  size: "large",
+                  maxLength: 18,
+                  onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+                    const normalized = e.currentTarget.value.trim().toUpperCase();
+                    formRef.current?.setFieldValue?.("unifiedSocialCreditCode", normalized);
+                  }
+                }}
               />
             </FormGrid>
           </FormSection>
 
-          <FormSection title="类型与规模" description={mode === "create" ? "类型决定后续合同 / 项目可走的流程；规模用于客户分层维护" : undefined}>
+          <FormSection title="类型与规模" description={mode === "create" ? "类型、行业与规模用于客户分层和检索" : undefined}>
             <FormGrid columns={2}>
               <ProFormSelect
                 name="customerType"
@@ -181,37 +205,29 @@ const handleCascadeChange = (value: string[], labels: string[]) => {
 
           </FormSection>
 
-          <FormSection title="位置与联系" description="级联选择省 / 市 / 区 / 镇街，将自动拼装到详细地址">
+          <FormSection title="位置与联系" description="省、市必选；调整所在地只更新地址开头的区域名，保留已填门牌号">
             <FormGrid columns={2}>
-              <div>
-                <div style={{ marginBottom: 8, fontWeight: 500, fontSize: 13, color: "rgba(0,0,0,0.88)" }}>
-                  所在地 <span style={{ color: "#ff4d4f" }}>*</span>
-                </div>
-                <LocationCascader
-                  value={cascadeValue}
-                  options={ZHEJIANG_DIVISIONS}
-                  onChange={handleCascadeChange}
-                />
-              </div>
+              <Form.Item
+                name="region"
+                label="所在地"
+                rules={[
+                  {
+                    validator: async (_, value: string[] | undefined) => {
+                      const labels = labelsForDivisionCodes(ZHEJIANG_DIVISIONS, Array.isArray(value) ? value : []) ?? [];
+                      if (!labels[0] || !labels[1]) throw new Error("请选择省和市（区级、镇街可选）");
+                    }
+                  }
+                ]}
+              >
+                <LocationCascader options={ZHEJIANG_DIVISIONS} showSearch />
+              </Form.Item>
               <ProFormTextArea
                 name="address"
                 label="详细地址"
-                placeholder="级联选择后会自动填充，可继续补充门牌号、楼层、房间号等"
+                placeholder="级联选择后会自动填充区域名，可继续补充门牌号、楼层、房间号等"
                 fieldProps={{ size: "large", maxLength: 200, showCount: true, autoSize: { minRows: 1, maxRows: 3 } }}
               />
             </FormGrid>
-            <Form.Item name="province" rules={[{ required: true, message: "请选择省 / 市 / 区（必填）" }]} noStyle>
-              <Input type="hidden" />
-            </Form.Item>
-            <Form.Item name="city" rules={[{ required: true, message: "请选择省 / 市 / 区（必填）" }]} noStyle>
-              <Input type="hidden" />
-            </Form.Item>
-            <Form.Item name="district" noStyle>
-              <Input type="hidden" />
-            </Form.Item>
-            <Form.Item name="town" noStyle>
-              <Input type="hidden" />
-            </Form.Item>
             <FormGrid columns={2}>
               <ProFormText
                 name="contactName"
@@ -240,6 +256,7 @@ const handleCascadeChange = (value: string[], labels: string[]) => {
         </FormCard>
 
         <SubmitBar
+          loading={submitting}
           onSubmit={() => formRef.current?.submit()}
           onCancel={back}
           submitText={submitText}
