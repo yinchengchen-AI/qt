@@ -6,6 +6,7 @@
 //   - 底部 diff：before/after 字段级并排展示，标黄 = 新增、标红 = 删除、灰 = 未变
 import {
   Drawer,
+  Button,
   Typography,
   Tag,
   Tooltip,
@@ -58,6 +59,7 @@ export type OperationLogDetail = {
 type Props = {
   logId: string | null;
   onClose: () => void;
+  onFilterRequestId?: (requestId: string) => void;
 };
 
 async function fetchDetail(logId: string): Promise<OperationLogDetail> {
@@ -69,7 +71,7 @@ async function fetchDetail(logId: string): Promise<OperationLogDetail> {
   return j.data as OperationLogDetail;
 }
 
-export function OperationLogDrawer({ logId, onClose }: Props) {
+export function OperationLogDrawer({ logId, onClose, onFilterRequestId }: Props) {
   const { isMobile } = useResponsive();
   const { message: msgApi } = AntdApp.useApp();
   const [data, setData] = useState<OperationLogDetail | null>(null);
@@ -113,7 +115,11 @@ export function OperationLogDrawer({ logId, onClose }: Props) {
       {loading && !data ? (
         <Skeleton active paragraph={{ rows: 10 }} />
       ) : data ? (
-        <DetailBody data={data} />
+        <DetailBody
+          data={data}
+          onClose={onClose}
+          onFilterRequestId={onFilterRequestId}
+        />
       ) : (
         <Empty description="暂无数据" />
       )}
@@ -121,7 +127,15 @@ export function OperationLogDrawer({ logId, onClose }: Props) {
   );
 }
 
-function DetailBody({ data }: { data: OperationLogDetail }) {
+function DetailBody({
+  data,
+  onClose,
+  onFilterRequestId,
+}: {
+  data: OperationLogDetail;
+  onClose: () => void;
+  onFilterRequestId?: (requestId: string) => void;
+}) {
   const isSystem = data.actorId === SYSTEM_USER_ID;
   const diff = parseDiff(data.diff);
   const { isMobile: isM } = useResponsive();
@@ -281,15 +295,39 @@ function DetailBody({ data }: { data: OperationLogDetail }) {
             key: "rid",
             label: "请求 ID",
             children: data.requestId ? (
-              <Text
-                copyable={{ tooltips: ["复制请求 ID", "已复制"] }}
+              <div
                 style={{
-                  fontFamily: "ui-monospace, Menlo, monospace",
-                  fontSize: 12,
+                  display: "flex",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 4,
                 }}
               >
-                {data.requestId}
-              </Text>
+                <Text
+                  copyable={{ tooltips: ["复制请求 ID", "已复制"] }}
+                  style={{
+                    fontFamily: "ui-monospace, Menlo, monospace",
+                    fontSize: 12,
+                  }}
+                >
+                  {data.requestId}
+                </Text>
+                {onFilterRequestId ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => {
+                      const rid = data?.requestId;
+                      if (rid) {
+                        onFilterRequestId(rid);
+                        onClose();
+                      }
+                    }}
+                  >
+                    查看本次请求全部日志
+                  </Button>
+                ) : null}
+              </div>
             ) : (
               <Text type="secondary">—</Text>
             ),
