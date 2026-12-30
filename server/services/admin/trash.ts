@@ -12,6 +12,7 @@ import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
 import { audit } from "@/server/audit";
 import { isValidCreditCode } from "@/lib/customer/credit-code";
+import { MAX_PER_ENTITY } from "@/server/services/attachment/snapshot";
 import type { SessionUser } from "@/lib/types/session";
 
 export const TRASH_ENTITY_TYPES = ["Customer", "Contract", "Attachment", "Announcement"] as const;
@@ -827,12 +828,75 @@ async function restoreAttachmentInTx(
 ): Promise<{ name: string; originalDeletedAt: Date }> {
   const row = await tx.attachment.findUnique({
     where: { id },
-    select: { id: true, originalName: true, deletedAt: true, contractId: true },
+    select: {
+      id: true,
+      originalName: true,
+      deletedAt: true,
+      contractId: true,
+      invoiceId: true,
+      isDeliverable: true,
+      mimeType: true,
+      size: true,
+      uploadedById: true,
+      uploadedAt: true,
+    },
   });
   assertRestorable(row);
   const originalDeletedAt = row.deletedAt;
   // Attachment 无 updatedById 列, 且允许单独恢复 (不自动改所属合同)
   await tx.attachment.update({ where: { id }, data: { deletedAt: null } });
+
+  const snapshot = {
+    id: row.id,
+    name: row.originalName,
+    mimeType: row.mimeType,
+    size: row.size,
+    uploadedBy: row.uploadedById,
+    uploadedAt: row.uploadedAt.toISOString(),
+  };
+
+  if (row.contractId && !row.isDeliverable) {
+    const parent = await tx.contract.findUnique({
+      where: { id: row.contractId },
+      select: { deletedAt: true, attachments: true },
+    });
+    if (parent && parent.deletedAt === null) {
+      const list = Array.isArray(parent.attachments)
+        ? parent.attachments.filter((x): x is Prisma.JsonObject => Boolean(x) && typeof x === "object" && !Array.isArray(x))
+        : [];
+      if (!list.some((a) => a.id === row.id)) {
+        if (list.length >= MAX_PER_ENTITY) {
+          throw new ApiError(ERROR_CODES.CONFLICT, "所属合同附件已满 5 个，请先调整后再恢复", 409);
+        }
+        await tx.contract.update({
+          where: { id: row.contractId },
+          data: { attachments: [...list, snapshot] as unknown as Prisma.InputJsonValue },
+        });
+      }
+    }
+  }
+
+  if (row.invoiceId) {
+    const parent = await tx.invoice.findUnique({
+      where: { id: row.invoiceId },
+      select: { deletedAt: true, attachments: true },
+    });
+    if (parent && parent.deletedAt === null) {
+      const list = Array.isArray(parent.attachments)
+        ? parent.attachments.filter((x): x is Prisma.JsonObject => Boolean(x) && typeof x === "object" && !Array.isArray(x))
+        : [];
+      if (!list.some((a) => a.id === row.id)) {
+        if (list.length >= MAX_PER_ENTITY) {
+          throw new ApiError(ERROR_CODES.CONFLICT, "所属发票附件已满 5 个，请先调整后再恢复", 409);
+        }
+        await tx.invoice.update({
+          where: { id: row.invoiceId },
+          data: { attachments: [...list, snapshot] as unknown as Prisma.InputJsonValue },
+        });
+      }
+    }
+  }
+
   return { name: row.originalName, originalDeletedAt };
 }
 

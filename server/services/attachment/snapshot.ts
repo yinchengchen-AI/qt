@@ -13,7 +13,7 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import type { Prisma } from "@prisma/client";
 
 const LEGACY_PREFIX = "legacy-";
-const MAX_PER_ENTITY = 5;
+export const MAX_PER_ENTITY = 5;
 
 export type AttachmentBind = "Contract" | "Invoice";
 

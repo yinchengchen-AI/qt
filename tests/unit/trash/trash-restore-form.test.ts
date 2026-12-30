@@ -1009,6 +1009,70 @@ describe('BusinessTrashTab 业务回收站', () => {
     harness.unmount();
   });
 
+  it('手动刷新清空失效选择并让批量恢复按钮按 selectedRows 计数', async () => {
+    const initialRows = [
+      makeTrashItem({ id: 'sel-1', entityType: 'Customer', name: '客户甲' }),
+      makeTrashItem({ id: 'sel-2', entityType: 'Contract', name: '合同乙' }),
+    ];
+    let loadRound = 0;
+    const fetchMock = vi.fn(async () => {
+      loadRound += 1;
+      const list = loadRound === 1 ? initialRows : [];
+      return apiResponse({
+        code: 0,
+        data: {
+          list,
+          total: list.length,
+          page: 1,
+          pageSize: 20,
+          counts: makeCounts(list.length > 0 ? { Customer: 1, Contract: 1 } : {}),
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { harness } = mountBusinessTrashTab();
+    try {
+      await harness.flush();
+      expect(getTrashTableProps(harness).dataSource).toHaveLength(2);
+
+      getTrashTableProps(harness).rowSelection?.onChange?.(['sel-1', 'sel-2']);
+      await harness.flush();
+      expect(getTrashTableProps(harness).rowSelection?.selectedRowKeys).toEqual(['sel-1', 'sel-2']);
+
+      const findBatchButton = () => {
+        const matches = findByType(harness.tree, Button).filter((el) =>
+          textOf(el.props.children).includes('批量恢复'),
+        );
+        expect(matches).toHaveLength(1);
+        return matches[0]!.props as unknown as {
+          children: ReactNode;
+          disabled?: boolean;
+          onClick?: () => void;
+        };
+      };
+
+      const beforeRefresh = findBatchButton();
+      expect(textOf(beforeRefresh.children)).toBe('批量恢复 (2)');
+      expect(beforeRefresh.disabled).toBe(false);
+
+      const refreshButton = findByType(harness.tree, Button).filter(
+        (el) => textOf(el.props.children) === '刷新',
+      )[0]!.props as unknown as { onClick?: () => void };
+      refreshButton.onClick?.();
+      await harness.flush();
+
+      expect(loadRound).toBeGreaterThanOrEqual(2);
+      expect(getTrashTableProps(harness).dataSource).toEqual([]);
+      expect(getTrashTableProps(harness).rowSelection?.selectedRowKeys).toEqual([]);
+      const afterRefresh = findBatchButton();
+      expect(textOf(afterRefresh.children)).toBe('批量恢复 (0)');
+      expect(afterRefresh.disabled).toBe(true);
+    } finally {
+      harness.unmount();
+    }
+  });
+
   it('筛选、搜索、日期范围与分页正确拼 query，改筛选重置页码并清空选择', async () => {
     const requestedUrls: string[] = [];
     const fetchMock = vi.fn(async (input: string | URL | Request) => {

@@ -15,6 +15,7 @@ import { ERROR_CODES } from '@/lib/types/errors';
 import type { SessionUser } from '@/lib/types/session';
 import { softDeleteContract } from '@/server/services/contract';
 import { softDeleteCustomer } from '@/server/services/customer';
+import { softDeleteAttachment } from '@/server/storage/presign';
 import { isValidCreditCode } from '@/lib/customer/credit-code';
 import {
   preflightTrashRestore,
@@ -114,11 +115,36 @@ async function mkAttachment(contractId: string | null, suffix: string) {
       mimeType: 'text/plain',
       size: 10,
       uploadedById: adminUser.id,
+      isDeliverable: false,
       ...(contractId ? { contractId } : {}),
     },
   });
   createdAttachmentIds.push(att.id);
   return att;
+}
+
+function snapshotOf(att: {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  uploadedById: string;
+  uploadedAt: Date;
+}) {
+  return {
+    id: att.id,
+    name: att.originalName,
+    mimeType: att.mimeType,
+    size: att.size,
+    uploadedBy: att.uploadedById,
+    uploadedAt: att.uploadedAt.toISOString(),
+  };
+}
+
+function readSnapshots(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value)
+    ? value.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+    : [];
 }
 
 async function mkInvoice(
@@ -242,7 +268,6 @@ afterAll(async () => {
     }
   } finally {
     _resetRuntimePermissionsForTests();
-    await prisma.$disconnect();
   }
 });
 
@@ -568,5 +593,140 @@ describe('回收站恢复重设计（真实 PG 约束与事务）', () => {
     });
     expect((await prisma.invoice.findUnique({ where: { id: inv.id } }))?.deletedAt).not.toBeNull();
     expect((await prisma.payment.findUnique({ where: { id: pay.id } }))?.deletedAt).not.toBeNull();
+  });
+
+  it('单独恢复经真实软删移除的合同附件时补回父合同 JSON 快照且不重复', async () => {
+    const cust = await mkCustomer('C7');
+    const k = await mkContract(cust, 'K7-SNAPSHOT');
+    const att = await mkAttachment(k.id, 'K7-ATT-SNAPSHOT');
+    await prisma.contract.update({
+      where: { id: k.id },
+      data: { attachments: [snapshotOf(att)] },
+    });
+
+    await softDeleteAttachment(att.id, adminUser.id);
+    const afterDelete = await prisma.contract.findUniqueOrThrow({
+      where: { id: k.id },
+      select: { attachments: true },
+    });
+    expect(readSnapshots(afterDelete.attachments).map((a) => a.id)).not.toContain(att.id);
+    expect((await prisma.attachment.findUniqueOrThrow({ where: { id: att.id } })).deletedAt).not.toBeNull();
+
+    const restored = await restoreTrashItems(adminUser, [{ entityType: 'Attachment', id: att.id }]);
+    expect(restored.failed).toEqual([]);
+    expect(restored).toMatchObject({
+      succeededCount: 1,
+      failedCount: 0,
+      succeeded: [{ entityType: 'Attachment', id: att.id, name: att.originalName }],
+    });
+    expect((await prisma.attachment.findUniqueOrThrow({ where: { id: att.id } })).deletedAt).toBeNull();
+
+    const afterRestore = await prisma.contract.findUniqueOrThrow({
+      where: { id: k.id },
+      select: { attachments: true },
+    });
+    const list = readSnapshots(afterRestore.attachments);
+    const matched = list.filter((a) => a.id === att.id);
+    expect(matched).toHaveLength(1);
+    expect(matched[0]).toEqual({
+      id: att.id,
+      name: att.originalName,
+      mimeType: att.mimeType,
+      size: att.size,
+      uploadedBy: adminUser.id,
+      uploadedAt: expect.any(String),
+    });
+    expect((matched[0]!.uploadedAt as string)).toBe(new Date(matched[0]!.uploadedAt as string).toISOString());
+  });
+
+  it('父合同 JSON 已含附件 id 时单独恢复幂等不重复追加', async () => {
+    const cust = await mkCustomer('C8');
+    const k = await mkContract(cust, 'K8-IDEMPOTENT');
+    const att = await mkAttachment(k.id, 'K8-ATT-IDEMPOTENT');
+    await prisma.contract.update({
+      where: { id: k.id },
+      data: { attachments: [snapshotOf(att)] },
+    });
+    await prisma.attachment.update({
+      where: { id: att.id },
+      data: { deletedAt: new Date('2026-12-28T08:00:00.000Z') },
+    });
+
+    const restored = await restoreTrashItems(adminUser, [{ entityType: 'Attachment', id: att.id }]);
+    expect(restored).toMatchObject({ succeededCount: 1, failedCount: 0 });
+    const afterRestore = await prisma.contract.findUniqueOrThrow({
+      where: { id: k.id },
+      select: { attachments: true },
+    });
+    const list = readSnapshots(afterRestore.attachments);
+    expect(list.filter((a) => a.id === att.id)).toHaveLength(1);
+    expect(list).toHaveLength(1);
+  });
+
+  it('父合同已有 5 个其它附件时单独恢复失败并整体回滚附件软删状态', async () => {
+    const cust = await mkCustomer('C9');
+    const k = await mkContract(cust, 'K9-FULL');
+    const att = await mkAttachment(k.id, 'K9-ATT-FULL');
+    await prisma.contract.update({
+      where: { id: k.id },
+      data: { attachments: [snapshotOf(att)] },
+    });
+    await softDeleteAttachment(att.id, adminUser.id);
+
+    const others = Array.from({ length: 5 }, (_, i) => ({
+      id: `${TAG}-OTHER-${i}`,
+      name: `其它附件${i}.txt`,
+      mimeType: 'text/plain',
+      size: 100 + i,
+      uploadedBy: adminUser.id,
+      uploadedAt: new Date('2026-12-20T00:00:00.000Z').toISOString(),
+    }));
+    await prisma.contract.update({
+      where: { id: k.id },
+      data: { attachments: others },
+    });
+
+    const restored = await restoreTrashItems(adminUser, [{ entityType: 'Attachment', id: att.id }]);
+    expect(restored.succeededCount).toBe(0);
+    expect(restored.failedCount).toBe(1);
+    expect(restored.failed).toEqual([
+      expect.objectContaining({
+        id: att.id,
+        reason: expect.stringContaining('附件已满 5 个'),
+      }),
+    ]);
+    expect((await prisma.attachment.findUniqueOrThrow({ where: { id: att.id } })).deletedAt).not.toBeNull();
+    const afterRestore = await prisma.contract.findUniqueOrThrow({
+      where: { id: k.id },
+      select: { attachments: true },
+    });
+    expect(readSnapshots(afterRestore.attachments).map((a) => a.id)).toEqual(others.map((o) => o.id));
+  });
+
+  it('单独恢复发票附件且父发票 JSON 缺快照时幂等补回发票快照', async () => {
+    const cust = await mkCustomer('C10');
+    const k = await mkContract(cust, 'K10-INV');
+    const inv = await mkInvoice(k, 'K10-INV', 'DRAFT');
+    const att = await mkAttachment(null, 'K10-ATT-INV');
+    await prisma.attachment.update({
+      where: { id: att.id },
+      data: { invoiceId: inv.id },
+    });
+
+    await softDeleteAttachment(att.id, adminUser.id);
+    const restored = await restoreTrashItems(adminUser, [{ entityType: 'Attachment', id: att.id }]);
+    expect(restored).toMatchObject({ succeededCount: 1, failedCount: 0 });
+    const afterRestore = await prisma.invoice.findUniqueOrThrow({
+      where: { id: inv.id },
+      select: { attachments: true },
+    });
+    const list = readSnapshots(afterRestore.attachments).filter((a) => a.id === att.id);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
+      id: att.id,
+      name: att.originalName,
+      uploadedBy: adminUser.id,
+      uploadedAt: att.uploadedAt.toISOString(),
+    });
   });
 });

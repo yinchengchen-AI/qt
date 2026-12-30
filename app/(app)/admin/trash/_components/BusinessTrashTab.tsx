@@ -580,6 +580,7 @@ export function BusinessTrashTab() {
           icon={<ReloadOutlined />}
           loading={loading}
           onClick={() => {
+            setSelectedRowKeys([]);
             void load();
           }}
         >
@@ -590,12 +591,12 @@ export function BusinessTrashTab() {
             type="primary"
             icon={<UndoOutlined />}
             loading={preflightBusy}
-            disabled={selectedRowKeys.length === 0 || preflightBusy}
+            disabled={selectedRows.length === 0 || preflightBusy}
             onClick={() => {
               void openRestore(selectedRows);
             }}
           >
-            批量恢复 ({selectedRowKeys.length})
+            批量恢复 ({selectedRows.length})
           </Button>
         ) : null}
       </Space>
