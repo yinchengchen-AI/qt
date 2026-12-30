@@ -397,24 +397,65 @@ describe("ConfigScopePanel 真实状态与请求行为（hook 驱动，非 SSR �
     }
   });
 
-  it("保存失败 onOk 抛错保留弹窗、提示服务端 message、不触发 reload/onSaved 且不丢草稿", async () => {
+  it("数值清空或 0 等非法值在前端即禁用本组保存，不弹确认框也不提交", async () => {
     currentItems = [makeItem("invoice.overdueRemindDays", 30)];
-    putImpl = async () => ({ code: 400, message: "参数取值不合法：必须大于等于 1" });
     const harness = mountPanel();
     await harness.flush();
     inputProps(harness, "invoice.overdueRemindDays").onChange(0);
     await harness.flush();
 
+    expect(inputProps(harness, "invoice.overdueRemindDays").value).toBe(0);
+    expect(groupSaveButtons(harness)[0]!.disabled).toBe(true);
+    expect(confirmConfigs).toHaveLength(0);
+
+    inputProps(harness, "invoice.overdueRemindDays").onChange(null);
+    await harness.flush();
+    expect(inputProps(harness, "invoice.overdueRemindDays").value).toBeNull();
+    expect(groupSaveButtons(harness)[0]!.disabled).toBe(true);
+    expect(confirmConfigs).toHaveLength(0);
+    harness.unmount();
+  });
+
+  it("开启预算硬拦截但月度预算为空时前端拦截本组保存并提示原因", async () => {
+    currentItems = [
+      makeItem("ai.monthlyBudgetUsd", null),
+      makeItem("ai.budgetMode", "WARN"),
+    ];
+    const harness = mountPanel({ scope: "ai" });
+    await harness.flush();
+
+    inputProps(harness, "ai.budgetMode").onChange("BLOCK");
+    await harness.flush();
+    expect(groupSaveButtons(harness)[0]!.disabled).toBe(true);
+    expect(confirmConfigs).toHaveLength(0);
+    expect(
+      findElements(harness.tree, (el) => el.props.children === "开启预算硬拦截前必须设置大于 0 的月度预算金额")
+    ).toHaveLength(1);
+
+    inputProps(harness, "ai.monthlyBudgetUsd").onChange("200");
+    await harness.flush();
+    expect(groupSaveButtons(harness)[0]!.disabled).toBe(false);
+    harness.unmount();
+  });
+
+  it("保存失败 onOk 抛错保留弹窗、提示服务端 message、不触发 reload/onSaved 且不丢草稿", async () => {
+    currentItems = [makeItem("invoice.overdueRemindDays", 30)];
+    putImpl = async () => ({ code: 400, message: "参数取值不合法：服务端拒绝该值" });
+    const harness = mountPanel();
+    await harness.flush();
+    inputProps(harness, "invoice.overdueRemindDays").onChange(45);
+    await harness.flush();
+
     groupSaveButtons(harness)[0]!.onClick();
     await expect(Promise.resolve(confirmConfigs[0]!.onOk?.())).rejects.toThrow(
-      "参数取值不合法：必须大于等于 1"
+      "参数取值不合法：服务端拒绝该值"
     );
     await harness.flush();
 
-    expect(messageMock.error).toHaveBeenCalledWith("参数取值不合法：必须大于等于 1");
+    expect(messageMock.error).toHaveBeenCalledWith("参数取值不合法：服务端拒绝该值");
     expect(onSavedMock).not.toHaveBeenCalled();
     expect(events.filter((e) => e === "GET:done")).toHaveLength(1);
-    expect(inputProps(harness, "invoice.overdueRemindDays").value).toBe(0);
+    expect(inputProps(harness, "invoice.overdueRemindDays").value).toBe(45);
     expect(groupSaveButtons(harness)[0]!.disabled).toBe(false);
     harness.unmount();
   });

@@ -22,6 +22,14 @@ export function isConfigDirty(current: unknown, draft: unknown): boolean {
   return JSON.stringify(current ?? null) !== JSON.stringify(draft ?? null);
 }
 
+/** 预算硬拦截（BLOCK）跨字段规则：前后端共用同一判断，服务端保持原有 ApiError 包装。 */
+export function getConfigCrossFieldError(merged: Record<string, unknown>): string | null {
+  if (merged["ai.budgetMode"] !== "BLOCK") return null;
+  const b = merged["ai.monthlyBudgetUsd"];
+  const ok = typeof b === "string" && b.trim() !== "" && Number.isFinite(Number(b)) && Number(b) > 0;
+  return ok ? null : "开启预算硬拦截前必须设置大于 0 的月度预算金额";
+}
+
 /**
  * 保存/恢复默认后的部分草稿合并：仅把 appliedKeys 对应的服务端最新 currentValue 合入 prevDraft，
  * 其余 key 的草稿原样保留；若某 appliedKey 在请求期间又被用户编辑（prevDraft 不同于 submittedValues），

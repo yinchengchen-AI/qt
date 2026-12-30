@@ -22,7 +22,7 @@ export const announcementCreateSchema = z.object(announcementFields).refine(
   { message: "生效期止期必须晚于或等于起期", path: ["effectiveTo"] }
 );
 
-// update: 全 optional,无 refine(避开 Zod v4 不允许在含 refine 的 schema 上 .partial() 的限制)
+// update: 全 optional；两者同时出现在 payload 时先做一次交叉校验，service 再按库中合并值兜底
 export const announcementUpdateSchema = z.object({
   title: announcementFields.title.optional(),
   content: announcementFields.content.optional(),
@@ -30,6 +30,14 @@ export const announcementUpdateSchema = z.object({
   effectiveFrom: announcementFields.effectiveFrom,
   effectiveTo: announcementFields.effectiveTo,
   targetRoles: announcementFields.targetRoles.optional()
+}).superRefine((d, ctx) => {
+  if (d.effectiveFrom && d.effectiveTo && new Date(d.effectiveFrom) > new Date(d.effectiveTo)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["effectiveTo"],
+      message: "生效期止期必须晚于或等于起期"
+    });
+  }
 });
 
 export type AnnouncementCreateInput = z.infer<typeof announcementCreateSchema>;

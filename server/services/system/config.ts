@@ -12,6 +12,7 @@ import {
   type ConfigSpec,
   type ConfigValueType,
 } from "@/lib/shared/system-config-schema";
+import { getConfigCrossFieldError } from "@/lib/shared/config-form";
 
 const CACHE_TTL_MS = 15_000;
 type ConfigSource = "db" | "env" | "default";
@@ -101,11 +102,9 @@ function scopeReadResource(scope: ConfigScope) {
 }
 
 export function assertCrossFieldRules(merged: Record<string, unknown>): void {
-  if (merged["ai.budgetMode"] === "BLOCK") {
-    const b = merged["ai.monthlyBudgetUsd"];
-    if (typeof b !== "string" || b.trim() === "" || !Number.isFinite(Number(b)) || !(Number(b) > 0)) {
-      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "开启预算硬拦截前必须设置大于 0 的月度预算金额", 400);
-    }
+  const crossFieldError = getConfigCrossFieldError(merged);
+  if (crossFieldError) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, crossFieldError, 400);
   }
 }
 

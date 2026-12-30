@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { DICT_META } from "@/lib/dictionary/domain";
 import type { DictRow } from "./DictTableView";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 type Props = {
   open: boolean;
@@ -30,10 +31,16 @@ export function DictEditDrawer({ open, dict, onClose, onSaved }: Props) {
 
   const readonlyByCategory = dict ? (DICT_META[dict.category]?.readonly ?? false) : false;
 
+  const handleClose = () => {
+    form.resetFields();
+    onClose();
+  };
+
   async function onSubmit() {
     try {
       const v = await form.validateFields();
       if (!dict) return;
+      if (typeof v.label === "string") v.label = v.label.trim();
       setSubmitting(true);
       const r = await fetch(`/api/dictionaries/${dict.id}`, {
         method: "PATCH",
@@ -41,16 +48,17 @@ export function DictEditDrawer({ open, dict, onClose, onSaved }: Props) {
         credentials: "include",
         body: JSON.stringify(v)
       });
-      const j = await r.json();
-      if (j.code !== 0) {
-        message.error(j.message);
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j || j.code !== 0) {
+        applyApiFormError(form, j ?? { message: `请求失败（HTTP ${r.status}）` }, (text) => message.error(text), "保存字典项失败");
         return;
       }
       message.success("字典项已保存");
       onSaved(dict.category);
       onClose();
-    } catch {
-      /* ignore */
+    } catch (e) {
+      if (e && typeof e === "object" && "errorFields" in e) return;
+      message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
     } finally {
       setSubmitting(false);
     }
@@ -70,11 +78,11 @@ export function DictEditDrawer({ open, dict, onClose, onSaved }: Props) {
     <Drawer
       title={dict ? `编辑 ${dict.code}` : "编辑"}
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       styles={{ wrapper: isMobile ? { width: "100%", maxWidth: 480 } : { width: 480 } }}
       extra={
         <Space>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={handleClose}>取消</Button>
           <Button type="primary" onClick={onSubmit} loading={submitting} disabled={readonlyByCategory}>
             保存
           </Button>
@@ -107,7 +115,7 @@ export function DictEditDrawer({ open, dict, onClose, onSaved }: Props) {
               <Input maxLength={80} showCount />
             </Form.Item>
             <Form.Item name="sort" label="排序" rules={[{ type: "number", min: 0, max: 9999 }]}>
-              <InputNumber min={0} max={9999} style={{ width: "100%" }} />
+              <InputNumber min={0} max={9999} precision={0} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item name="isActive" label="启用" valuePropName="checked">
               <Switch />

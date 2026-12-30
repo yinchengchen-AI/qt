@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, App as AntdApp, Button, Empty, Popconfirm, Space, Spin, Tag, Typography } from "antd";
 import { getConfigSpec, type ConfigScope } from "@/lib/shared/system-config-schema";
-import { formatConfigSummaryValue, isConfigDirty, mergeSavedConfigDraft } from "@/lib/shared/config-form";
+import { formatConfigSummaryValue, getConfigCrossFieldError, isConfigDirty, mergeSavedConfigDraft } from "@/lib/shared/config-form";
 import { formatDateTime } from "@/lib/shared/format";
 import { fetchApiData } from "@/lib/client/fetch-api";
 import { useResponsive } from "@/lib/client/use-breakpoint";
@@ -121,6 +121,14 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
     return Array.from(byGroup.entries()).map(([group, list]) => ({ group, items: list }));
   }, [visibleItems]);
 
+  // 用本 scope 当前生效值 + 全部未保存草稿合并，保证跨字段规则（预算模式 × 月度预算）判断与后端一致
+  const mergedScopeValues = useMemo(() => {
+    const merged: Record<string, unknown> = {};
+    for (const item of items) merged[item.key] = item.currentValue;
+    for (const [key, value] of Object.entries(draft)) merged[key] = value;
+    return merged;
+  }, [items, draft]);
+
   const handleReset = async (key: string) => {
     const submittedValue = draft[key];
     setResettingKey(key);
@@ -220,7 +228,19 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
             const dirtyItems = groupItems.filter(
               (item) => item.key in draft && isConfigDirty(item.currentValue, draft[item.key])
             );
-            const groupHasInvalid = groupItems.some((it) => invalidKeys[it.key]);
+            const hasDaysListInvalid = groupItems.some((it) => Boolean(invalidKeys[it.key]));
+            const hasValueSchemaInvalid = groupItems.some((it) => {
+              if (it.valueType === "daysList") return false;
+              const spec = getConfigSpec(it.key);
+              if (!spec) return true;
+              const val = it.key in draft ? draft[it.key] : it.currentValue;
+              return !spec.schema.safeParse(val).success;
+            });
+            const touchesBudgetRule = groupItems.some(
+              (it) => it.key === "ai.budgetMode" || it.key === "ai.monthlyBudgetUsd"
+            );
+            const crossFieldError = touchesBudgetRule ? getConfigCrossFieldError(mergedScopeValues) : null;
+            const groupHasInvalid = hasDaysListInvalid || hasValueSchemaInvalid || Boolean(crossFieldError);
             return (
               <div key={group} style={{ marginBottom: 24 }}>
                 <Typography.Title level={5} style={{ marginTop: 0 }}>
@@ -295,9 +315,19 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
                           本组有 {dirtyItems.length} 项未保存修改
                         </Typography.Text>
                       ) : null}
-                      {groupHasInvalid ? (
+                      {hasDaysListInvalid ? (
                         <Typography.Text type="danger" style={{ fontSize: 12 }}>
                           本组存在非法档位输入，请修正后再保存（当前非法输入未提交）
+                        </Typography.Text>
+                      ) : null}
+                      {hasValueSchemaInvalid ? (
+                        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                          本组存在未填写或超出范围的数值，请修正后再保存
+                        </Typography.Text>
+                      ) : null}
+                      {crossFieldError ? (
+                        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                          {crossFieldError}
                         </Typography.Text>
                       ) : null}
                       <Button

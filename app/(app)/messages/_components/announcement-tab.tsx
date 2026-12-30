@@ -42,6 +42,8 @@ import { DateTimeCell } from "@/components/ui/table-cells";
 import { formatDate } from "@/lib/shared/format";
 import { useT } from "@/lib/shared/i18n";
 import { useResponsive } from "@/lib/client/use-breakpoint";
+import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 const { Text, Paragraph } = Typography;
 
@@ -81,16 +83,24 @@ const TARGET_ROLE_OPTIONS = Object.entries(ROLE_LABEL).map(([value, label]) => (
   label
 }));
 
-/** 公告管理权限: ADMIN / OPS (与 lib/shared/permissions.ts ROLE_PERMISSIONS 对齐) */
-const CAN_MANAGE = new Set(["ADMIN", "OPS"]);
-
 export function AnnouncementTab() {
   const t = useT();
   const { message, modal } = AntdApp.useApp();
   const { isMobile } = useResponsive();
   const { data: session } = useSession();
   const roleCode = (session?.user as { roleCode?: string } | undefined)?.roleCode;
-  const canManage = !!roleCode && CAN_MANAGE.has(roleCode);
+  const userId = session?.user?.id;
+  const permissions = session?.user?.permissions ?? [];
+  const hasAnnouncementPerm = (action: (typeof ACTION)[keyof typeof ACTION]) =>
+    permissions.some((p) => p.resource === RESOURCE.ANNOUNCEMENT && p.actions.includes(action));
+  const canCreateAnnouncement = hasAnnouncementPerm(ACTION.CREATE);
+  const isOwnerOrAdmin = (a: Announcement) => Boolean(userId && (roleCode === "ADMIN" || a.publishUserId === userId));
+  const canViewReads = (a: Announcement) =>
+    Boolean(userId && (roleCode === "ADMIN" || roleCode === "OPS" || a.publishUserId === userId));
+  const canEditAnnouncement = (a: Announcement) =>
+    hasAnnouncementPerm(ACTION.UPDATE) && isOwnerOrAdmin(a);
+  const canDeleteAnnouncement = (a: Announcement) =>
+    hasAnnouncementPerm(ACTION.DELETE) && isOwnerOrAdmin(a);
 
   const [list, setList] = useState<Announcement[]>([]);
   const [total, setTotal] = useState(0);
@@ -228,8 +238,8 @@ export function AnnouncementTab() {
         title: values.title,
         content: values.content,
         pinned: values.pinned ?? false,
-        effectiveFrom: range?.[0] ? range[0].toISOString() : null,
-        effectiveTo: range?.[1] ? range[1].toISOString() : null,
+        effectiveFrom: range?.[0] ? range[0].startOf("day").toISOString() : null,
+        effectiveTo: range?.[1] ? range[1].endOf("day").toISOString() : null,
         targetRoles: (values.targetRoles as string[] | undefined) ?? []
       };
       const url = editingId ? `/api/announcements/${editingId}` : "/api/announcements";
@@ -239,8 +249,8 @@ export function AnnouncementTab() {
         credentials: "include",
         body: JSON.stringify(body)
       });
-      const j = await r.json();
-      if (j.code === 0) {
+      const j = await r.json().catch(() => null);
+      if (r.ok && j?.code === 0) {
         message.success(
           editingId ? t("announcements.toast.saved") : t("announcements.toast.published")
         );
@@ -248,7 +258,15 @@ export function AnnouncementTab() {
         setReloadKey((k) => k + 1);
         return true;
       }
-      message.error(j.message);
+      applyApiFormError(
+        form,
+        j ?? { message: `请求失败（HTTP ${r.status}）` },
+        (text) => message.error(text),
+        "保存公告失败"
+      );
+      return false;
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
       return false;
     } finally {
       setSubmitting(false);
@@ -275,7 +293,7 @@ export function AnnouncementTab() {
           onChange={(e) => setSearchInput(e.target.value)}
           style={{ width: isMobile ? "100%" : 260 }}
         />
-        {canManage ? (
+        {canCreateAnnouncement ? (
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             {t("announcements.create")}
           </Button>
@@ -378,29 +396,35 @@ export function AnnouncementTab() {
                 >
                   {a.content}
                 </Paragraph>
-                {canManage ? (
+                {(canViewReads(a) || canEditAnnouncement(a) || canDeleteAnnouncement(a)) ? (
                   <div style={{ marginTop: 8 }}>
                     <Space size={4}>
-                      <Button type="link" size="small" onClick={() => openReads(a)}>
-                        {t("announcements.reads.view", { read: a.readCount, total: a.readTotal })}
-                      </Button>
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<EditOutlined />}
-                        onClick={() => openEdit(a)}
-                      >
-                        {t("announcements.edit")}
-                      </Button>
-                      <Button
-                        type="link"
-                        size="small"
-                        danger
-                        icon={<DeleteOutlined />}
-                        onClick={() => handleDelete(a)}
-                      >
-                        {t("announcements.delete")}
-                      </Button>
+                      {canViewReads(a) ? (
+                        <Button type="link" size="small" onClick={() => openReads(a)}>
+                          {t("announcements.reads.view", { read: a.readCount, total: a.readTotal })}
+                        </Button>
+                      ) : null}
+                      {canEditAnnouncement(a) ? (
+                        <Button
+                          type="link"
+                          size="small"
+                          icon={<EditOutlined />}
+                          onClick={() => openEdit(a)}
+                        >
+                          {t("announcements.edit")}
+                        </Button>
+                      ) : null}
+                      {canDeleteAnnouncement(a) ? (
+                        <Button
+                          type="link"
+                          size="small"
+                          danger
+                          icon={<DeleteOutlined />}
+                          onClick={() => handleDelete(a)}
+                        >
+                          {t("announcements.delete")}
+                        </Button>
+                      ) : null}
                     </Space>
                   </div>
                 ) : null}

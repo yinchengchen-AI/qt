@@ -273,8 +273,9 @@ export function ConfigValueInput({ spec, value, onChange, disabled, onValidityCh
           <InputNumber
             disabled={disabled}
             style={{ width: 180 }}
-            value={typeof value === "number" ? value : undefined}
-            onChange={(v) => onChange(v ?? 0)}
+            value={typeof value === "number" ? value : null}
+            status={typeof value !== "number" ? "error" : undefined}
+            onChange={(v) => onChange(v ?? null)}
           />
         </UnitWrap>
       );

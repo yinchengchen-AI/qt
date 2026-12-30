@@ -45,36 +45,47 @@ export default function RolesPage() {
   }
 
   const columns: ProColumns<Role>[] = [
-    { title: "代码", dataIndex: "code", width: 100 },
-    { title: "名称", dataIndex: "name", width: 120 },
+    {
+      title: "关键词",
+      dataIndex: "keyword",
+      hideInTable: true,
+      fieldProps: { placeholder: "角色代码 / 名称", allowClear: true }
+    },
+    { title: "代码", dataIndex: "code", width: 100, search: false },
+    { title: "名称", dataIndex: "name", width: 120, search: false },
     {
       title: "类型",
       dataIndex: "isSystem",
       width: 100,
+      search: false,
       render: (_, r) =>
         r.isSystem ? <Tag color="blue">系统</Tag> : <Tag>自定义</Tag>
     },
     {
       title: "权限数",
       width: 100,
+      search: false,
       render: (_, r) => `${r.permissions.length} 资源`
     },
     {
       title: "用户数",
       dataIndex: "userCount",
       width: 100,
+      search: false,
       render: (_: unknown, r: Role) => <Tag color={r.userCount > 0 ? "green" : "default"}>{r.userCount}</Tag>
     },
     {
       title: "说明",
       dataIndex: "description",
       ellipsis: true,
+      search: false,
       render: (_: unknown, r: Role) => r.description ?? "-"
     },
     {
       title: "操作",
       width: 260,
       fixed: "right",
+      search: false,
       render: (_, r) => (
         <Space size="small">
           <Button

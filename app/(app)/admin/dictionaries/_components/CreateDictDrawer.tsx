@@ -4,6 +4,7 @@ import { App as AntdApp, Alert, Button, Drawer, Form, Input, InputNumber, Select
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { ALLOWED_DICTIONARY_CATEGORIES, DICTIONARY_CATEGORY_LABEL } from "@/lib/dictionary/categories";
 import { DICT_META, isSystemCategory } from "@/lib/dictionary/domain";
+import { applyApiFormError } from "@/lib/client/form-error";
 
 type Props = {
   open: boolean;
@@ -29,7 +30,7 @@ export function CreateDictDrawer({ open, onClose, onSaved, defaultCategory, defa
   const category = Form.useWatch("category", form);
   const { isMobile } = useResponsive();
   // 拉取同 category 下所有字典项 (含父级引用, 树形类用)
-  const [parentOptions, setParentOptions] = useState<{ code: string; label: string; parentCode: string | null }[]>([]);
+  const [parentOptions, setParentOptions] = useState<{ code: string; label: string; parentCode: string | null; isActive?: boolean }[]>([]);
   const [parentLoading, setParentLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -63,9 +64,16 @@ export function CreateDictDrawer({ open, onClose, onSaved, defaultCategory, defa
   const isTree = DICT_META[category]?.shape === "tree";
   const isSystem = isSystemCategory(category);
 
+  const handleClose = () => {
+    form.resetFields();
+    onClose();
+  };
+
   async function onSubmit() {
     try {
       const v = await form.validateFields();
+      v.code = v.code.trim().toUpperCase();
+      v.label = v.label.trim();
       if (v.parentCode === "" || v.parentCode === undefined) delete v.parentCode;
       setSubmitting(true);
       const r = await fetch("/api/dictionaries", {
@@ -74,17 +82,18 @@ export function CreateDictDrawer({ open, onClose, onSaved, defaultCategory, defa
         credentials: "include",
         body: JSON.stringify(v)
       });
-      const j = await r.json();
-      if (j.code !== 0) {
-        message.error(j.message);
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j || j.code !== 0) {
+        applyApiFormError(form, j ?? { message: `请求失败（HTTP ${r.status}）` }, (text) => message.error(text), "新增字典项失败");
         return;
       }
       message.success("字典项已新增");
       form.resetFields();
       onSaved(v.category);
       onClose();
-    } catch {
-      /* ignore */
+    } catch (e) {
+      if (e && typeof e === "object" && "errorFields" in e) return;
+      message.error(e instanceof Error ? e.message : "网络异常，请稍后重试");
     } finally {
       setSubmitting(false);
     }
@@ -104,14 +113,11 @@ export function CreateDictDrawer({ open, onClose, onSaved, defaultCategory, defa
     <Drawer
       title="新增字典项"
       open={open}
-      onClose={() => {
-        form.resetFields();
-        onClose();
-      }}
+      onClose={handleClose}
       styles={{ wrapper: isMobile ? { width: "100%", maxWidth: 480 } : { width: 480 } }}
       extra={
         <Space>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={handleClose}>取消</Button>
           <Button type="primary" onClick={onSubmit} loading={submitting} disabled={isSystem}>
             保存
           </Button>
@@ -146,6 +152,7 @@ export function CreateDictDrawer({ open, onClose, onSaved, defaultCategory, defa
             { required: true, max: 40 },
             { pattern: /^[A-Z][A-Z0-9_.]*$/, message: "需以大写字母开头，仅允许大写字母、数字、下划线、点" }
           ]}
+          normalize={(value: string) => (value ?? "").toUpperCase()}
         >
           <Input placeholder="如：R2.30" />
         </Form.Item>
@@ -167,13 +174,14 @@ export function CreateDictDrawer({ open, onClose, onSaved, defaultCategory, defa
               optionFilterProp="label"
               options={parentOptions.map((p) => ({
                 value: p.code,
-                label: `${p.code}  ·  ${p.label}${p.parentCode ? `  (父 ${p.parentCode})` : "  (顶级)"}`
+                disabled: p.isActive === false,
+                label: `${p.code}  ·  ${p.label}${p.parentCode ? `  (父 ${p.parentCode})` : "  (顶级)"}${p.isActive === false ? "  (已停用)" : ""}`
               }))}
             />
           </Form.Item>
         ) : null}
         <Form.Item name="sort" label="排序" rules={[{ type: "number", min: 0, max: 9999 }]}>
-          <InputNumber min={0} max={9999} style={{ width: "100%" }} />
+          <InputNumber min={0} max={9999} precision={0} style={{ width: "100%" }} />
         </Form.Item>
       </Form>
     </Drawer>

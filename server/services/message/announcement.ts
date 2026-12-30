@@ -128,6 +128,15 @@ export async function updateAnnouncement(
   if (existing.publishUserId !== user.id && user.roleCode !== "ADMIN") {
     throw new ApiError(ERROR_CODES.FORBIDDEN, "仅公告发布人或管理员可编辑", 403);
   }
+  const mergedFrom = input.effectiveFrom === undefined
+    ? existing.effectiveFrom
+    : (input.effectiveFrom ? new Date(input.effectiveFrom) : null);
+  const mergedTo = input.effectiveTo === undefined
+    ? existing.effectiveTo
+    : (input.effectiveTo ? new Date(input.effectiveTo) : null);
+  if (mergedFrom && mergedTo && mergedFrom.getTime() > mergedTo.getTime()) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "生效期止期必须晚于或等于起期", 400);
+  }
   const a = await prisma.announcement.update({
     where: { id },
     data: {

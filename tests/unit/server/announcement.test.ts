@@ -220,6 +220,21 @@ describe("createAnnouncement", () => {
 });
 
 describe("updateAnnouncement", () => {
+  it("部分更新与库中起期合并校验：止期早于起期时拒绝写入", async () => {
+    const opUser = makeUser("OPS", "u-ops");
+    mockState.announcements = [
+      mkAnnouncement({
+        id: "a-1",
+        publishUserId: opUser.id,
+        effectiveFrom: new Date("2026-06-10T00:00:00.000Z"),
+        effectiveTo: new Date("2026-06-20T00:00:00.000Z")
+      })
+    ];
+    await expect(
+      updateAnnouncement(opUser, "a-1", { effectiveTo: "2026-06-01T23:59:59.000Z" })
+    ).rejects.toThrow("生效期止期必须晚于或等于起期");
+  });
+
   it("可清空生效期 (OPS 作为发布人)", async () => {
     const opUser = makeUser("OPS", "u-ops");
     mockState.announcements = [
