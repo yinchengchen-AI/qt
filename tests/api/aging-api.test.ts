@@ -19,6 +19,7 @@ import {
   getUninvoicedContracts
 } from "@/server/services/statistics";
 import { createInvoice, invoiceAction } from "@/server/services/invoice";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 
 let dbReachable = false;
 const TAG = `TEST-AGING-API-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -27,7 +28,7 @@ let salesAUser: SessionUser | null = null;
 let salesBUser: SessionUser | null = null;
 let customerAId: string | null = null;
 let customerBId: string | null = null;
-let contractAId: string | null = null;
+let cachedInvoicedContractAId: string | null = null;
 const createdContractNos: string[] = [];
 const createdInvoiceIds: string[] = [];
 const USER_PREFIX = "T8FIX_AGING";
@@ -105,29 +106,90 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    if (createdInvoiceIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-      await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-      await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
-    }
-    if (createdContractNos.length > 0) {
-      const ctrIds = (await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } })).map((c) => c.id);
-      if (ctrIds.length > 0) {
-        await prisma.payment.deleteMany({ where: { contractId: { in: ctrIds } } });
-      }
-      await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
-    }
-    if (customerAId) await prisma.customer.deleteMany({ where: { id: customerAId } });
-    if (customerBId) await prisma.customer.deleteMany({ where: { id: customerBId } });
-  } finally {
-    if (createdUserIds.length > 0) {
-      await prisma.message.deleteMany({ where: { receiverUserId: { in: createdUserIds } } });
-      await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
-      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
-    }
-    await prisma.$disconnect();
-  }
+  await runCleanupSteps(
+    [
+      {
+        name: "删除发票关联回款",
+        run: async () => {
+          if (createdInvoiceIds.length > 0) {
+            await prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
+          }
+        },
+      },
+      {
+        name: "删除发票审计日志",
+        run: async () => {
+          if (createdInvoiceIds.length > 0) {
+            await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
+          }
+        },
+      },
+      {
+        name: "删除测试发票",
+        run: async () => {
+          if (createdInvoiceIds.length > 0) {
+            await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
+          }
+        },
+      },
+      {
+        name: "删除合同下回款",
+        run: async () => {
+          if (createdContractNos.length > 0) {
+            const ctrIds = (await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } })).map((c) => c.id);
+            if (ctrIds.length > 0) {
+              await prisma.payment.deleteMany({ where: { contractId: { in: ctrIds } } });
+            }
+          }
+        },
+      },
+      {
+        name: "删除测试合同",
+        run: async () => {
+          if (createdContractNos.length > 0) {
+            await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
+          }
+        },
+      },
+      {
+        name: "删除客户 A",
+        run: async () => {
+          if (customerAId) await prisma.customer.deleteMany({ where: { id: customerAId } });
+        },
+      },
+      {
+        name: "删除客户 B",
+        run: async () => {
+          if (customerBId) await prisma.customer.deleteMany({ where: { id: customerBId } });
+        },
+      },
+      {
+        name: "删除自建用户接收的消息",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.message.deleteMany({ where: { receiverUserId: { in: createdUserIds } } });
+          }
+        },
+      },
+      {
+        name: "清理自建用户操作日志",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
+          }
+        },
+      },
+      {
+        name: "删除自建临时用户",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+          }
+        },
+      },
+    ],
+    () => prisma.$disconnect(),
+  );
 });
 
 const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
@@ -140,6 +202,59 @@ const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
   }
   await fn();
 };
+
+// 幂等惰性 fixture: 无论第 1 个用例先跑还是第 3 个用例被 -t 单跑, 都确保 ctrA + ISSUED 发票存在且纳入清理数组
+async function ensureInvoicedContractA(): Promise<string> {
+  if (cachedInvoicedContractAId) return cachedInvoicedContractAId;
+  if (!customerAId) throw new Error("fixture setup failed: customerAId not initialized");
+  const salesA = buildSalesA();
+  const ctrA = await prisma.contract.create({
+    data: {
+      contractNo: `${TAG}-CA-CTR`,
+      customerId: customerAId,
+      customerName: `${TAG}-A客户`,
+      title: `${TAG}-A-title`,
+      serviceType: "OTHER",
+      signDate: new Date(Date.now() - 100 * 86400_000),
+      startDate: new Date(Date.now() - 100 * 86400_000),
+      endDate: new Date(Date.now() + 365 * 86400_000),
+      totalAmount: 10000,
+      taxRate: 0.06,
+      taxAmount: 566.04,
+      amountExcludingTax: 9433.96,
+      paymentMethod: "LUMP_SUM",
+      installmentPlan: [] as unknown as Parameters<typeof prisma.contract.create>[0]["data"]["installmentPlan"],
+      status: "ACTIVE",
+      ownerUserId: salesA.id,
+      signerId: salesA.id,
+      attachments: [] as unknown as Parameters<typeof prisma.contract.create>[0]["data"]["attachments"],
+      createdById: salesA.id,
+      updatedById: salesA.id
+    }
+  });
+  createdContractNos.push(ctrA.contractNo);
+  const inv = await createInvoice(buildAdmin(), {
+    contractId: ctrA.id,
+    invoiceNo: `${TAG}-INV-A`,
+    invoiceType: "VAT_SPECIAL",
+    amount: 1000,
+    taxRate: 0.06,
+    applyDate: new Date().toISOString(),
+    titleType: "COMPANY",
+    titleName: `${TAG}-抬头-A`,
+    taxNo: "91110000123456789X",
+    attachments: []
+  });
+  if (!inv) throw new Error("createInvoice returned null");
+  createdInvoiceIds.push(inv.id);
+  await invoiceAction(buildAdmin(), inv.id, { action: "submit" });
+  await invoiceAction(buildAdmin(), inv.id, {
+    action: "issue",
+    actualIssueDate: new Date(Date.now() - 60 * 86400_000).toISOString()
+  });
+  cachedInvoicedContractAId = ctrA.id;
+  return ctrA.id;
+}
 
 // 复用 invoice-aging 路由的 Zod schema 测校验
 const invoiceAgingQuerySchema = z.object({
@@ -178,53 +293,7 @@ describe("Zod 校验(invoice-aging query)", () => {
 
 describe("getInvoiceAging SALES 行级隔离", () => {
   it("SALES 只能看到自己 owner 合同下的发票(byCustomer 维度)", guard(async () => {
-    // salesA 的 customer 造一张合同 + 1 张超期发票
-    const salesA = buildSalesA();
-    const ctrA = await prisma.contract.create({
-      data: {
-        contractNo: `${TAG}-CA-CTR`,
-        customerId: customerAId!,
-        customerName: `${TAG}-A客户`,
-        title: `${TAG}-A-title`,
-        serviceType: "OTHER",
-        signDate: new Date(Date.now() - 100 * 86400_000),
-        startDate: new Date(Date.now() - 100 * 86400_000),
-        endDate: new Date(Date.now() + 365 * 86400_000),
-        totalAmount: 10000,
-        taxRate: 0.06,
-        taxAmount: 566.04,
-        amountExcludingTax: 9433.96,
-        paymentMethod: "LUMP_SUM",
-        installmentPlan: [] as unknown as Parameters<typeof prisma.contract.create>[0]["data"]["installmentPlan"],
-        status: "ACTIVE",
-        ownerUserId: salesA.id,
-        signerId: salesA.id,
-        attachments: [] as unknown as Parameters<typeof prisma.contract.create>[0]["data"]["attachments"],
-        createdById: salesA.id,
-        updatedById: salesA.id
-      }
-    });
-    createdContractNos.push(ctrA.contractNo);
-    contractAId = ctrA.id;
-    const inv = await createInvoice(buildAdmin(), {
-      contractId: ctrA.id,
-      invoiceNo: `${TAG}-INV-A`,
-      invoiceType: "VAT_SPECIAL",
-      amount: 1000,
-      taxRate: 0.06,
-      applyDate: new Date().toISOString(),
-      titleType: "COMPANY",
-      titleName: `${TAG}-抬头-A`,
-      taxNo: "91110000123456789X",
-      attachments: []
-    });
-    if (!inv) throw new Error("createInvoice returned null");
-    await invoiceAction(buildAdmin(), inv.id, { action: "submit" });
-    await invoiceAction(buildAdmin(), inv.id, {
-      action: "issue",
-      actualIssueDate: new Date(Date.now() - 60 * 86400_000).toISOString()
-    });
-    createdInvoiceIds.push(inv.id);
+    await ensureInvoicedContractA();
 
     // salesA 调用 — 应能看到自己 A 客户的发票
     const aResult = await getAgingByCustomer(buildSalesA(), { basis: "due", limit: 100 });
@@ -250,9 +319,10 @@ describe("getAgingByOwner SALES 隔离", () => {
 
 describe("getUninvoicedContracts 排除 ISSUED 发票", () => {
   it("已有 ISSUED 发票的合同不出现在结果中", guard(async () => {
+    const contractAId = await ensureInvoicedContractA();
     const r = await getUninvoicedContracts(buildAdmin(), { thresholdDays: 0, limit: 200 });
-    // 上面造的 ctrA 有 ISSUED 发票, 不应出现
-    expect(contractAId, "前置用例应已创建 ctrA 合同").toBeTruthy();
+    // ctrA 有 ISSUED 发票, 不应出现 (fixture 由本用例自行确保, 不依赖其它 it 先执行)
+    expect(contractAId).toBeTruthy();
     const hasInvoiced = r.find((x) => x.contractId === contractAId);
     expect(hasInvoiced).toBeUndefined();
   }));

@@ -10,6 +10,7 @@ import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vit
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import { getEmployeeProfile, updateEmployeeProfile } from "@/server/services/employee/profile";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 
 let dbReachable = false;
 let adminUser: { id: string; employeeNo: string; name: string; email: string } | null = null;
@@ -95,23 +96,43 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    if (createdProfileIds.length > 0) {
-      await prisma.employeeProfile.deleteMany({ where: { id: { in: createdProfileIds } } });
-    }
-    if (tempUserIds.length > 0) {
-      await prisma.employeeProfile.deleteMany({ where: { userId: { in: tempUserIds } } });
-      await prisma.operationLog.deleteMany({ where: { actorId: { in: tempUserIds } } });
-    }
-  } catch {
-    // ignore
-  } finally {
-    if (tempUserIds.length > 0) {
-      await prisma.employeeProfile.deleteMany({ where: { userId: { in: tempUserIds } } });
-      await prisma.user.deleteMany({ where: { id: { in: tempUserIds } } });
-    }
-    await prisma.$disconnect();
-  }
+  await runCleanupSteps(
+    [
+      {
+        name: "按追踪 id 删除员工档案",
+        run: async () => {
+          if (createdProfileIds.length > 0) {
+            await prisma.employeeProfile.deleteMany({ where: { id: { in: createdProfileIds } } });
+          }
+        },
+      },
+      {
+        name: "按自建用户删除员工档案",
+        run: async () => {
+          if (tempUserIds.length > 0) {
+            await prisma.employeeProfile.deleteMany({ where: { userId: { in: tempUserIds } } });
+          }
+        },
+      },
+      {
+        name: "清理自建用户操作日志",
+        run: async () => {
+          if (tempUserIds.length > 0) {
+            await prisma.operationLog.deleteMany({ where: { actorId: { in: tempUserIds } } });
+          }
+        },
+      },
+      {
+        name: "删除自建临时用户",
+        run: async () => {
+          if (tempUserIds.length > 0) {
+            await prisma.user.deleteMany({ where: { id: { in: tempUserIds } } });
+          }
+        },
+      },
+    ],
+    () => prisma.$disconnect(),
+  );
 });
 
 const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
@@ -278,8 +299,17 @@ describe("updateUserFullProfile (PR3)", () => {
       expect(saved?.position).toBe("P0-1 测试岗位");
     } finally {
       // 清理临时 profile、日志与临时用户 (子表随 profile Cascade 清理)
-      await prisma.employeeProfile.deleteMany({ where: { userId: tempId } });
-      await prisma.user.deleteMany({ where: { id: tempId } });
+      // 测试中途局部清理不传 disconnect, 每步独立隔离, 失败在跑完所有步骤后汇总抛出
+      await runCleanupSteps([
+        {
+          name: "删除新档案用例临时员工档案",
+          run: () => prisma.employeeProfile.deleteMany({ where: { userId: tempId } }),
+        },
+        {
+          name: "删除新档案用例临时用户",
+          run: () => prisma.user.deleteMany({ where: { id: tempId } }),
+        },
+      ]);
     }
   });
 
@@ -346,8 +376,16 @@ describe("EmployeeProfile 敏感字段清空 + 身份证查重", () => {
   const UNIQUE_ID_CARD = "110101199202020009";
 
   async function rmTempUsers(ids: string[]): Promise<void> {
-    await prisma.employeeProfile.deleteMany({ where: { userId: { in: ids } } });
-    await prisma.user.deleteMany({ where: { id: { in: ids } } });
+    await runCleanupSteps([
+      {
+        name: "删除身份证查重用例临时员工档案",
+        run: () => prisma.employeeProfile.deleteMany({ where: { userId: { in: ids } } }),
+      },
+      {
+        name: "删除身份证查重用例临时用户",
+        run: () => prisma.user.deleteMany({ where: { id: { in: ids } } }),
+      },
+    ]);
   }
 
   itDb("idCard/salary 传 null → 显式清空,未清字段不受影响", async () => {

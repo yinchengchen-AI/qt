@@ -24,6 +24,7 @@ import {
   getContractOperationLogs,
 } from "@/server/services/contract";
 import { GET as getPublishEligibility } from "@/app/api/contracts/[id]/publish-eligibility/route";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 
 // 路由测试用: mock requireSession 返回当前 actor (per-case 注入)
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
@@ -197,29 +198,67 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    if (cleanupInvoiceIds.length > 0) {
-      await prisma.invoice.deleteMany({ where: { id: { in: cleanupInvoiceIds } } });
-    }
-    if (cleanupPaymentIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { id: { in: cleanupPaymentIds } } });
-    }
-    if (cleanupContractIds.length > 0) {
-      await prisma.operationLog.deleteMany({ where: { entityId: { in: cleanupContractIds } } });
-    }
-    if (customerId) {
-      await prisma.contract.deleteMany({ where: { customerId } });
-      await prisma.customer.deleteMany({ where: { id: customerId } });
-    }
-  } catch {
-    // ignore
-  } finally {
-    if (createdUserIds.length > 0) {
-      await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
-      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
-    }
-    await prisma.$disconnect();
-  }
+  await runCleanupSteps(
+    [
+      {
+        name: "删除测试回款",
+        run: async () => {
+          if (cleanupPaymentIds.length > 0) {
+            await prisma.payment.deleteMany({ where: { id: { in: cleanupPaymentIds } } });
+          }
+        },
+      },
+      {
+        name: "删除测试发票",
+        run: async () => {
+          if (cleanupInvoiceIds.length > 0) {
+            await prisma.invoice.deleteMany({ where: { id: { in: cleanupInvoiceIds } } });
+          }
+        },
+      },
+      {
+        name: "删除合同关联操作日志",
+        run: async () => {
+          if (cleanupContractIds.length > 0) {
+            await prisma.operationLog.deleteMany({ where: { entityId: { in: cleanupContractIds } } });
+          }
+        },
+      },
+      {
+        name: "按客户删除测试合同",
+        run: async () => {
+          if (customerId) {
+            await prisma.contract.deleteMany({ where: { customerId } });
+          }
+        },
+      },
+      {
+        name: "删除测试客户",
+        run: async () => {
+          if (customerId) {
+            await prisma.customer.deleteMany({ where: { id: customerId } });
+          }
+        },
+      },
+      {
+        name: "清理自建用户操作日志",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
+          }
+        },
+      },
+      {
+        name: "删除自建临时用户",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+          }
+        },
+      },
+    ],
+    () => prisma.$disconnect(),
+  );
 });
 
 const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {

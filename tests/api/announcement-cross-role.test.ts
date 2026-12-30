@@ -13,6 +13,7 @@ import {
   listAnnouncements,
   softDeleteAnnouncement
 } from "@/server/services/message/announcement";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 
 let dbReachable = false;
 let adminUser: SessionUser | null = null;
@@ -71,25 +72,59 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    if (createdAnnouncementIds.length > 0) {
-      await prisma.announcement.deleteMany({ where: { id: { in: createdAnnouncementIds } } });
-    }
-    if (createdUserIds.length > 0) {
-      await prisma.announcement.deleteMany({ where: { publishUserId: { in: createdUserIds } } });
-      await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
-    }
-  } catch {
-    // ignore
-  } finally {
-    if (createdUserIds.length > 0) {
-      await prisma.announcement.deleteMany({ where: { publishUserId: { in: createdUserIds } } });
-      await prisma.announcementRead.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.message.deleteMany({ where: { receiverUserId: { in: createdUserIds } } });
-      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
-    }
-    await prisma.$disconnect();
-  }
+  await runCleanupSteps(
+    [
+      {
+        name: "按追踪 id 删除公告",
+        run: async () => {
+          if (createdAnnouncementIds.length > 0) {
+            await prisma.announcement.deleteMany({ where: { id: { in: createdAnnouncementIds } } });
+          }
+        },
+      },
+      {
+        name: "按发布人删除自建用户公告",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.announcement.deleteMany({ where: { publishUserId: { in: createdUserIds } } });
+          }
+        },
+      },
+      {
+        name: "删除自建用户公告已读记录",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.announcementRead.deleteMany({ where: { userId: { in: createdUserIds } } });
+          }
+        },
+      },
+      {
+        name: "删除自建用户接收的消息",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.message.deleteMany({ where: { receiverUserId: { in: createdUserIds } } });
+          }
+        },
+      },
+      {
+        name: "清理自建用户操作日志",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
+          }
+        },
+      },
+      {
+        name: "删除自建临时用户",
+        run: async () => {
+          if (createdUserIds.length > 0) {
+            await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+          }
+        },
+      },
+    ],
+    () => prisma.$disconnect(),
+  );
 });
 
 const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
