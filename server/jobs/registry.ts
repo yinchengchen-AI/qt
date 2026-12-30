@@ -9,6 +9,7 @@ import { runContractRenewalRemind } from "@/server/jobs/contract-renewal-remind"
 import { runDailyLinkageCheck } from "@/server/jobs/daily-linkage-check";
 import { runAiMaintenance } from "@/server/jobs/ai-maintenance";
 import { runScheduledAiWorker } from "@/server/services/ai/orchestrator";
+import { runAuditLogArchive } from '@/server/services/system/archive';
 
 export type JobRunContext = {
   now: Date;
@@ -225,6 +226,18 @@ export const JOB_DEFINITIONS: readonly JobDefinition[] = [
     inRunAll: true,
     manualEnabled: true,
     run: async () => wrap(await runScheduledAiWorker()),
+  },
+  {
+    code: 'audit-log-archive',
+    name: '审计日志归档清理',
+    description: '将超过保留年限的操作日志压缩上传至 MinIO 备份，校验成功后删除数据库超期记录',
+    scheduleText: '每天一次（随每小时 run-all 按 24h 最小间隔节流），另每月 1 号 cron 强制执行',
+    timeoutMs: 10 * 60_000,
+    inRunAll: true,
+    minIntervalHours: 24,
+    manualEnabled: true,
+    run: async (ctx) =>
+      runAuditLogArchive({ now: ctx.now, actorId: ctx.actorId, jobRunId: ctx.jobRunId }),
   },
 ];
 
