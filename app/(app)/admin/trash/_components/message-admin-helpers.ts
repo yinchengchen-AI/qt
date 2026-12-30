@@ -189,6 +189,10 @@ export function getMaintenanceNotice(
   }
 
   const status = jobRun.status;
+  const created =
+    typeof jobRun.created === 'number' && Number.isFinite(jobRun.created)
+      ? jobRun.created
+      : 0;
   const updated =
     typeof jobRun.updated === 'number' && Number.isFinite(jobRun.updated)
       ? jobRun.updated
@@ -201,7 +205,7 @@ export function getMaintenanceNotice(
       type: 'success',
       text:
         task === 'message-archive'
-          ? `归档完成，本次归档 ${updated} 条`
+          ? `归档完成，本次归档 ${created} 条`
           : `清理完成，本次清除 ${updated} 条`,
     };
   }

@@ -508,9 +508,19 @@ describe('消息面板纯逻辑：查询、权限、用户响应、维护结果�
     expect(
       h.getMaintenanceNotice('message-archive', {
         code: 0,
-        data: { skipped: false, jobRun: makeJobRun({ updated: 7 }), reason: null },
+        data: { skipped: false, jobRun: makeJobRun({ created: 7, updated: 0 }), reason: null },
       }),
     ).toEqual({ type: 'success', text: '归档完成，本次归档 7 条' });
+    expect(
+      h.getMaintenanceNotice('message-archive', {
+        code: 0,
+        data: {
+          skipped: false,
+          jobRun: makeJobRun({ status: 'SUCCESS', created: undefined, updated: 99 }),
+          reason: null,
+        },
+      }),
+    ).toEqual({ type: 'success', text: '归档完成，本次归档 0 条' });
     expect(
       h.getMaintenanceNotice('message-recycle-purge', {
         code: 0,
@@ -979,7 +989,7 @@ describe('MessageAdminPanels 组件行为与权限显隐', () => {
     const mod = await loadPanels();
     const archivePlan = installFetch({
       maintenanceResults: [
-        { code: 0, data: { jobRun: makeJobRun({ updated: 5 }), skipped: false, reason: null } },
+        { code: 0, data: { jobRun: makeJobRun({ created: 5, updated: 0 }), skipped: false, reason: null } },
         { code: 0, data: { jobRun: null, skipped: true, reason: '已有同名任务运行中' } },
         { code: 0, data: { jobRun: null, skipped: false, reason: null } },
         {

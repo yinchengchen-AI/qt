@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Prisma } from '@prisma/client';
 import type { JobResult } from '@/server/jobs/runner';
+import { getMaintenanceNotice } from '@/app/(app)/admin/trash/_components/message-admin-helpers';
 
 const mocks = vi.hoisted(() => {
   const calls: string[] = [];
@@ -80,8 +81,13 @@ const mocks = vi.hoisted(() => {
     getConfig: vi.fn((key: string): unknown =>
       key === 'ai.usageDetailRetentionDays' ? 1 : undefined
     ),
+    runMessageArchive: vi.fn(async () => ({ archived: 0, batch: 0, remaining: 0, afterDays: 90 })),
   };
 });
+
+vi.mock('@/server/jobs/message-archive', () => ({
+  runMessageArchive: mocks.runMessageArchive,
+}));
 
 vi.mock('@/server/services/system/config', () => ({
   ensureConfigFresh: mocks.ensureConfigFresh,
@@ -448,5 +454,33 @@ describe('AI 日聚合幂等清理', () => {
     });
     expect(def!.description).toContain('系统参数');
     expect(def!.description).not.toContain('180 天前');
+  });
+  it('message-archive 注册表把 archived 映射到 created 且手动提示读取同一字段', async () => {
+    mocks.runMessageArchive.mockResolvedValueOnce({
+      archived: 9,
+      batch: 12,
+      remaining: 3,
+      afterDays: 90,
+    });
+    const def = JOB_DEFINITIONS.find((item) => item.code === 'message-archive');
+    expect(def).toBeDefined();
+
+    const now = new Date('2026-12-29T12:00:00+08:00');
+    const res = await def!.run({ now, jobRunId: 'jr-message-archive' });
+    expect(res).toEqual({
+      created: 9,
+      scanned: 12,
+      summary: { archived: 9, remaining: 3, afterDays: 90 },
+    });
+    expect(res.updated).toBeUndefined();
+
+    const notice = getMaintenanceNotice('message-archive', {
+      code: 0,
+      data: {
+        skipped: false,
+        jobRun: { status: 'SUCCESS', created: res.created, updated: res.updated ?? 0 },
+      },
+    });
+    expect(notice).toEqual({ type: 'success', text: '归档完成，本次归档 9 条' });
   });
 });
