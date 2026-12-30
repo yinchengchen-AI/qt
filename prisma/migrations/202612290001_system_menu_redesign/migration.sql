@@ -1,10 +1,11 @@
 -- 系统菜单重构 Batch 1:
---   1) 新增 SystemConfig / JobRun / AiUsageDailyStat / ArchiveBatch 四张基础表并显式 GRANT 给 qt_app
---   2) OperationLog 增加 (entity, action, at) 索引, 并订正 Auth 登录失败类日志的 status 为 FAILURE
---   3) Customer.unifiedSocialCreditCode 改为仅约束未软删行的部分唯一索引 (支持软删后重建同信用代码客户)
---   4) 幂等补齐 Role.permissions (ADMIN 并入新系统资源; 非 ADMIN 按 DICTIONARY / OPERATION_LOG 权限映射)
+-- 拆为 3 段短事务并设置 5s lock_timeout, 避免跨步骤持有锁形成 AB-BA 死锁或长时间冻结锁队列:
+--   Tx1: 仅新增 SystemConfig / JobRun / AiUsageDailyStat / ArchiveBatch 四张基础表、表内索引与 GRANT (不碰旧表)
+--   Tx2: 单独建 OperationLog (entity, action, at) 索引并立即提交释放 SHARE 锁
+--   Tx3: 先订正 Auth 日志 status、再幂等补齐 Role.permissions, 最后对 Customer 重建部分唯一索引后立即提交
 
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE IF NOT EXISTS "SystemConfig" (
   "key"         VARCHAR(120) NOT NULL,
@@ -92,11 +93,17 @@ CREATE INDEX IF NOT EXISTS "ArchiveBatch_createdAt_idx" ON "ArchiveBatch" ("crea
 
 GRANT ALL ON TABLE "ArchiveBatch" TO qt_app;
 
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
 CREATE INDEX IF NOT EXISTS "OperationLog_entity_action_at_idx" ON "OperationLog" ("entity", "action", "at");
 
-ALTER TABLE "Customer" DROP CONSTRAINT IF EXISTS "Customer_unifiedSocialCreditCode_key";
-DROP INDEX IF EXISTS "Customer_unifiedSocialCreditCode_key";
-CREATE UNIQUE INDEX "Customer_unifiedSocialCreditCode_key" ON "Customer" ("unifiedSocialCreditCode") WHERE "unifiedSocialCreditCode" IS NOT NULL AND "deletedAt" IS NULL;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 UPDATE "OperationLog" SET "status" = 'FAILURE' WHERE "entity" = 'Auth' AND "action" IN ('LOGIN_FAIL','LOGIN_LOCKED','LOGIN_RATE_LIMITED','PASSWORD_RESET_INVALID') AND "status" = 'SUCCESS';
 
@@ -202,5 +209,9 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+ALTER TABLE "Customer" DROP CONSTRAINT IF EXISTS "Customer_unifiedSocialCreditCode_key";
+DROP INDEX IF EXISTS "Customer_unifiedSocialCreditCode_key";
+CREATE UNIQUE INDEX "Customer_unifiedSocialCreditCode_key" ON "Customer" ("unifiedSocialCreditCode") WHERE "unifiedSocialCreditCode" IS NOT NULL AND "deletedAt" IS NULL;
 
 COMMIT;
