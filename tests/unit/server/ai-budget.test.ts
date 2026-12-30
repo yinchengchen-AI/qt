@@ -2,13 +2,33 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 
 const cfg = vi.hoisted(() => ({ map: new Map<string, unknown>() }));
-const mocks = vi.hoisted(() => ({
-  aggregate: vi.fn(async (): Promise<{ _sum: { costEstimate: unknown } }> => ({ _sum: { costEstimate: 95 } })),
-  count: vi.fn(async () => 2),
-  create: vi.fn(async (_args: { data: { status: string; errorMessage: string; costEstimate: unknown; userId: string } }) => ({ id: 'u-log-1' })),
-  opLogFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
-  audit: vi.fn(async (_tx: unknown, _input: { action: string; entity: string; entityId: string; after: { threshold: number; percent: number } }) => ({})),
-}));
+type AuditCallInput = { action: string; entity: string; entityId: string; after: { threshold: number; percent: number; [key: string]: unknown } };
+const trace = vi.hoisted(() => ({ events: [] as string[] }));
+const mocks = vi.hoisted(() => {
+  const txExecuteRaw = vi.fn(async (..._args: unknown[]) => 1);
+  const txOpLogFindFirst = vi.fn(async (): Promise<{ id: string } | null> => null);
+  const txOpLogUpdate = vi.fn(async (_args: unknown) => ({}));
+  const tx = {
+    $executeRaw: txExecuteRaw,
+    operationLog: {
+      findFirst: txOpLogFindFirst,
+      update: txOpLogUpdate,
+      create: vi.fn(async () => ({ id: 'warn-tx-create' })),
+    },
+  };
+  return {
+    aggregate: vi.fn(async (): Promise<{ _sum: { costEstimate: unknown } }> => ({ _sum: { costEstimate: 95 } })),
+    count: vi.fn(async () => 2),
+    create: vi.fn(async (_args: { data: { status: string; errorMessage: string; costEstimate: unknown; userId: string } }) => ({ id: 'u-log-1' })),
+    opLogFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
+    audit: vi.fn(async (_tx: unknown, input: AuditCallInput): Promise<{ id: string; diff: { before: null; after: Record<string, unknown> } }> => ({ id: 'warn-1', diff: { before: null, after: input.after } })),
+    txExecuteRaw,
+    txOpLogFindFirst,
+    txOpLogUpdate,
+    tx,
+    transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(tx)),
+  };
+});
 
 vi.mock('@/server/services/system/config', () => ({
   ensureConfigFresh: vi.fn(async () => {}),
@@ -18,11 +38,11 @@ vi.mock('@/server/audit', () => ({ audit: mocks.audit }));
 vi.mock('@/server/db/prisma', () => ({
   prisma: {
     aiUsageLog: { aggregate: mocks.aggregate, count: mocks.count, create: mocks.create },
-    operationLog: { findFirst: mocks.opLogFindFirst },
+    operationLog: { findFirst: mocks.opLogFindFirst, update: mocks.txOpLogUpdate },
+    $transaction: mocks.transaction,
   },
 }));
 
-import { prisma } from '@/server/db/prisma';
 import {
   assertWithinBudget,
   computeMonthStart,
@@ -37,6 +57,11 @@ describe('AI 预算引擎', () => {
     mocks.create.mockReset();
     mocks.opLogFindFirst.mockReset();
     mocks.audit.mockReset();
+    mocks.txExecuteRaw.mockReset();
+    mocks.txOpLogFindFirst.mockReset();
+    mocks.txOpLogUpdate.mockReset();
+    mocks.transaction.mockReset();
+    trace.events.length = 0;
     cfg.map.clear();
     cfg.map.set('ai.monthlyBudgetUsd', '100');
     cfg.map.set('ai.budgetMode', 'WARN');
@@ -45,7 +70,20 @@ describe('AI 预算引擎', () => {
     mocks.count.mockResolvedValue(2);
     mocks.create.mockResolvedValue({ id: 'u-log-1' });
     mocks.opLogFindFirst.mockResolvedValue(null);
-    mocks.audit.mockResolvedValue({});
+    mocks.audit.mockImplementation(async (_tx, input) => {
+      trace.events.push('audit');
+      return { id: 'warn-1', diff: { before: null, after: input.after } };
+    });
+    mocks.txExecuteRaw.mockImplementation(async () => {
+      trace.events.push('lock');
+      return 1;
+    });
+    mocks.txOpLogFindFirst.mockImplementation(async () => {
+      trace.events.push('tx.findFirst');
+      return null;
+    });
+    mocks.txOpLogUpdate.mockImplementation(async () => ({}));
+    mocks.transaction.mockImplementation(async (cb) => cb(mocks.tx));
   });
 
   it('computeMonthStart 东八区当月 1 号零点', () => {
@@ -77,7 +115,7 @@ describe('AI 预算引擎', () => {
     const now = new Date('2026-12-29T10:00:00+08:00');
     await recordBudgetWarningIfCrossed(now);
     expect(mocks.audit).toHaveBeenCalledTimes(1);
-    expect(mocks.audit.mock.calls[0]?.[0]).toBe(prisma);
+    expect(mocks.audit.mock.calls[0]?.[0]).toBe(mocks.tx);
     const input = mocks.audit.mock.calls[0]?.[1];
     expect(input?.action).toBe('AI_BUDGET_WARNING');
     expect(input?.entity).toBe('SystemConfig');
@@ -91,10 +129,35 @@ describe('AI 预算引擎', () => {
       },
       select: { id: true },
     });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.txOpLogFindFirst).toHaveBeenCalledTimes(1);
+    expect(mocks.txOpLogUpdate).not.toHaveBeenCalled();
+    expect(trace.events).toEqual(['lock', 'tx.findFirst', 'audit']);
     mocks.audit.mockClear();
+    mocks.transaction.mockClear();
     mocks.opLogFindFirst.mockResolvedValueOnce({ id: 'existing' });
     await recordBudgetWarningIfCrossed(now);
     expect(mocks.audit).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('audit 返回值被脱敏时同事务补回数值 threshold 且保留其它脱敏字段', async () => {
+    mocks.audit.mockImplementationOnce(async (_tx, input) => ({
+      id: 'warn-redacted',
+      diff: {
+        before: null,
+        after: Object.fromEntries(Object.keys(input.after).map((k) => [k, '<redacted>'])),
+      },
+    }));
+    await recordBudgetWarningIfCrossed(new Date('2026-12-29T10:00:00+08:00'));
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.txOpLogUpdate).toHaveBeenCalledTimes(1);
+    const updateArgs = mocks.txOpLogUpdate.mock.calls[0]?.[0] as { where: { id: string }; data: { diff: { before: null; after: Record<string, unknown> } } } | undefined;
+    expect(updateArgs?.where.id).toBe('warn-redacted');
+    expect(updateArgs?.data.diff.after.threshold).toBe(80);
+    expect(typeof updateArgs?.data.diff.after.threshold).toBe('number');
+    expect(updateArgs?.data.diff.after.category).toBe('<redacted>');
+    expect(updateArgs?.data.diff.before).toBeNull();
   });
 
   it('BLOCK 模式未超预算时放行且不写失败日志', async () => {

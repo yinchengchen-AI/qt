@@ -1,4 +1,5 @@
 import { prisma } from '@/server/db/prisma';
+import type { Prisma } from '@prisma/client';
 import { ApiError } from '@/server/http/api';
 import { ERROR_CODES } from '@/lib/types/errors';
 import { ensureConfigFresh, getConfig } from '@/server/services/system/config';
@@ -112,20 +113,44 @@ export async function recordBudgetWarningIfCrossed(now = new Date()): Promise<vo
   const ratio = budgetNum > 0 ? used / budgetNum : 0;
   const threshold = ratio >= 1 ? 100 : ratio * 100 >= warnPercent ? warnPercent : null;
   if (threshold === null) return;
-  const existing = await prisma.operationLog.findFirst({
-    where: {
-      action: 'AI_BUDGET_WARNING',
-      at: { gte: ms },
-      diff: { path: ['after', 'threshold'], equals: threshold },
-    },
-    select: { id: true },
-  });
-  if (existing) return;
-  await audit(prisma, {
-    actorId: SYSTEM_USER_ID,
+  const warnWhere = {
     action: 'AI_BUDGET_WARNING',
-    entity: 'SystemConfig',
-    entityId: 'ai.monthlyBudgetUsd',
-    after: { category: 'ai', threshold, used, budget: budgetNum, percent: Math.round(ratio * 1000) / 10 },
+    at: { gte: ms },
+    diff: { path: ['after', 'threshold'], equals: threshold },
+  };
+  const existingFast = await prisma.operationLog.findFirst({ where: warnWhere, select: { id: true } });
+  if (existingFast) return;
+
+  const payload = { category: 'ai', threshold, used, budget: budgetNum, percent: Math.round(ratio * 1000) / 10 };
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ai-budget-warning')::bigint)`;
+    const existing = await tx.operationLog.findFirst({ where: warnWhere, select: { id: true } });
+    if (existing) return;
+    const created = await audit(tx, {
+      actorId: SYSTEM_USER_ID,
+      action: 'AI_BUDGET_WARNING',
+      entity: 'SystemConfig',
+      entityId: 'ai.monthlyBudgetUsd',
+      after: payload,
+    });
+    // AUDIT_FULL_PAYLOAD=false 时 audit 会把 after 值替换为 "<redacted>"；
+    // threshold 为非敏感预算档位数字，同事务补回数值以保持 diff.after.threshold 去重契约。
+    const diffObj = created.diff && typeof created.diff === 'object' && !Array.isArray(created.diff)
+      ? (created.diff as Record<string, unknown>)
+      : null;
+    const afterObj = diffObj?.after && typeof diffObj.after === 'object' && !Array.isArray(diffObj.after)
+      ? (diffObj.after as Record<string, unknown>)
+      : null;
+    if (!afterObj || afterObj.threshold !== threshold) {
+      await tx.operationLog.update({
+        where: { id: created.id },
+        data: {
+          diff: {
+            before: null,
+            after: { ...(afterObj ?? {}), threshold },
+          } as Prisma.InputJsonValue,
+        },
+      });
+    }
   });
 }
