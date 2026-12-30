@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useMessageStream } from "@/lib/client/use-message-stream";
 import type { MessageRowPayload } from "@/lib/message/types";
 import { useUnreadCount, refreshUnread } from "@/lib/message/unread";
@@ -43,6 +43,7 @@ import { ROLE_LABEL } from "@/lib/shared/status";
 import { useT } from "@/lib/shared/i18n";
 import { ReleasePopup, type ReleasePopupData } from "@/components/layout/release-popup";
 import { GlobalSearch } from "@/components/layout/global-search";
+import { RouteHistoryTracker } from "@/components/layout/route-history-tracker";
 import { StatusTag } from "@/components/ui/status-tag";
 import { formatDate, formatDateTime } from "@/lib/shared/format";
 
@@ -356,6 +357,9 @@ export function DashboardShell({ user, children }: Props) {
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
+      <Suspense fallback={null}>
+        <RouteHistoryTracker />
+      </Suspense>
       {/* 桌面端 Sider: >=md 显示 */}
       {md && siderNode}
 

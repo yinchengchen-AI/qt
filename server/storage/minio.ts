@@ -12,6 +12,7 @@ import {
 // 但 MinIO 2025+ 默认开启 CORS(响应 Access-Control-Allow-Origin 反射 Origin),
 // 浏览器预检/上传/下载都正常,所以下面这行只是 best-effort 兜底,失败就 log。
 import { env, isMinioEnabled } from "@/server/config/env";
+import { MAX_UPLOAD_FILE_SIZE, UPLOAD_ALLOWED_MIME_TYPES } from "@/lib/validators/upload";
 
 // 单例(避免每次请求都新建 client)
 let _client: S3Client | null = null;
@@ -102,28 +103,9 @@ function buildAllowedOrigins(): string[] {
 //   - image/svg+xml / text/html / application/javascript: 可内嵌脚本,等同任意 XSS
 //   - video/* / audio/*: 当前业务无场景,后续如要加再单独评审
 //   - application/x-msdownload 等可执行类型: 永远不收
-export const ALLOWED_MIME_TYPES = new Set<string>([
-  // 文档
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  // 图片
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "image/bmp",
-  "image/tiff",
-  // 文本
-  "text/plain",
-  "text/csv",
-  // 压缩包
-  "application/zip"
-]);
+export const ALLOWED_MIME_TYPES = new Set<string>(UPLOAD_ALLOWED_MIME_TYPES);
 
-export const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
+export const MAX_FILE_SIZE = MAX_UPLOAD_FILE_SIZE;
 
 export function isAllowedMimeType(mime: string): boolean {
   return ALLOWED_MIME_TYPES.has(mime);

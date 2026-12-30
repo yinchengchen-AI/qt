@@ -8,6 +8,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useCallback } from "react";
+import { canGoBackInApp } from "./route-history";
 
 /**
  * 返回函数 (历史优先, fallback 兜底)
@@ -22,13 +23,8 @@ import { useCallback } from "react";
 export function useGoBack(fallback: string) {
   const router = useRouter();
   return useCallback(() => {
-    // 优先走浏览历史. App Router 下 router.back() 在 prefetch + 软导航场景可能
-    // 没历史, 用 history.length + referrer origin 一起判断, 跨域也走 fallback
-    if (
-      typeof window !== "undefined" &&
-      window.history.length > 1 &&
-      document.referrer.startsWith(window.location.origin)
-    ) {
+    // document.referrer 在 SPA 导航中不会更新；改由 RouteHistoryTracker 维护应用内路由栈。
+    if (canGoBackInApp()) {
       router.back();
     } else {
       router.push(fallback);

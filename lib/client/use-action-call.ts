@@ -9,6 +9,8 @@ export type UseActionCallOptions = {
   reload?: () => unknown;
   /** 成功提示;默认 "操作成功" */
   successMessage?: string;
+  /** 按动作与返回数据定制成功提示；返回 null 则不弹默认成功提示。 */
+  formatSuccessMessage?: (action: string, data: unknown) => string | null;
 };
 
 export type RunResult = boolean;
@@ -29,12 +31,22 @@ export function useActionCall(options: UseActionCallOptions) {
           credentials: "include",
           body: JSON.stringify(body)
         });
-        const j = await res.json();
-        if (j.code !== 0) {
-          message.error(j.message);
+        const text = await res.text();
+        let j: { code?: number; message?: string; data?: unknown };
+        try {
+          j = JSON.parse(text) as typeof j;
+        } catch {
+          message.error(`请求失败（HTTP ${res.status}），服务器返回了非预期响应`);
           return false;
         }
-        message.success(options.successMessage ?? "操作成功");
+        if (!res.ok || j.code !== 0) {
+          message.error(j.message || `请求失败（HTTP ${res.status}）`);
+          return false;
+        }
+        const custom = options.formatSuccessMessage?.(action, j.data);
+        if (custom !== null) {
+          message.success(custom ?? options.successMessage ?? "操作成功");
+        }
         if (options.reload) await options.reload();
         return true;
       } catch (e) {
