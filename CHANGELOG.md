@@ -2,6 +2,15 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.30.1(2026-12-30)修复 v0.30.0 CI 附件上传测试暴露的存储桶校验顺序问题
+
+`v0.30.0` 推送后 GitHub Actions 真实 PG16（无 MinIO 环境变量）CI 兜底发现：`tests/api/contract-deliverable-attachments.test.ts` 原在 fixture 不足时静默早退（本次零断言治理后已改为真实执行 15 条用例），暴露出 `presignUpload` 在权限/参数校验之前就解析 MinIO 桶名（`getBucket()`），在无 MinIO 环境下把本应有的 `VALIDATION_FAILED`/`NOT_FOUND`/`FORBIDDEN` 变成 `MINIO_BUCKET 未配置`。**DB schema 无变化**（不新增迁移，`202612290001_system_menu_redesign` 与 v0.30.0 完全相同）。
+
+### 变更
+
+- **fix(attachment)**：`presignUpload` 将目标参数与归属/写权限校验前置到 `ensureBucketAndCors()`/`getBucket()` 之前——未关联合同、合同不存在/已软删、无写权限的请求在未配置 MinIO 时也返回准确的 4xx 业务错误；存储桶检查仅在真正落 `Attachment` 记录前执行。上传代理 URL 生成仍不直接调用 S3，业务行为与权限规则不变。
+- **test(attachment)**：`contract-deliverable-attachments.test.ts` 为 `getBucket` 增加仅在 `process.env.MINIO_BUCKET` 缺失时的测试桶名回退（本地 `.env` 有配置时仍用真实桶名，CI 下真实 `ensureBucketAndCors` 首行 return 不发网络请求），不跳过任何用例、不放宽原断言；本地已在模拟 CI 无 MinIO 环境与正常 `.env` 环境分别跑通全量 233 文件 / 1884 用例。
+
 ## v0.30.0(2026-12-30)【系统】菜单重构：参数在线治理、任务调度可视与数据生命周期闭环
 
 本次重构把原先分散、依赖改 `.env` 重启或仅限 ADMIN 硬编码的系统后台能力，收敛为「员工管理」之外的【系统】5 个子菜单与统一 RBAC 资源权限。围绕运行可观测、参数在线治理、字典引用保护、软删安全恢复、审计合规留存与 AI 成本/队列治理补齐闭环，并将更新日志移到所有角色都能直接找到的头像下拉入口。**本版核心收益是配置调整免重启、后台任务执行可追踪、删除与恢复有预检和边界、日志与 AI 明细清理前先安全归档/聚合。**
