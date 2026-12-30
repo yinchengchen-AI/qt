@@ -30,7 +30,7 @@ const MAX_RANGE_DAYS = 2000;
 const SUBSET_DETAIL_NOTE =
   '按状态/缓存命中/反馈筛选时，汇总、趋势与分摊基于现存调用明细计算；超出明细保留期已清理的历史不纳入子集统计。';
 const MERGE_DETAIL_NOTE =
-  '部分早期日期超出明细保留期且无完整日聚合覆盖，该部分历史未计入统计。';
+  '部分早期调用明细已超出保留期清理，上方汇总与趋势包含完整历史聚合，下方明细仅展示现存记录';
 
 /** 主路由与导出路由共用的筛选 query schema（cacheHit 字符串在路由层转 boolean）。 */
 export const aiUsageFilterSchema = z.object({
@@ -703,7 +703,9 @@ export async function fetchFactsForRange(
 
   const facts = [...factsFromDailyStats(dailyRows), ...factsFromUsageLogs(detailLogRows)];
   const partialDetailNote =
-    earliestDetail && rangeFrom.getTime() < earliestDetail.createdAt.getTime() ? MERGE_DETAIL_NOTE : null;
+    coveredSet.size > 0 && (!earliestDetail || rangeFrom.getTime() < earliestDetail.createdAt.getTime())
+      ? MERGE_DETAIL_NOTE
+      : null;
   return { facts, allDates, partialDetailNote };
 }
 

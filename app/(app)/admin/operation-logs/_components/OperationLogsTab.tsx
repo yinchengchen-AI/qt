@@ -153,6 +153,7 @@ export type LogTabFilter = {
   entity?: string;
   status?: string;
   requestId?: string;
+  action?: string;
 };
 
 export function OperationLogsTab({
@@ -203,6 +204,7 @@ export function OperationLogsTab({
       entity: initialFilter.entity,
       status: initialFilter.status,
       requestId: initialFilter.requestId,
+      action: initialFilter.action,
     });
     void Promise.resolve(formRef.current?.submit()).catch(() => {});
     onConsumeInitialFilter?.();

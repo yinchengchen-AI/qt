@@ -16,6 +16,7 @@ type LogPresetFilter = {
   entity?: string;
   status?: string;
   requestId?: string;
+  action?: string;
 };
 
 const TABS = new Set(['logs', 'security', 'retention']);
@@ -27,7 +28,7 @@ function Inner() {
   const tab = TABS.has(rawTab) ? rawTab : 'logs';
   const [pendingFilter, setPendingFilter] = useState<LogPresetFilter | undefined>(() => {
     const fromUrl: LogPresetFilter = {};
-    for (const k of ['preset', 'keyword', 'ip', 'entity', 'status', 'requestId'] as const) {
+    for (const k of ['preset', 'keyword', 'ip', 'entity', 'status', 'requestId', 'action'] as const) {
       const v = sp.get(k);
       if (v) (fromUrl as Record<string, string>)[k] = v;
     }

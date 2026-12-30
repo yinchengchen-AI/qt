@@ -677,10 +677,24 @@ describe('fetchFactsForRange 零重复零遗漏合并', () => {
     const today = businessIsoDate(new Date());
     const d2 = shiftIso(today, -2);
     const d1 = shiftIso(today, -1);
+    dbState.daily = [makeDaily({ date: d2, feature: 'F1', callCount: 2 })];
     dbState.logs = [makeLog({ createdAt: new Date(dayStart(d1).getTime() + 3_600_000), feature: 'F1' })];
     const result = await fetchFactsForRange(dayStart(d2), endOfDay(d1), { feature: 'F1' });
     expect(result.facts.length).toBeGreaterThan(0);
-    expect(result.partialDetailNote).toBe('部分早期日期超出明细保留期且无完整日聚合覆盖，该部分历史未计入统计。');
+    expect(result.partialDetailNote).toBe('部分早期调用明细已超出保留期清理，上方汇总与趋势包含完整历史聚合，下方明细仅展示现存记录');
+    expect(result.partialDetailNote).not.toContain('未计入统计');
+    expect(result.partialDetailNote).toContain('上方汇总与趋势包含完整历史聚合');
+  });
+
+  it('全量合并范围早于最早明细但无任何日聚合覆盖日期时不返回 partialDetailNote', async () => {
+    const today = businessIsoDate(new Date());
+    const d2 = shiftIso(today, -2);
+    const d1 = shiftIso(today, -1);
+    dbState.daily = [];
+    dbState.logs = [makeLog({ createdAt: new Date(dayStart(d1).getTime() + 3_600_000), feature: 'F1' })];
+    const result = await fetchFactsForRange(dayStart(d2), endOfDay(d1), { feature: 'F1' });
+    expect(result.facts.length).toBeGreaterThan(0);
+    expect(result.partialDetailNote).toBeNull();
   });
 
   it.each([
@@ -785,7 +799,9 @@ describe('getAiUsageDashboard 与 service 权限', () => {
     expect(result.byUser.map((u) => u.label)).toEqual(['张三']);
     expect(result.budget).toMatchObject({ monthlyBudgetUsd: 10, mode: 'WARN', warnPercent: 80 });
     expect(typeof result.budget.usedUsd).toBe('number');
-    expect(result.partialDetailNote).toBe('部分早期日期超出明细保留期且无完整日聚合覆盖，该部分历史未计入统计。');
+    expect(result.partialDetailNote).toBe('部分早期调用明细已超出保留期清理，上方汇总与趋势包含完整历史聚合，下方明细仅展示现存记录');
+    expect(result.partialDetailNote).not.toContain('未计入统计');
+    expect(result.partialDetailNote).toContain('上方汇总与趋势包含完整历史聚合');
   });
 
   it('getAiUsageDashboard 系统行 task 为 null、byUser 系统标签、userKeyword 无命中双路短路、子集筛选同步 list', async () => {

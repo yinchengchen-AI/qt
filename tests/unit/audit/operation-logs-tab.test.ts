@@ -657,8 +657,45 @@ describe('OperationLogsTab 预设、requestId 与联动行为', () => {
     expect(qs.get('ip')).toBe('10.1');
     expect(qs.get('preset')).toBe('auth');
     expect(qs.get('requestId')).toBeNull();
+    expect(qs.get('action')).toBeNull();
     expect(getSegmented(harness).value).toBe('auth');
     expect(onConsume).toHaveBeenCalledTimes(1);
+    harness.unmount();
+  });
+
+  it('initialFilter.action 在 meta actions 尚未提供候选时也经 submit 发出带 action 的请求', async () => {
+    fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input);
+      if (url.startsWith('/api/operation-logs/meta')) {
+        return new Promise<Response>(() => {});
+      }
+      if (url.startsWith('/api/operation-logs?')) {
+        return jsonResponse({
+          code: 0,
+          data: { list: [], total: 0, page: 1, pageSize: 20 },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    const harness = await mountTab();
+    const sim = createProTableSubmitSimulator(harness);
+    sim.attach();
+    fetchMock.mockClear();
+
+    const onConsume = vi.fn();
+    await harness.updateProps({
+      initialFilter: { action: 'AI_BUDGET_WARNING' },
+      onConsumeInitialFilter: onConsume,
+    });
+    await sim.settle();
+
+    expect(onConsume).toHaveBeenCalledTimes(1);
+    expect(sim.submitSpy).toHaveBeenCalledTimes(1);
+    expect(sim.errors).toEqual([]);
+    const urls = listRequestUrls(fetchMock);
+    expect(urls.length).toBeGreaterThan(0);
+    const qs = new URL(urls.at(-1)!, 'http://x').searchParams;
+    expect(qs.get('action')).toBe('AI_BUDGET_WARNING');
     harness.unmount();
   });
 
@@ -766,7 +803,7 @@ describe('审计日志三 Tab 容器 page.tsx', () => {
   });
 
   it('支持 URL 初始筛选参数，安全审计 onViewLogs 写入 pendingFilter 并跳回 logs，consume 回调引用稳定', async () => {
-    navState.search = 'tab=logs&preset=failure&keyword=HT1';
+    navState.search = 'tab=logs&preset=failure&keyword=HT1&action=AI_BUDGET_WARNING';
     const { outer, inner } = await mountContainer();
 
     const items0 = getTabsProps(inner).items;
@@ -774,6 +811,7 @@ describe('审计日志三 Tab 容器 page.tsx', () => {
     expect(logsChild0.props.initialFilter).toEqual({
       preset: 'failure',
       keyword: 'HT1',
+      action: 'AI_BUDGET_WARNING',
     });
     const consume0 = logsChild0.props.onConsumeInitialFilter as () => void;
     expect(typeof consume0).toBe('function');
