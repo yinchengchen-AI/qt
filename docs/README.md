@@ -19,7 +19,7 @@
 | [ops/deploy-current.md](ops/deploy-current.md) | **当前部署流程** (v0.13.8+);日常部署只看这份 |
 | [ops/deploy-history/](ops/deploy-history/) | 历史部署记录与事故复盘 (v0.1.0 ~ v0.13.7) |
 | [ops/db-bootstrap.md](ops/db-bootstrap.md) | 数据库初始化 / 迁移漂移恢复 |
-| [ops/dictionary-maintenance.md](ops/dictionary-maintenance.md) | 字典维护 (合同状态 / 客户类型 等) |
+| [ops/dictionary-maintenance.md](ops/dictionary-maintenance.md) | 字典与在线参数维护 (5 类可维护 / 10 类系统只读 / 2 类历史归档，23 项参数白名单) |
 
 ## 架构 (architecture/)
 

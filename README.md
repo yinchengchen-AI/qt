@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.29.0-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.30.0-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.29.0**(2026-12-29)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.30.0**(2026-12-30)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-12-29 — DeepSeek 重规划：合同原件预填/研判与低效推送治理 -->
+<!-- 最近更新于 2026-12-30 — 【系统】菜单重构：参数在线治理、任务调度可视与数据生命周期闭环 -->
 
 ---
 
@@ -401,6 +401,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.30.0(2026-12-30)【系统】菜单重构：参数在线治理、任务调度可视与数据生命周期闭环
+
+本版将左侧「系统」重组为「系统概览 / 字典与参数 / 审计日志 / 回收与归档 / AI 用量与任务」5 个子菜单（`/admin` 按权限顺序落到首个可读子页，员工列表/角色权限/部门管理归入「员工管理」），「更新日志」移至右上角头像下拉 `/releases` 并支持展开自动标读、全部已读与阅读统计。23 项白名单参数（业务参数 10 项、留存治理 1 项、AI 策略 12 项）支持在线保存与恢复默认，按 DB > env > 默认三级回退并落审计，免重启生效（进程缓存 TTL 15s）。字典收敛为 5 类可维护 + 10 类系统只读 + 2 类历史归档，提供业务引用计数、停用中文保留与 Excel 预检导入/导出；回收与归档合并客户/合同/附件/公告 4 类业务回收与消息归档/回收，支持恢复冲突预检、父客户连带、同批附件与草稿恢复及信用代码释放，合同删除预检仅可确认级联未删附件、DRAFT 发票与 PLANNED 回款，其余状态一律硬阻碍。审计日志整合操作日志/安全审计/留存治理，支持登录锁定账号解锁与保留年限 3～10 年在线调整，超期日志先 gzip 上传 MinIO `audit-archive/` 经 HeadObject 校验并建 `ArchiveBatch` 后再按确切 id 分块删库（归档失败绝不删库）；定时任务统一落 `JobRun` 并接入健康探针、单飞保护与手动执行。AI 用量在明细超期清理前先按东八区已结束整天幂等聚合到 `AiUsageDailyStat` 再删并与现存明细无重叠合并，月度预算默认 `WARN`（页面横幅 + 同阈值当月一条 `AI_BUDGET_WARNING` 审计，不发站内信、不改 `MessageType`）可切 `BLOCK`（缓存命中免费放行，真实出站拦截恰好记 1 条失败日志且不重试），队列支持失败重试与唤醒；权限 A1 统一改用 `SYSTEM_OPS`/`SYSTEM_CONFIG`/`SYSTEM_DATA`/`AI_USAGE`（内置非 ADMIN 默认无新权限，非 ADMIN 历史持旧权限角色按迁移兼容映射，保留合同软删 ADMIN 守门），唯一新增迁移 `202612290001_system_menu_redesign` 四表均显式 `GRANT ALL ... TO qt_app`，不改写任何历史迁移或 `MessageType` 枚举。
 
 ### v0.29.0(2026-12-29)DeepSeek 应用重规划：合同原件智能与低效推送治理
 

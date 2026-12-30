@@ -7,6 +7,8 @@
 > 历史事故档案 / docker 时期 / 早期部署记录: 见 [docs/ops/deploy-history/](deploy-history/)。
 >
 > **为什么换 docker → native**: v0.15.x 单次部署 14min+ (dockerd 1.7GB + hermes 0.5GB, build 425MB 可用 → swap)。native 借 Turbopack `.next/cache` 增量复用, 30s–2min 一次。
+>
+> **v0.30.0 起**：审计日志清理改由 `audit-cleanup.sh` curl 调应用接口，先把超期日志 gzip 归档到 MinIO 校验并建批次后才删库；23 项系统/留存/AI 参数可在页面在线修改免重启；定时任务执行统一落 `JobRun`，可在【系统 → 系统概览】查看。
 
 ## 一、命令速查
 
@@ -63,6 +65,14 @@ sudo nginx -t && sudo systemctl reload nginx
 ```
 
 若升级后需回滚到 v0.29.0 之前代码: DB 新表/新列均为增量可共存, 旧代码忽略新列; `rollback.sh` 会按目标提交执行 `sync-cron.sh`(回到旧版时同步恢复旧版周报调度, 与旧代码匹配); Nginx 上传 25m 上限保留亦无害。
+
+### v0.30.0 升级、在线参数与回滚注意事项
+
+1. **数据库迁移与权限**：本次仅新增 `202612290001_system_menu_redesign` 一个迁移（历史迁移与 `MessageType` PG enum 均未改动）。新建 `SystemConfig`、`JobRun`、`AiUsageDailyStat`、`ArchiveBatch` 四张表并逐表 `GRANT ALL ON TABLE ... TO qt_app`；`qt_app` 是应用运行时 BYPASSRLS 用户但**不旁路表级 GRANT**，切勿绕过 `deploy.sh` / `migrate-deploy.sh` 漏跑迁移。迁移把 `Customer_unifiedSocialCreditCode_key` 重建为仅约束 `unifiedSocialCreditCode IS NOT NULL AND deletedAt IS NULL` 的部分唯一索引（存量未软删行原本受全表唯一约束保护，建索引不会因已软删重复值失败），并幂等合并 `Role.permissions`：ADMIN 补 4 个新资源；非 ADMIN 中原持 `DICTIONARY` `CREATE/UPDATE` 的补 `SYSTEM_CONFIG` CRUD（不含 `EXPORT`）、原持 `OPERATION_LOG.READ` 的补 `AI_USAGE.READ`；内置非 ADMIN 角色默认无 4 个新资源。日常升级后**不需要也不应该跑 seed** 来补权限（seed-roles 会用代码矩阵覆盖后台自定义的角色权限）。
+2. **在线参数与密钥**：参数覆盖存 `SystemConfig`，优先级 **DB > env > 默认**（非法值落下一级），「恢复默认」删除 DB 覆盖行后回退 env 或默认值；保存/重置写 `OperationLog` 审计。进程内缓存 TTL 15s（写入/重置提交后立即刷新本进程），保存后**无需重启 `qt-app.service`**。月度预算默认 `WARN`（仅页面横幅 + `OperationLog` `AI_BUDGET_WARNING` 同阈值当月去重，不发站内信），可切 `BLOCK`（须先设大于 0 的月预算；缓存命中仍放行，真实出站拦截记 1 条失败日志且不重试）；日成本上限 `ai.dailyCostLimitUsd`（默认 `$5`，回退 `AI_DAILY_COST_LIMIT_USD`）始终是独立硬护栏。`DEEPSEEK_API_KEY`、`CRON_SECRET` 等密钥仍只放 `/opt/qt/.env`；本版无必须新增的 `.env` 键。
+3. **审计清理脚本与 cron（无需手工替换 cron 行）**：服务器 `/etc/cron.d/qt-jobs` 中每月 1 号 04:00 行的命令 `... /opt/qt/scripts/prod/audit-cleanup.sh 5` **字符串未变**，因此旧 cron 文件即便尚未因注释差异触发替换也能正确工作。仓库新版 `scripts/prod/audit-cleanup.sh` 随 `git pull` 生效：要求 `.env` 已 source 出 `CRON_SECRET`，改用 `curl` 调 `POST /api/jobs/audit-log-archive`（`x-cron-secret` 头 + body `{"force":true}`），由应用读取【审计日志 → 留存治理】的 `operationLog.retentionYears`（默认 5 年，可调 3～10 年）；命令行尾参 `5` 只作兼容并打印忽略提示。脚本会校验 HTTP 与业务 `code` 及任务结果，失败非零退出并留在 `/var/log/qt-cron.log`。部署第 3 步 `sync-cron.sh` 仍会把仓库 `ops/qt-jobs.cron` 与 `/etc/cron.d/qt-jobs` 比对，有差异（含本次注释更新）时先备份到 `/var/backups/qt-cron` 再安装并重启 cron。
+4. **归档安全边界与 `JobRun` 观测**：超期操作日志必须先 gzip 上传 MinIO `audit-archive/yyyy/mm/`，经 `HeadObject` 校验字节数并落 `ArchiveBatch` 后才按确切 id 分 5,000 条一块删库；上传、校验或建批失败不会删任何日志。`audit-cleanup.sh` 与随每小时 `run-all` 的 24h 节流调度（非 force）都会走任务注册表落 `JobRun`（24h 节流未到期而被跳过的调度不新建 `JobRun`）。升级部署后可在【系统 → 系统概览】核对数据库/MinIO/磁盘/备份/cron 心跳健康卡、`定时任务` 与 `运行记录` Tab；在【审计日志 → 留存治理】查看预计可归档条数和归档批次，下载归档包需 `OPERATION_LOG.EXPORT`，手动执行归档需 `OPERATION_LOG.UPDATE`。
+5. **回滚兼容**：回滚到 v0.30.0 之前的代码时，`rollback.sh` 不跑 `prisma migrate deploy`，新增 4 表与索引保留在库中供旧代码忽略，DB 在线参数覆盖行也不会自动清除（旧代码不读这些键）。注意：若回滚后在**旧版后台编辑并保存角色权限**，旧权限矩阵不认识新增的 4 个资源且旧序列化漏了 `RECONCILIATION`，保存时可能丢掉这些已入库授权；回滚窗口内避免编辑角色权限，必须编辑时先记录原 `Role.permissions` 快照、事后核对补回。
 
 ## 三、本地触发远端 (v0.13.8+ 推荐)
 
@@ -136,11 +146,12 @@ bash /opt/qt/scripts/prod/rollback.sh --to <sha> --skip-smoke  # 紧急回滚 (�
 | `/opt/qt/.env` | 数据库/MinIO/NextAuth secret (gitignore, 手工维护) |
 | `/opt/qt/docker-compose.prod.yml` | 仅 PG + MinIO 基础设施编排 |
 | `/etc/systemd/system/qt-app.service` | 主路径 (来自 ops/qt-app.service), 启 native next start |
-| `/etc/cron.d/qt-jobs` | 由 `sync-cron.sh` 与仓库 `ops/qt-jobs.cron` 同步 (run-all/healthcheck/backup/audit/cert-check; 周报已于 v0.29.0 移除) |
+| `/etc/cron.d/qt-jobs` | 由 `sync-cron.sh` 与仓库 `ops/qt-jobs.cron` 同步 (run-all/healthcheck/backup/audit/cert-check; 周报已于 v0.29.0 移除；audit 行命令未变，年限以页面配置为准) |
 | `/etc/nginx/conf.d/qt-biz.conf` | 上游 127.0.0.1:3000 反代 + 502 fallback; 上传代理单独 25m, 其余 2m |
 | `/var/log/qt-deploy.log` | 部署日志 (deployed 路径, 跟 stdout 一致) |
-| `/var/log/qt-cron.log` | cron 日志 (run-all/backup/healthcheck) |
-| `/opt/qt/backups/` | 本地 PG dump 30 天滚动 + MinIO 镜像 |
+| `/var/log/qt-cron.log` | cron 标准输出/错误日志 (run-all/backup/healthcheck/`audit-cleanup.sh` curl 结果；单次任务结构化执行记录查 DB `JobRun` / 系统概览) |
+| `/opt/qt/backups/` | 本地 PG dump 30 天滚动 + MinIO 镜像；含 `backup.sh` EXIT trap 写的 `last-backup.json` 状态文件（供系统概览备份探针读取，写失败不影响备份原退出码） |
+| MinIO 默认桶 `audit-archive/yyyy/mm/` 前缀 | 操作日志超期归档的 `.jsonl.gz` 对象；元数据与 sha256 记录在 DB `ArchiveBatch` 表，下载走应用鉴权接口而非直接暴露 MinIO |
 | `/opt/qt/docker-data/postgres` | PG 16 数据卷 |
 
 ## 七、首次装机 (全新 ECS)
