@@ -2,6 +2,45 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.30.3(2026-12-30)全模块表单可用性治理：强制改密闭环与高频录入断点修复
+
+基于全模块表单体验审计（`docs/superpowers/specs/2026-12-30-form-usability-exploration.md`），落地第一批 Wave 0 确定性断点热修与一批零迁移 Wave 1 高频录入提效，覆盖登录/密码/建号、客户、合同、开票、回款、员工档案、对账中心和后台治理表单，并抽取共享校验回填、上传守卫、SPA 返回栈与远程实体下拉基建。**DB schema 无变化**（不新增迁移，`prisma/schema.prisma` 未改动，不改写任何已提交迁移）。
+
+### 行为与契约说明（上线与外部脚本需知）
+
+- **认证与密码（auth-affecting）**：
+  - 新建用户、管理员重置密码和 CLI `reset-password` 统一置 `mustChangePassword=true`。带标记用户在登录后跳转 `/change-password`：访问 `(app)` 业务页面被服务端布局重定向，调用走 `requireSession()` 的业务 API 返回 **403**；改密接口用 `getServerSession` 鉴权所以对带标记会话可用。改密成功、token 重置成功和管理员重置密码都会递增 `sessionVersion`（踢掉旧 JWT）、清登录失败计数/锁定并作废该账号所有未使用的重置 token。本人改密成功后浏览器 `signOut` 回 `/login?passwordChanged=1` 重新登录。
+  - 密码全链路统一为 **≥ 8 字符且 UTF-8 编码 ≤ 72 字节**（前后端同一 `passwordSchema`/`passwordFieldRule`）。`/api/auth/password-reset/confirm` 由旧“最多 128 字符”收紧到 72 UTF-8 字节，超限返回 400 而不再由 bcrypt 静默截断。
+  - `POST /api/users`、`PATCH /api/users/[id]`、`PATCH /api/users/[id]/with-profile`、`POST /api/users/[id]/toggle-status` 响应统一剥离 `passwordHash`（此前只修了列表/详情 GET，写接口仍带出哈希）。
+  - 登录页「忘记密码」改为生成并一键复制“联系管理员重置说明”，**不再调用** `/api/auth/password-reset/request`（不再产生用户拿不到原始链接的 token 记录）；该后端接口与 `/login?resetToken=...` 消费接口保留兼容。
+  - 开发种子 `seed:dev-users` 重置测试账号密码时同步清锁并写回 `mustChangePassword=false`，保证快速填充登录不会被强制改密卡住。
+- **API 与统计口径（增量兼容，导入 `failed` 语义有修正）**：
+  - `GET /api/invoices` 新增可选 `customerId` 参数，列表与 `GET /api/invoices/[id]` 新增只读附加字段 `remainingPayableAmount`；导出 `/api/invoices/export` 同步接受 `customerId`。`GET /api/contracts/[id]` 新增 `occupiedAmount`（真实已占开票额度）。以上均为新增字段，旧字段不变。
+  - 对账导入 `/api/reconciliation/import` 响应新增 `skipped` 与 `skippedRows`；**`failed` 改为真实失败行数**（旧实现写 `failed: total - success`，把批内/库内重复跳过也算成失败），严格满足 `total = success + skipped + failed`；**负数支出不再取绝对值导入**而是报错拒绝；粘贴导入也限制单次 5000 行；`POST .../match` 的 `confirm-match`/`manual-match` 缺 `paymentId` 时返回 400 参数校验错而不再是 500。若有外部脚本依赖旧 `failed` 口径需同步调整。
+- **存储与附件（storage-affecting）**：`softDeleteAttachment` 在软删 `Attachment` 后额外从 `Invoice.attachments` JSON 快照中过滤该附件 ID（MinIO 对象仍保留给 GC、不改权限规则、不影响交付物逻辑），消除“删后仍在列表、保存报已删 ID、再删 404”死锁。前端共享上传预检与服务端一致的 MIME 白名单和单文件 20MB 上限，上传中/上传失败项禁止提交。
+- **刻意保留的产品契约（未按提案放开）**：发票编辑页 `invoiceNo` 采用**只读展示**（`updateInvoice` 忽略改号的安全 guard 不动，正式号由财务在确认开票弹窗填写或更正）；消息中心“订阅”偏好 UI **不加回**（v0.25.15 刻意下线且有 E2E 断言锁定，偏好 API 保留）；紧急联系人维持“建议至少填写 1 位”提示，不强加未拍板的硬必填；自定义角色创建仍按策略关闭。
+
+### 变更
+
+- **fix(forms)**：新增 `lib/client/form-error.ts`（API/Zod `details`/`fieldErrors`/常见 `errorCode` 映射中文 label，`setFields` + `scrollToField` + 去重汇总提示）；`useActionCall` 安全处理非 JSON/HTTP 错误并支持 `formatSuccessMessage`；`passwordFieldRule`（≥8 字符且 UTF-8 ≤72 字节）与统一上传规则/包装（预检、错误原因提示、拦截 `uploading/error` 项提交）；新增应用内路由栈 `RouteHistoryTracker` 修复 `useGoBack` 不再误判 SPA 来源（取消按钮在合同/开票新建与编辑恢复有效跳转），共享 `RemoteEntitySelect` 与客户/合同/发票/回款列表 `useKeywordUrlSync`（URL `?keyword=` 下钻幂等同步输入框并触发查询）。
+- **fix(auth)**：新增 `POST /api/auth/password-change`（当前密码 `bcrypt` 校验、5 次/5 分钟错误窗口限速、新旧不同、UTF-8 ≤72 字节、事务清锁踢会话作废 token 并写脱敏审计）与 `/change-password` 页面，接通登录跳转、`(app)` 布局和 `requireSession` 三层强制改密；建号/重置密码归一 `employeeNo`/`email`（trim+lowercase）和 `name`（trim）；登录页忘记密码改诚实指引、兼容旧 `?resetRequired=1`；密码弹窗去 `maxLength={72}` 误截中文并接字段错误回填。
+- **fix(admin-users/roles)**：新建/编辑员工角色下拉改纯字符串 label + `showSearch`（中英文/代码均可搜）；新建 ADMIN 不允许禁用状态；员工列表补角色筛选并与导出同口径；重置密码弹窗接字节上限规则、预填失败保留并加“下次登录须改密”说明；初始密码弹窗改 `App` 上下文 `modal.info`，展示工号并支持「复制账号与密码」，保留「知道了」→「现在补全档案」两段引导；角色列表收敛为单个真实 `keyword` 筛选列。
+- **fix(customer)**：客户所在地改为单个可见 `region` 字段 + 可搜索级联（至少省/市两级，错误直接显示在级联下方），修复 `LocationCascader` 因忽略空 `selectedOptions` 而吞掉清空事件的 bug；改选/清空地区保留门牌后缀；税号失焦与服务端统一 trim+大写、支持税号关键词搜索；客户详情加「新建合同」直达预填（`?customerId=`），合同新建支持该参数回显与负责人联动。
+- **fix(contract)**：合同新建接 loading/取消/字段回填，按返回 `status` 提示真实结果（按钮文案「保存合同」）；编辑页合并附件按总数 ≤5 管控并在已满时隐藏追加控件；AI 预填关闭即清空勾选/建议/轮询，应用客户时 ADMIN 继承负责人；续签弹窗补 loading、结束 > 开始校验，并允许修改服务类型与税率（提示文案保留“续签合同已创建”前缀兼容既有断言）。
+- **fix(invoice-payment)**：回款新建修 `pageSize=1000` 400 导致发票下拉为空、排除非 `ISSUED`/负额票、切合同清旧票与自动金额、自动填剩余未回（用 `remainingPayableAmount`，排除系统 `-PLANNED` 占额）、URL 仅带 `invoiceId` 反查合同预填、`force` 流水号条件必填与真实成功提示；回款详情确认/退回/退款合并为受控 `Modal + Form`（预填流水号、必填/原因校验、loading、**仅成功关窗**）。开票详情财务确认弹窗加实际开票日期（默认今天、禁未来）与电子票 20 位前端校验，已开正额票支持「登记回款」直达；开票新建加「填入剩余可开额度」与开票备注，修客户请求竞态与合同真实 `occupiedAmount`；发票编辑发票号改只读说明；`softDeleteAttachment` 清发票快照；系统 `-PLANNED` 在手工回款 `confirm` 与对账确认写回时同事务自动减额、足额归零取消。
+- **fix(employee-profile)**：修档案分步保存响应双层解包与乐观锁基线/字段基线/`profileId` 更新（消除第二次保存必 409 与覆盖死循环、新档案缺锁）；按显式切片字段做差量清空，日期/选择项清为 `null` 真正落库（不再假清空），证书删附件显式解绑，技能默认中级，工作/教育/证书日期顺序校验，头像/证书上传走共享包装并处理 `onError`；去重复步骤 Tag。
+- **fix(reconciliation)**：导入负数拒收、严格小数与日历日期校验、重复计 `skipped` 并保留真实 Excel 行号；部分失败保留弹窗/原文/文件，支持复制全部失败原因与下载完整 CSV；自动匹配按 `action` 提示真实结果；`AUTO_MATCHED` 列表行与抽屉一键确认；抽屉接入远程搜索回款 `manual-match`；取消匹配/忽略二次确认且忽略可恢复；非财务隐藏导入/批量匹配入口；差异列表默认 `OPEN` + 状态/严重度筛选 + 分页 + 关联单据跳转。
+- **fix(admin-forms)**：字典新增/编辑抽屉统一关闭 reset、父级停用禁选、code 自动大写、sort 整数精度、只忽略表单校验 reject 并提示网络错误；参数面板数字清空存 `null` 不再跳 0、本组统一 schema 校验、预算 `BLOCK` 跨字段规则前后端共用即时拦截；公告止期按 `endOf('day')` 提交、起止顺序前后端合并校验、失败保留弹窗、发布按权限点、改/删叠加“发布人或 ADMIN”归属判断。
+
+### 验证
+
+- `npm run typecheck`：PASS（0 error，`tsc --noEmit`）；`npm run lint`：PASS（0 error / 0 warning，`eslint .`）。
+- 隔离库 `/qt_biz_ci_test` 全量 `npm test`：PASS，**243 个测试文件、1926 个用例全部通过（0 failed）**，Vitest `Duration 58.09s`（较 v0.30.2 基线 234 文件 / 1889 用例净增 9 文件 / 37 用例；含新增真实 PG 集成测试 `tests/api/auth-password-flow.test.ts`、`tests/api/planned-payment-and-snapshot.test.ts` 及扩展的对账导入/匹配测试，测试前核对 `current_database()` 与 `test-db-guard`）。
+- CI 同款生产构建冒烟 `SKIP_ENV_VALIDATION=1 npm run build`：PASS（Turbopack 编译 8.3s，静态页 140/140 生成，路由表包含 `/change-password` 与 `/api/auth/password-change`）。
+- Playwright chromium（系统 Chrome，`--project=chromium`，dev server 与测试进程均注入 `DATABASE_URL=/qt_biz_ci_test` 并经进程环境与 `pg_stat_activity` 核实隔离）：15 个相关 E2E 文件**合并单次运行 66 passed、6 skipped、0 failed（2.8 min）**；6 个 skip 均为 `responsive.spec.ts` 内原有的移动端视口条件 `test.skip`。本机未跑 `ipad-portrait` / `iphone-13` 全量 E2E 项目与全部未改动模块 E2E。
+- 额外 9 组定制 Playwright 真实浏览器场景（独立 3100 端口 dev server 连 `/qt_biz_ci_test`）**9/9 通过**：忘记密码零假 token 请求、强制改密页面/API 双拦截与改密重登全闭环、角色下拉中英文搜索与 ADMIN 禁禁用及两段弹窗、角色列表 keyword 筛选、SPA 返回栈回工作台、客户列表连续两次下钻发新关键词查询、级联 `showSearch` 保留门牌与清空地区拦提交（实测抓出并修复 `LocationCascader` 清空吞事件缺陷）、回款确认 409 保留弹窗输入与空流水号前端拦截、参数面板数字清空不跳 0 与 `BLOCK` 预算前端拦截且 0 次写库。临时用户/客户清理后残留为 0，开发库 `/qt_biz` 零测试写入（已只读核实）。
+- 按用户与全局规则边界，本版本地完成验证、文档、commit 与版本 tag；**未执行 `git push` 与生产部署**，待确认后再走推送与 `scripts/prod/deploy.sh`（或本机 `remote-deploy.sh`）闭环。
+
 ## v0.30.2(2026-12-30)修复真实库写测试安全防线对 GitHub CI 临时库的兼容
 
 `v0.30.1` CI 进一步暴露：新补的两条真实库写集成测试（预算预警 advisory lock 并发去重、角色种子脚本 CLI）的安全防线把允许库名写死为 `/qt_biz_ci_test`，而 GitHub Actions 一次性 PG16 service 容器的库名按 workflow 配置为 `/qt_biz`，导致防线在 CI 主动抛错拒绝执行。**DB schema 无变化**。

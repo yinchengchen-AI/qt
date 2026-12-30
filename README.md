@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.30.2-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.30.3-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.30.2**(2026-12-30)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.30.3**(2026-12-30)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-12-30 — 【系统】菜单重构：参数在线治理、任务调度可视与数据生命周期闭环 -->
+<!-- 最近更新于 2026-12-30 — 全模块表单可用性治理：强制改密闭环、录入断点修复与远程筛选提效 -->
 
 ---
 
@@ -401,6 +401,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.30.3(2026-12-30)全模块表单可用性治理：强制改密闭环与高频录入断点修复
+
+修复全模块表单审计发现的核心断点并落地一批零迁移提效：打通强制改密（`/change-password` + 业务页面/API 双重拦截）与密码 72 UTF-8 字节统一规则，新建/重置密码兑现首次改密与旧会话失效，忘记密码改为直接联系管理员重置（不再签发无人可见的链接），用户接口全部剥离 `passwordHash`；修复回款发票下拉 400 为空、切合同留旧票、系统 `-PLANNED` 计划双轨残留、回款确认失败丢输入、发票附件删除死锁、员工档案连续保存误 409 与清空假保存、合同/开票取消失效与 SPA 返回错页、上传中静默丢文件；落地字段级错误回填、远程实体筛选、角色中英文搜索、全局搜索下钻同步与对账负数拒收/重复跳过/部分失败保留现场。发票编辑号按不可变契约改只读，订阅 UI 不恢复。**DB schema 无变化**。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### v0.30.2(2026-12-30)修复测试库安全防线对 GitHub CI 临时库的兼容
 
