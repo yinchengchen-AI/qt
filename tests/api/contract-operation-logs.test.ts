@@ -10,7 +10,7 @@
 //
 // DB 不可达时整组 skip；数据用唯一 TAG 前缀，跑完自清理。
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import { getContractOperationLogs } from "@/server/services/contract";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
@@ -29,6 +29,28 @@ const cleanupInvoiceIds: string[] = [];
 const cleanupPaymentIds: string[] = [];
 const cleanupCustomerIds: string[] = [];
 const cleanupOpLogIds: string[] = [];
+const USER_PREFIX = "T8FIX_OPLOG";
+const PASSWORD_HASH = "$2b$10$RI6nkQoChJegLUQcLtfZdu3/xDZhrDzbovWI9TwYZCIEq19THR0UO";
+const createdUserIds: string[] = [];
+
+async function mkTestUser(roleId: string, roleCode: SessionUser["roleCode"], label: string): Promise<SessionUser> {
+  const uniq = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const employeeNo = `${USER_PREFIX}_${uniq}_${label}`;
+  const u = await prisma.user.create({
+    data: {
+      employeeNo,
+      name: `${USER_PREFIX}-${label}`,
+      email: `${employeeNo.toLowerCase()}@t8fix.test`,
+      passwordHash: PASSWORD_HASH,
+      roleId,
+      status: "ACTIVE",
+      isSystem: false,
+    },
+    select: { id: true, employeeNo: true, name: true, email: true },
+  });
+  createdUserIds.push(u.id);
+  return { ...u, roleCode, permissions: [] };
+}
 
 beforeAll(async () => {
   try {
@@ -38,17 +60,20 @@ beforeAll(async () => {
     dbReachable = false;
     return;
   }
-  const admin = await prisma.user.findFirst({
-    where: { role: { code: "ADMIN" }, deletedAt: null, isSystem: false },
+  const roles = await prisma.role.findMany({
+    where: { code: { in: ["ADMIN", "SALES"] } },
+    select: { id: true, code: true },
   });
-  const sales = await prisma.user.findMany({
-    where: { role: { code: "SALES" }, deletedAt: null },
-    take: 2,
-  });
-  if (!admin || sales.length < 2) return;
-  adminUser = { id: admin.id, roleCode: "ADMIN" } as SessionUser;
-  salesOwner = { id: sales[0]!.id, roleCode: "SALES" } as SessionUser;
-  salesOther = { id: sales[1]!.id, roleCode: "SALES" } as SessionUser;
+  const roleId = (code: string) => {
+    const id = roles.find((r) => r.code === code)?.id;
+    if (!id) throw new Error(`fixture setup failed: 缺少角色 ${code}（请先 npm run seed）`);
+    return id;
+  };
+  const adminRoleId = roleId("ADMIN");
+  const salesRoleId = roleId("SALES");
+  adminUser = await mkTestUser(adminRoleId, "ADMIN", "ADMIN");
+  salesOwner = await mkTestUser(salesRoleId, "SALES", "S1");
+  salesOther = await mkTestUser(salesRoleId, "SALES", "S2");
 
   const c1 = await prisma.customer.create({
     data: {
@@ -105,13 +130,23 @@ afterAll(async () => {
     }
   } catch {
     // ignore
+  } finally {
+    if (createdUserIds.length > 0) {
+      await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
+      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+    }
+    await prisma.$disconnect();
   }
-  await prisma.$disconnect();
 });
 
-const guard = (fn: () => Promise<void>) => async () => {
-  if (!dbReachable) return;
-  if (!adminUser || !salesOwner || !salesOther || !testCustomerId || !testCustomer2Id) return;
+const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
+  if (!dbReachable) {
+    ctx.skip();
+    return;
+  }
+  if (!adminUser || !salesOwner || !salesOther || !testCustomerId || !testCustomer2Id) {
+    throw new Error("fixture setup failed: contract-operation-logs fixtures not initialized");
+  }
   await fn();
 };
 

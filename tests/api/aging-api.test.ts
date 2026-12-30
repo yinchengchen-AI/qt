@@ -9,7 +9,7 @@
 // 简化版:直接用 fetch 打到本地 dev server 不可行,改测 service 层 + 模拟 Zod schema
 // 这里改为: 用 zod schema 单独测校验 + 调 service 验证 SALES 隔离
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vitest";
 import { z } from "zod";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
@@ -27,8 +27,31 @@ let salesAUser: SessionUser | null = null;
 let salesBUser: SessionUser | null = null;
 let customerAId: string | null = null;
 let customerBId: string | null = null;
+let contractAId: string | null = null;
 const createdContractNos: string[] = [];
 const createdInvoiceIds: string[] = [];
+const USER_PREFIX = "T8FIX_AGING";
+const PASSWORD_HASH = "$2b$10$RI6nkQoChJegLUQcLtfZdu3/xDZhrDzbovWI9TwYZCIEq19THR0UO";
+const createdUserIds: string[] = [];
+
+async function mkTestUser(roleId: string, roleCode: SessionUser["roleCode"], label: string): Promise<SessionUser> {
+  const uniq = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const employeeNo = `${USER_PREFIX}_${uniq}_${label}`;
+  const u = await prisma.user.create({
+    data: {
+      employeeNo,
+      name: `${USER_PREFIX}-${label}`,
+      email: `${employeeNo.toLowerCase()}@t8fix.test`,
+      passwordHash: PASSWORD_HASH,
+      roleId,
+      status: "ACTIVE",
+      isSystem: false,
+    },
+    select: { id: true, employeeNo: true, name: true, email: true },
+  });
+  createdUserIds.push(u.id);
+  return { ...u, roleCode, permissions: [] };
+}
 
 const buildAdmin = (): SessionUser => {
   if (!adminUser) throw new Error("admin not bootstrapped");
@@ -47,15 +70,20 @@ beforeAll(async () => {
     dbReachable = false;
     return;
   }
-  const adminRow = await prisma.user.findFirst({ where: { role: { code: "ADMIN" }, deletedAt: null } });
-  const salesRows = await prisma.user.findMany({
-    where: { role: { code: "SALES" }, deletedAt: null, isSystem: false },
-    take: 2
+  const roles = await prisma.role.findMany({
+    where: { code: { in: ["ADMIN", "SALES"] } },
+    select: { id: true, code: true },
   });
-  if (!adminRow || salesRows.length < 2) return;
-  adminUser = { id: adminRow.id, employeeNo: adminRow.employeeNo, name: adminRow.name, email: adminRow.email, roleCode: "ADMIN", permissions: [] };
-  salesAUser = { id: salesRows[0]!.id, employeeNo: salesRows[0]!.employeeNo, name: salesRows[0]!.name, email: salesRows[0]!.email, roleCode: "SALES", permissions: [] };
-  salesBUser = { id: salesRows[1]!.id, employeeNo: salesRows[1]!.employeeNo, name: salesRows[1]!.name, email: salesRows[1]!.email, roleCode: "SALES", permissions: [] };
+  const roleId = (code: string) => {
+    const id = roles.find((r) => r.code === code)?.id;
+    if (!id) throw new Error(`fixture setup failed: 缺少角色 ${code}（请先 npm run seed）`);
+    return id;
+  };
+  const adminRoleId = roleId("ADMIN");
+  const salesRoleId = roleId("SALES");
+  adminUser = await mkTestUser(adminRoleId, "ADMIN", "ADMIN");
+  salesAUser = await mkTestUser(salesRoleId, "SALES", "SA");
+  salesBUser = await mkTestUser(salesRoleId, "SALES", "SB");
   // 建两个客户, 各自属于不同的 sales
   const cA = await prisma.customer.create({
     data: {
@@ -77,21 +105,41 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  if (createdInvoiceIds.length > 0) {
-    await prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-    await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-    await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
-  }
-  if (createdContractNos.length > 0) {
-    const ctrIds = (await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } })).map((c) => c.id);
-    if (ctrIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { contractId: { in: ctrIds } } });
+  try {
+    if (createdInvoiceIds.length > 0) {
+      await prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
+      await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
+      await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
     }
-    await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
+    if (createdContractNos.length > 0) {
+      const ctrIds = (await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } })).map((c) => c.id);
+      if (ctrIds.length > 0) {
+        await prisma.payment.deleteMany({ where: { contractId: { in: ctrIds } } });
+      }
+      await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
+    }
+    if (customerAId) await prisma.customer.deleteMany({ where: { id: customerAId } });
+    if (customerBId) await prisma.customer.deleteMany({ where: { id: customerBId } });
+  } finally {
+    if (createdUserIds.length > 0) {
+      await prisma.message.deleteMany({ where: { receiverUserId: { in: createdUserIds } } });
+      await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
+      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+    }
+    await prisma.$disconnect();
   }
-  if (customerAId) await prisma.customer.deleteMany({ where: { id: customerAId } });
-  if (customerBId) await prisma.customer.deleteMany({ where: { id: customerBId } });
 });
+
+const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
+  if (!dbReachable) {
+    ctx.skip();
+    return;
+  }
+  if (!adminUser || !salesAUser || !salesBUser) {
+    throw new Error("fixture setup failed: aging-api user fixtures not initialized");
+  }
+  await fn();
+};
 
 // 复用 invoice-aging 路由的 Zod schema 测校验
 const invoiceAgingQuerySchema = z.object({
@@ -129,9 +177,9 @@ describe("Zod 校验(invoice-aging query)", () => {
 });
 
 describe("getInvoiceAging SALES 行级隔离", () => {
-  it("SALES 只能看到自己 owner 合同下的发票(byCustomer 维度)", async () => {
-    if (!dbReachable || !salesAUser) return;
+  it("SALES 只能看到自己 owner 合同下的发票(byCustomer 维度)", guard(async () => {
     // salesA 的 customer 造一张合同 + 1 张超期发票
+    const salesA = buildSalesA();
     const ctrA = await prisma.contract.create({
       data: {
         contractNo: `${TAG}-CA-CTR`,
@@ -149,14 +197,15 @@ describe("getInvoiceAging SALES 行级隔离", () => {
         paymentMethod: "LUMP_SUM",
         installmentPlan: [] as unknown as Parameters<typeof prisma.contract.create>[0]["data"]["installmentPlan"],
         status: "ACTIVE",
-        ownerUserId: salesAUser.id,
-        signerId: salesAUser.id,
+        ownerUserId: salesA.id,
+        signerId: salesA.id,
         attachments: [] as unknown as Parameters<typeof prisma.contract.create>[0]["data"]["attachments"],
-        createdById: salesAUser.id,
-        updatedById: salesAUser.id
+        createdById: salesA.id,
+        updatedById: salesA.id
       }
     });
     createdContractNos.push(ctrA.contractNo);
+    contractAId = ctrA.id;
     const inv = await createInvoice(buildAdmin(), {
       contractId: ctrA.id,
       invoiceNo: `${TAG}-INV-A`,
@@ -187,25 +236,24 @@ describe("getInvoiceAging SALES 行级隔离", () => {
     const bResult = await getAgingByCustomer(salesBUser!, { basis: "due", limit: 100 });
     const bHit = bResult.find((x) => x.key === customerAId);
     expect(bHit, "salesB 不应看到 salesA 的 A 客户").toBeUndefined();
-  });
+  }));
 });
 
 describe("getAgingByOwner SALES 隔离", () => {
-  it("业务人员 (SALES) 只能看到自己 owner 的业务人员行", async () => {
-    if (!dbReachable || !salesAUser) return;
+  it("业务人员 (SALES) 只能看到自己 owner 的业务人员行", guard(async () => {
     const aResult = await getAgingByOwner(buildSalesA(), { basis: "due", limit: 100 });
     // 不应包含 salesB 的 owner 行
     const aHasB = aResult.some((r) => r.key === salesBUser!.id);
     expect(aHasB, "salesA 不应看到 salesB 的业务人员行").toBe(false);
-  });
+  }));
 });
 
 describe("getUninvoicedContracts 排除 ISSUED 发票", () => {
-  it("已有 ISSUED 发票的合同不出现在结果中", async () => {
-    if (!dbReachable || !salesAUser) return;
+  it("已有 ISSUED 发票的合同不出现在结果中", guard(async () => {
     const r = await getUninvoicedContracts(buildAdmin(), { thresholdDays: 0, limit: 200 });
     // 上面造的 ctrA 有 ISSUED 发票, 不应出现
-    const hasInvoiced = r.find((x) => x.contractId === createdContractNos[0]!);
+    expect(contractAId, "前置用例应已创建 ctrA 合同").toBeTruthy();
+    const hasInvoiced = r.find((x) => x.contractId === contractAId);
     expect(hasInvoiced).toBeUndefined();
-  });
+  }));
 });

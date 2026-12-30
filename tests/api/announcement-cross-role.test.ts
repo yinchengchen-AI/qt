@@ -4,7 +4,7 @@
 //   - ADMIN 发布的 ADMIN-only 公告，SALES list 看不到、get 返回 404
 //   - SALES 可见 targetRoles 包含 SALES 的公告
 //   - 软删后 SALES 看不到
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import {
@@ -20,6 +20,28 @@ let salesUser: SessionUser | null = null;
 let opsUser: SessionUser | null = null;
 let otherOpsUser: SessionUser | null = null;
 const createdAnnouncementIds: string[] = [];
+const USER_PREFIX = "T8FIX_ANNC";
+const PASSWORD_HASH = "$2b$10$RI6nkQoChJegLUQcLtfZdu3/xDZhrDzbovWI9TwYZCIEq19THR0UO";
+const createdUserIds: string[] = [];
+
+async function mkTestUser(roleId: string, roleCode: SessionUser["roleCode"], label: string): Promise<SessionUser> {
+  const uniq = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const employeeNo = `${USER_PREFIX}_${uniq}_${label}`;
+  const u = await prisma.user.create({
+    data: {
+      employeeNo,
+      name: `${USER_PREFIX}-${label}`,
+      email: `${employeeNo.toLowerCase()}@t8fix.test`,
+      passwordHash: PASSWORD_HASH,
+      roleId,
+      status: "ACTIVE",
+      isSystem: false,
+    },
+    select: { id: true, employeeNo: true, name: true, email: true },
+  });
+  createdUserIds.push(u.id);
+  return { ...u, roleCode, permissions: [] };
+}
 
 beforeAll(async () => {
   try {
@@ -29,20 +51,22 @@ beforeAll(async () => {
     dbReachable = false;
     return;
   }
-  const [adminRow, salesRow, opsRows] = await Promise.all([
-    prisma.user.findFirst({ where: { role: { code: "ADMIN" }, deletedAt: null }, select: { id: true, employeeNo: true, name: true, email: true } }),
-    prisma.user.findFirst({ where: { role: { code: "SALES" }, deletedAt: null }, select: { id: true, employeeNo: true, name: true, email: true } }),
-    prisma.user.findMany({ where: { role: { code: "OPS" }, deletedAt: null, isSystem: false }, select: { id: true, employeeNo: true, name: true, email: true }, take: 2 })
-  ]);
-  if (!adminRow || !salesRow) return;
-  adminUser = { ...adminRow, roleCode: "ADMIN", permissions: [] };
-  salesUser = { ...salesRow, roleCode: "SALES", permissions: [] };
-  if (opsRows.length >= 1) {
-    opsUser = { ...opsRows[0]!, roleCode: "OPS", permissions: [] };
-  }
-  if (opsRows.length >= 2) {
-    otherOpsUser = { ...opsRows[1]!, roleCode: "OPS", permissions: [] };
-  }
+  const roles = await prisma.role.findMany({
+    where: { code: { in: ["ADMIN", "SALES", "OPS"] } },
+    select: { id: true, code: true },
+  });
+  const roleId = (code: string) => {
+    const id = roles.find((r) => r.code === code)?.id;
+    if (!id) throw new Error(`fixture setup failed: 缺少角色 ${code}（请先 npm run seed）`);
+    return id;
+  };
+  const adminRoleId = roleId("ADMIN");
+  const salesRoleId = roleId("SALES");
+  const opsRoleId = roleId("OPS");
+  adminUser = await mkTestUser(adminRoleId, "ADMIN", "ADMIN");
+  salesUser = await mkTestUser(salesRoleId, "SALES", "SALES");
+  opsUser = await mkTestUser(opsRoleId, "OPS", "OPS1");
+  otherOpsUser = await mkTestUser(opsRoleId, "OPS", "OPS2");
 });
 
 afterAll(async () => {
@@ -51,15 +75,31 @@ afterAll(async () => {
     if (createdAnnouncementIds.length > 0) {
       await prisma.announcement.deleteMany({ where: { id: { in: createdAnnouncementIds } } });
     }
-    await prisma.operationLog.deleteMany({ where: { entity: "Announcement", action: { in: ["ANNOUNCEMENT_CREATE", "ANNOUNCEMENT_DELETE"] } } });
+    if (createdUserIds.length > 0) {
+      await prisma.announcement.deleteMany({ where: { publishUserId: { in: createdUserIds } } });
+      await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
+    }
   } catch {
     // ignore
+  } finally {
+    if (createdUserIds.length > 0) {
+      await prisma.announcement.deleteMany({ where: { publishUserId: { in: createdUserIds } } });
+      await prisma.announcementRead.deleteMany({ where: { userId: { in: createdUserIds } } });
+      await prisma.message.deleteMany({ where: { receiverUserId: { in: createdUserIds } } });
+      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+    }
+    await prisma.$disconnect();
   }
-  await prisma.$disconnect();
 });
 
-const guard = (fn: () => Promise<void>) => async () => {
-  if (!dbReachable || !adminUser || !salesUser) return;
+const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
+  if (!dbReachable) {
+    ctx.skip();
+    return;
+  }
+  if (!adminUser || !salesUser) {
+    throw new Error("fixture setup failed: announcement-cross-role base users missing");
+  }
   await fn();
 };
 
@@ -109,8 +149,14 @@ describe("公告跨角色可见性", () => {
 
 // 公告按发文主体管理: 同一角色内非发布人不能改/删他人公告 (见 server/services/message/announcement.ts 护栏)
 describe("公告改删归属", () => {
-  const guard2 = (fn: () => Promise<void>) => async () => {
-    if (!dbReachable || !adminUser || !opsUser || !otherOpsUser) return;
+  const guard2 = (fn: () => Promise<void>) => async (ctx: TestContext) => {
+    if (!dbReachable) {
+      ctx.skip();
+      return;
+    }
+    if (!adminUser || !opsUser || !otherOpsUser) {
+      throw new Error("fixture setup failed: announcement-cross-role ops fixtures missing");
+    }
     await fn();
   };
 

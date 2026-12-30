@@ -58,16 +58,20 @@ describe("MESSAGE_TYPE / Prisma MessageType 一致性", () => {
     // 真正尝试用每个 type 写一行,失败的话会抛 PG enum 错误
     // 写完立刻删,不留垃圾
     const receiverId = (await prisma.user.findFirst({ where: { isSystem: true }, select: { id: true } }))?.id;
-    // 没 system 用户就跳过(没有 system 种子数据)
     if (!receiverId) {
-      return;
+      throw new Error("fixture setup failed: system 用户不存在（请先 npm run seed）");
     }
     try {
       for (const t of MESSAGE_TYPE) {
         const m = await prisma.message.create({
           data: { receiverUserId: receiverId, type: t as never, title: "consistency-test", content: "x" }
         });
-        await prisma.message.delete({ where: { id: m.id } });
+        try {
+          expect(m.id).toBeTruthy();
+          expect(m.type).toBe(t);
+        } finally {
+          await prisma.message.delete({ where: { id: m.id } });
+        }
       }
     } catch (e) {
       throw new Error(`MESSAGE_TYPE 与 Prisma enum 不一致: ${e instanceof Error ? e.message : e}`);

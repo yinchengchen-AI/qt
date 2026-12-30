@@ -6,7 +6,7 @@
 //   4) 无档案时返回 null
 // DB 不可达时整组 skip。
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import { getEmployeeProfile, updateEmployeeProfile } from "@/server/services/employee/profile";
@@ -14,7 +14,32 @@ import { getEmployeeProfile, updateEmployeeProfile } from "@/server/services/emp
 let dbReachable = false;
 let adminUser: { id: string; employeeNo: string; name: string; email: string } | null = null;
 let salesUser: { id: string; employeeNo: string; name: string; email: string } | null = null;
+let noProfileUser: { id: string; employeeNo: string; name: string; email: string } | null = null;
 const createdProfileIds: string[] = [];
+const tempUserIds: string[] = [];
+const USER_PREFIX = "T8FIX_EMP";
+const PASSWORD_HASH = "$2b$10$RI6nkQoChJegLUQcLtfZdu3/xDZhrDzbovWI9TwYZCIEq19THR0UO";
+
+async function mkTempUser(label = "TMP"): Promise<string> {
+  const role = await prisma.role.findUnique({ where: { code: "SALES" }, select: { id: true } });
+  if (!role) throw new Error("fixture setup failed: SALES role missing");
+  const uniq = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const employeeNo = `${USER_PREFIX}_${uniq}_${label}`;
+  const u = await prisma.user.create({
+    data: {
+      employeeNo,
+      name: `测试-${label}`,
+      email: `${employeeNo.toLowerCase()}@t8fix.test`,
+      passwordHash: PASSWORD_HASH,
+      roleId: role.id,
+      status: "ACTIVE",
+      isSystem: false
+    },
+    select: { id: true, employeeNo: true, name: true, email: true }
+  });
+  tempUserIds.push(u.id);
+  return u.id;
+}
 
 beforeAll(async () => {
   try {
@@ -24,16 +49,48 @@ beforeAll(async () => {
     dbReachable = false;
     return;
   }
-  const adminRow = await prisma.user.findFirst({
-    where: { role: { code: "ADMIN" }, deletedAt: null },
-    select: { id: true, employeeNo: true, name: true, email: true }
+  const adminRole = await prisma.role.findUnique({ where: { code: "ADMIN" }, select: { id: true } });
+  const salesRole = await prisma.role.findUnique({ where: { code: "SALES" }, select: { id: true } });
+  if (!adminRole || !salesRole) {
+    throw new Error("fixture setup failed: 缺少 ADMIN/SALES 角色（请先 npm run seed）");
+  }
+  const createRow = async (roleId: string, label: string) => {
+    const uniq = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const employeeNo = `${USER_PREFIX}_${uniq}_${label}`;
+    const u = await prisma.user.create({
+      data: {
+        employeeNo,
+        name: `测试-${label}`,
+        email: `${employeeNo.toLowerCase()}@t8fix.test`,
+        passwordHash: PASSWORD_HASH,
+        roleId,
+        status: "ACTIVE",
+        isSystem: false
+      },
+      select: { id: true, employeeNo: true, name: true, email: true }
+    });
+    tempUserIds.push(u.id);
+    return u;
+  };
+  adminUser = await createRow(adminRole.id, "ADMIN");
+  salesUser = await createRow(salesRole.id, "SALES");
+  noProfileUser = await createRow(salesRole.id, "NOPROF");
+
+  const adminActor: SessionUser = { ...adminUser, roleCode: "ADMIN", permissions: [] };
+  const adminProfile = await updateEmployeeProfile(adminActor, adminUser.id, {
+    salary: 20000,
+    bankAccount: "6222021234567890456",
+    bankName: "工商银行",
+    position: "系统管理员"
   });
-  const salesRow = await prisma.user.findFirst({
-    where: { role: { code: "SALES" }, deletedAt: null },
-    select: { id: true, employeeNo: true, name: true, email: true }
+  createdProfileIds.push(adminProfile.id);
+  const salesProfile = await updateEmployeeProfile(adminActor, salesUser.id, {
+    salary: 15000,
+    bankAccount: "6222021234567890123",
+    bankName: "工商银行",
+    position: "销售经理"
   });
-  if (adminRow) adminUser = adminRow;
-  if (salesRow) salesUser = salesRow;
+  createdProfileIds.push(salesProfile.id);
 });
 
 afterAll(async () => {
@@ -42,15 +99,29 @@ afterAll(async () => {
     if (createdProfileIds.length > 0) {
       await prisma.employeeProfile.deleteMany({ where: { id: { in: createdProfileIds } } });
     }
-    await prisma.operationLog.deleteMany({ where: { entity: "EmployeeProfile" } });
+    if (tempUserIds.length > 0) {
+      await prisma.employeeProfile.deleteMany({ where: { userId: { in: tempUserIds } } });
+      await prisma.operationLog.deleteMany({ where: { actorId: { in: tempUserIds } } });
+    }
   } catch {
     // ignore
+  } finally {
+    if (tempUserIds.length > 0) {
+      await prisma.employeeProfile.deleteMany({ where: { userId: { in: tempUserIds } } });
+      await prisma.user.deleteMany({ where: { id: { in: tempUserIds } } });
+    }
+    await prisma.$disconnect();
   }
-  await prisma.$disconnect();
 });
 
-const guard = (fn: () => Promise<void>) => async () => {
-  if (!dbReachable || !adminUser) return;
+const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
+  if (!dbReachable) {
+    ctx.skip();
+    return;
+  }
+  if (!adminUser || !salesUser || !noProfileUser) {
+    throw new Error("fixture setup failed: employee-profile user fixtures not initialized");
+  }
   await fn();
 };
 
@@ -61,8 +132,11 @@ const buildUser = (row: typeof adminUser, roleCode: "ADMIN" | "SALES"): SessionU
 
 // PR3 辅助:DB 不可达时自动 skip 的 it 包装
 const itDb = (name: string, fn: () => Promise<void>) =>
-  it(name, async () => {
-    if (!dbReachable) return;
+  it(name, async (ctx) => {
+    if (!dbReachable) {
+      ctx.skip();
+      return;
+    }
     await fn();
   });
 
@@ -73,16 +147,9 @@ const getSalesActor = (): SessionUser => salesUser ? buildUser(salesUser, "SALES
 describe("EmployeeProfile service", () => {
   it("无档案时返回 null", guard(async () => {
     const actor = buildUser(adminUser, "ADMIN");
-    const profile = await getEmployeeProfile(actor, actor.id);
-    // 如果之前有脏数据，先忽略；本测试依赖 clean 状态
-    if (profile) {
-      createdProfileIds.push(profile.id);
-    }
-    // 用 sales 用户（通常无档案）测试
-    if (salesUser) {
-      const salesProfile = await getEmployeeProfile(actor, salesUser.id);
-      if (salesProfile) createdProfileIds.push(salesProfile.id);
-    }
+    if (!noProfileUser) throw new Error("fixture setup failed: noProfileUser missing");
+    const profile = await getEmployeeProfile(actor, noProfileUser.id);
+    expect(profile).toBeNull();
   }));
 
   it("ADMIN 更新档案后敏感字段加密存储", guard(async () => {
@@ -122,7 +189,7 @@ describe("EmployeeProfile service", () => {
   }));
 
   it("本人 (SALES) 读自己档案 → 全量含敏感字段 (role-browse-permissions todo 2: 本人不剥离)", guard(async () => {
-    if (!salesUser) return;
+    if (!salesUser) throw new Error("fixture setup failed: salesUser missing");
     const actor = buildUser(salesUser, "SALES");
     const profile = await getEmployeeProfile(actor, salesUser.id);
     expect(profile).toBeTruthy();
@@ -147,10 +214,12 @@ import { ERROR_CODES } from "@/lib/types/errors";
 
 describe("getUserFullProfile (PR3)", () => {
   itDb("ADMIN: 看到敏感字段 (salary / bankAccount) + 5 张子表 + avatar", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const out = await getUserFullProfile(getAdminActor(), adminUser.id);
-    if (!out) return; // 用户没档案不算失败
+    if (!out) throw new Error("fixture setup failed: admin full profile missing");
     expect(out.profile).toBeTruthy();
+    expect(out.profile.salary).not.toBeNull();
+    expect(out.profile.bankAccount).toBeTruthy();
     expect(Array.isArray(out.educations)).toBe(true);
     expect(Array.isArray(out.workExperiences)).toBe(true);
     expect(Array.isArray(out.certificates)).toBe(true);
@@ -161,9 +230,9 @@ describe("getUserFullProfile (PR3)", () => {
   });
 
   itDb("本人 (SALES) full profile: 敏感字段可见 (role-browse-permissions todo 2: 本人不剥离)", async () => {
-    if (!salesUser) return;
+    if (!salesUser) throw new Error("fixture setup failed: salesUser missing");
     const out = await getUserFullProfile(getSalesActor(), salesUser.id);
-    if (!out) return;
+    if (!out) throw new Error("fixture setup failed: sales full profile missing");
     expect(out.profile.salary).not.toBeNull();
     expect(out.profile.bankAccount).toBeTruthy();
     expect(out.profile.bankName).toBeTruthy();
@@ -175,7 +244,7 @@ describe("getUserFullProfile (PR3)", () => {
   });
 
   itDb("不存在 userId → 不抛错,返回 null", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const out = await getUserFullProfile(getAdminActor(), "non-existent-user-id");
     expect(out).toBeNull();
   });
@@ -183,53 +252,41 @@ describe("getUserFullProfile (PR3)", () => {
 
 describe("updateUserFullProfile (PR3)", () => {
   itDb("expectedUpdatedAt 不一致 → 409 CONFLICT", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const out = await getUserFullProfile(getAdminActor(), adminUser.id);
-    if (!out) return;
+    if (!out) throw new Error("fixture setup failed: admin full profile missing");
     await expect(updateUserFullProfile(getAdminActor(), adminUser.id, {
       expectedUpdatedAt: "2000-01-01T00:00:00Z"  // 故意过期
     })).rejects.toMatchObject({ status: 409, errorCode: ERROR_CODES.CONFLICT });
   });
 
   itDb("新档案 (user.profile 为空) → upsert 创建 profile,正常落库", async () => {
-    if (!dbReachable || !adminUser) return;
-    // 找一个还没建档案的 user
-    const userNoProfile = await prisma.user.findFirst({
-      where: { deletedAt: null, profile: null },
-      select: { id: true, employeeNo: true, name: true, email: true }
-    });
-    if (!userNoProfile) {
-      // 临时建一个无 profile 的 user
-      const ts = Date.now();
-      const temp = await prisma.user.create({
-        data: {
-          employeeNo: `E2E_${ts}`,
-          name: "PR01-无档案",
-          email: `e2e_pr01_${ts}@qt.local`,
-          passwordHash: "x",
-          roleId: (await prisma.user.findFirst({ where: { role: { code: "ADMIN" } } }))!.roleId
-        }
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
+    // 始终自建全新的无 profile 临时用户, 不依赖库里恰好存在无档案用户
+    const tempId = await mkTempUser("NOPROF_UPSERT");
+    try {
+      expect(await getUserFullProfile(getAdminActor(), tempId)).toBeNull();
+      const out = await updateUserFullProfile(getAdminActor(), tempId, {
+        profile: { position: "P0-1 测试岗位" },
+        educations: [{ school: "PR0-1 校", startDate: "2020-09-01T00:00:00Z", isFullTime: true }]
       });
-      try {
-        const out = await updateUserFullProfile(getAdminActor(), temp.id, {
-          profile: { position: "P0-1 测试岗位" },
-          educations: [{ school: "PR0-1 校", startDate: "2020-09-01T00:00:00Z", isFullTime: true }]
-        });
-        expect(out.profile.position).toBe("P0-1 测试岗位");
-        expect(out.educations.length).toBe(1);
-        expect(out.educations[0]?.school).toBe("PR0-1 校");
-      } finally {
-        // 清理
-        await prisma.employeeProfile.deleteMany({ where: { userId: temp.id } });
-        await prisma.user.delete({ where: { id: temp.id } });
-      }
+      createdProfileIds.push(out.profile.id);
+      expect(out.profile.position).toBe("P0-1 测试岗位");
+      expect(out.educations.length).toBe(1);
+      expect(out.educations[0]?.school).toBe("PR0-1 校");
+      const saved = await prisma.employeeProfile.findUnique({ where: { userId: tempId } });
+      expect(saved?.position).toBe("P0-1 测试岗位");
+    } finally {
+      // 清理临时 profile、日志与临时用户 (子表随 profile Cascade 清理)
+      await prisma.employeeProfile.deleteMany({ where: { userId: tempId } });
+      await prisma.user.deleteMany({ where: { id: tempId } });
     }
   });
 
   itDb("expectedUpdatedAt 一致 → 全删全插 5 张子表,profile 字段更新", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const out = await getUserFullProfile(getAdminActor(), adminUser.id);
-    if (!out) return;
+    if (!out) throw new Error("fixture setup failed: admin full profile missing");
     const updated = await updateUserFullProfile(getAdminActor(), adminUser.id, {
       expectedUpdatedAt: out.profile.updatedAt,
       profile: { position: "PR3-Test-Position" },
@@ -258,9 +315,9 @@ describe("updateUserFullProfile (PR3)", () => {
   });
 
   itDb("每步独立保存:仅子表(无 profile 字段)→ 过期基线 409;连续两次保存不冲突", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const out = await getUserFullProfile(getAdminActor(), adminUser.id);
-    if (!out) return;
+    if (!out) throw new Error("fixture setup failed: admin full profile missing");
     // 过期基线 → 409(子表单保存也走乐观锁)
     await expect(updateUserFullProfile(getAdminActor(), adminUser.id, {
       expectedUpdatedAt: "2000-01-01T00:00:00Z",
@@ -288,29 +345,13 @@ describe("EmployeeProfile 敏感字段清空 + 身份证查重", () => {
   // 合法校验位的专用测试号(与 visibility 测试的 SENSITIVE.idCard 不同,避免跨文件并行干扰)
   const UNIQUE_ID_CARD = "110101199202020009";
 
-  async function mkTempUser(): Promise<string> {
-    const ts = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-    const role = await prisma.role.findFirst({ where: { code: "SALES" } });
-    const u = await prisma.user.create({
-      data: {
-        employeeNo: `TSDQ_${ts}`,
-        name: "测试-身份证查重",
-        email: `ts_dq_${ts}@qt.local`,
-        passwordHash: "x",
-        roleId: role!.id
-      },
-      select: { id: true }
-    });
-    return u.id;
-  }
-
   async function rmTempUsers(ids: string[]): Promise<void> {
     await prisma.employeeProfile.deleteMany({ where: { userId: { in: ids } } });
     await prisma.user.deleteMany({ where: { id: { in: ids } } });
   }
 
   itDb("idCard/salary 传 null → 显式清空,未清字段不受影响", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const actor = getAdminActor();
     const uid = await mkTempUser();
     try {
@@ -328,7 +369,7 @@ describe("EmployeeProfile 敏感字段清空 + 身份证查重", () => {
   });
 
   itDb("身份证查重: 与他人重复 → 422", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const actor = getAdminActor();
     const uid1 = await mkTempUser();
     const uid2 = await mkTempUser();
@@ -342,7 +383,7 @@ describe("EmployeeProfile 敏感字段清空 + 身份证查重", () => {
   });
 
   itDb("身份证查重排除自身: 同档案不改身份证重复保存 → 不报错", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const actor = getAdminActor();
     const uid = await mkTempUser();
     try {
@@ -356,7 +397,7 @@ describe("EmployeeProfile 敏感字段清空 + 身份证查重", () => {
   });
 
   itDb("全量路径 (updateUserFullProfile) 同样查重 + 支持清空", async () => {
-    if (!adminUser) return;
+    if (!adminUser) throw new Error("fixture setup failed: adminUser missing");
     const actor = getAdminActor();
     const uid1 = await mkTempUser();
     const uid2 = await mkTempUser();

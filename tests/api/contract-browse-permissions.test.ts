@@ -11,7 +11,7 @@
 // DB 不可达时整组 skip (与 tests/api/contract-operation-logs.test.ts 同模式)。
 // 路由用例 (publish-eligibility) 通过 vi.mock("@/server/auth/session") 注入 actor。
 
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi, type TestContext } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import { ERROR_CODES } from "@/lib/types/errors";
@@ -57,6 +57,29 @@ let ownActiveId: string | null = null; // salesOwner 的 ACTIVE (状态门控 40
 
 const cleanupInvoiceIds: string[] = [];
 const cleanupPaymentIds: string[] = [];
+const cleanupContractIds: string[] = [];
+const USER_PREFIX = "T8FIX_CTRBR";
+const PASSWORD_HASH = "$2b$10$RI6nkQoChJegLUQcLtfZdu3/xDZhrDzbovWI9TwYZCIEq19THR0UO";
+const createdUserIds: string[] = [];
+
+async function mkTestUserId(roleId: string, label: string): Promise<string> {
+  const uniq = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const employeeNo = `${USER_PREFIX}_${uniq}_${label}`;
+  const u = await prisma.user.create({
+    data: {
+      employeeNo,
+      name: `${USER_PREFIX}-${label}`,
+      email: `${employeeNo.toLowerCase()}@t8fix.test`,
+      passwordHash: PASSWORD_HASH,
+      roleId,
+      status: "ACTIVE",
+      isSystem: false,
+    },
+    select: { id: true },
+  });
+  createdUserIds.push(u.id);
+  return u.id;
+}
 
 beforeAll(async () => {
   try {
@@ -66,17 +89,20 @@ beforeAll(async () => {
     dbReachable = false;
     return;
   }
-  const [admin, salesRows] = await Promise.all([
-    prisma.user.findFirst({ where: { role: { code: "ADMIN" }, deletedAt: null, isSystem: false }, select: { id: true } }),
-    prisma.user.findMany({ where: { role: { code: "SALES" }, deletedAt: null }, take: 2, select: { id: true } }),
-  ]);
-  if (!admin || salesRows.length < 2) {
-    dbReachable = false;
-    return;
-  }
-  adminId = admin.id;
-  salesOwnerId = salesRows[0]!.id;
-  salesOtherId = salesRows[1]!.id;
+  const roles = await prisma.role.findMany({
+    where: { code: { in: ["ADMIN", "SALES"] } },
+    select: { id: true, code: true },
+  });
+  const roleId = (code: string) => {
+    const id = roles.find((r) => r.code === code)?.id;
+    if (!id) throw new Error(`fixture setup failed: 缺少角色 ${code}（请先 npm run seed）`);
+    return id;
+  };
+  const adminRoleId = roleId("ADMIN");
+  const salesRoleId = roleId("SALES");
+  adminId = await mkTestUserId(adminRoleId, "ADMIN");
+  salesOwnerId = await mkTestUserId(salesRoleId, "S1");
+  salesOtherId = await mkTestUserId(salesRoleId, "S2");
 
   const customer = await prisma.customer.create({
     data: {
@@ -119,6 +145,7 @@ beforeAll(async () => {
       },
       select: { id: true },
     });
+    cleanupContractIds.push(c.id);
     return c.id;
   };
 
@@ -169,7 +196,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  if (!dbReachable || !customerId) return;
+  if (!dbReachable) return;
   try {
     if (cleanupInvoiceIds.length > 0) {
       await prisma.invoice.deleteMany({ where: { id: { in: cleanupInvoiceIds } } });
@@ -177,17 +204,32 @@ afterAll(async () => {
     if (cleanupPaymentIds.length > 0) {
       await prisma.payment.deleteMany({ where: { id: { in: cleanupPaymentIds } } });
     }
-    await prisma.operationLog.deleteMany({ where: { entityId: { contains: TAG } } });
-    await prisma.contract.deleteMany({ where: { customerId } });
-    await prisma.customer.delete({ where: { id: customerId } });
+    if (cleanupContractIds.length > 0) {
+      await prisma.operationLog.deleteMany({ where: { entityId: { in: cleanupContractIds } } });
+    }
+    if (customerId) {
+      await prisma.contract.deleteMany({ where: { customerId } });
+      await prisma.customer.deleteMany({ where: { id: customerId } });
+    }
   } catch {
     // ignore
+  } finally {
+    if (createdUserIds.length > 0) {
+      await prisma.operationLog.deleteMany({ where: { actorId: { in: createdUserIds } } });
+      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+    }
+    await prisma.$disconnect();
   }
-  await prisma.$disconnect();
 });
 
-const guard = (fn: () => Promise<void>) => async () => {
-  if (!dbReachable || !adminId || !salesOwnerId || !salesOtherId) return;
+const guard = (fn: () => Promise<void>) => async (ctx: TestContext) => {
+  if (!dbReachable) {
+    ctx.skip();
+    return;
+  }
+  if (!adminId || !salesOwnerId || !salesOtherId) {
+    throw new Error("fixture setup failed: contract-browse-permissions user fixtures not initialized");
+  }
   await fn();
 };
 
