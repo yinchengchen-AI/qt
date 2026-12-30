@@ -1,6 +1,6 @@
 "use client";
-import { StepsForm, ProFormText, ProFormSelect, ProFormDatePicker, ProFormDigit, ProFormTextArea, ProFormUploadButton, ProCard } from "@ant-design/pro-components";
-import { App as AntdApp, Button, Form, Alert, Space, Tag, Typography } from "antd";
+import { StepsForm, ProFormText, ProFormSelect, ProFormDatePicker, ProFormDigit, ProFormTextArea, ProCard } from "@ant-design/pro-components";
+import { App as AntdApp, Button, Form, Alert, Space, Typography } from "antd";
 import { UserOutlined, IdcardOutlined, BankOutlined, BookOutlined, FileProtectOutlined } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -10,9 +10,15 @@ import { useDict, useDictLabelMap } from "@/lib/client/dict-client";
 import { withInactiveCurrentOption } from "@/lib/shared/dict-options";
 import { uploadFileToMinIO } from "@/lib/client/upload-client";
 import { FormSection, FormGrid } from "@/components/form";
-import { toIsoDateTime } from "@/lib/shared/format";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import type { FullEmployeeProfileDto } from "@/lib/types/employee-profile";
+import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
+import {
+  extractProfileDtoFromResponse,
+  normalizeCertificatesForSubmit,
+  normalizeProfileSliceForSubmit,
+  normalizeSkillsForSubmit
+} from "@/lib/employee/profile-form";
 
 const { Text, Title } = Typography;
 
@@ -48,14 +54,6 @@ type Props = {
   initial: FullEmployeeProfileDto | null;
   isAdmin: boolean;
 };
-
-const STEPS = [
-  { title: "基础", icon: <UserOutlined />, summary: "头像、性别、身份证、地址、紧急联系人" },
-  { title: "岗位合同", icon: <IdcardOutlined />, summary: "岗位、职级、用工类型、合同起止" },
-  { title: "敏感", icon: <BankOutlined />, summary: "薪资、银行卡、社保/公积金账号(仅管理员)" },
-  { title: "履历", icon: <BookOutlined />, summary: "工作经历、教育经历、技能" },
-  { title: "证书与附件", icon: <FileProtectOutlined />, summary: "职业证书、扫描件" }
-];
 
 export function ProfileWizard({ userId, initial, isAdmin }: Props) {
   const router = useRouter();
@@ -104,8 +102,13 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
   };
 
   const [savingStep, setSavingStep] = useState<number | null>(null);
+  const [profileId, setProfileId] = useState<string | null>(initial?.profile?.id ?? null);
   // 乐观锁基线:每次保存成功后用响应里的最新 updatedAt 更新
   const baselineRef = useRef<string | undefined>(initial?.profile.updatedAt);
+  const baselineProfileRef = useRef<Record<string, unknown>>({
+    ...((initial?.profile ?? {}) as unknown as Record<string, unknown>),
+    avatarAttachmentId: initial?.profile?.avatarAttachmentId ?? initial?.avatar?.id ?? null
+  });
 
   // 每一步对应的保存切片:profile 只发本步字段,子表只发本步数组(后端缺省 = 不动)
   const STEP_SLICES: { profile: string[]; tables: ("emergencyContacts" | "workExperiences" | "educations" | "skills" | "certificates")[] }[] = [
@@ -116,78 +119,25 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
     { profile: [], tables: ["certificates"] }
   ];
 
-  /** 表单原始值 → 规范化全量 body(头像/证书附件映射 + 日期转 ISO) */
-  function normalizeValues(values: Record<string, unknown>) {
-    const profile = { ...((values.profile as Record<string, unknown> | undefined) ?? {}) };
+  type TableKey = "emergencyContacts" | "workExperiences" | "educations" | "skills" | "certificates";
 
-    // null 剔除策略(大部分字段"不动"语义):
-    // - getFieldsValue(true) 会带出服务端 profile 的 null 初值(如 probationEndDate)
-    // - 直辖市两级级联时 handleAddressChange 会写入 district: null
-    // 这些 null 不代表用户操作,一律剔除、不发给后端。
-    // 例外(显式清空, 后端 validator 已支持 null):
-    // - salary: Digit 清空得到 null, 保留发送 —— 已存值清为 null; 本就 null 则是幂等 no-op
-    // - idCard: 输入框清空得到 "", 转成 null 发送(后端 preprocess 把 "" 当 undefined)
-    const KEEP_NULL_AS_CLEAR = new Set(["salary"]);
-    const EMPTY_STRING_MEANS_CLEAR = new Set(["idCard"]);
-    for (const k of Object.keys(profile)) {
-      const v = profile[k];
-      if (v === null && !KEEP_NULL_AS_CLEAR.has(k)) {
-        delete profile[k];
-      } else if (v === "" && EMPTY_STRING_MEANS_CLEAR.has(k)) {
-        profile[k] = null;
-      }
-    }
+  function normalizeTable(key: TableKey, values: Record<string, unknown>): unknown[] {
+    const raw = values[key];
+    const fallback = Array.isArray(initial?.[key]) ? (initial![key] as unknown[]) : [];
+    const list = Array.isArray(raw) ? raw : fallback;
+    if (key === "certificates") return normalizeCertificatesForSubmit(list);
+    if (key === "skills") return normalizeSkillsForSubmit(list);
+    return list;
+  }
 
-    // 把 avatar 上传后写入 profile.avatarAttachmentId。
-    // 注意: antd UploadFile 的 id 挂在 response 里(onSuccess 的返回值),顶层没有 id;
-    // 回显项也是我们自己构造的 response:{id},两处都取 response.id。
-    const avatarList = profile.avatarUpload as Array<{ id?: string; response?: { id?: string } }> | undefined;
-    const avatarAttachmentId = avatarList?.[0]?.response?.id ?? avatarList?.[0]?.id;
-    if (avatarAttachmentId) {
-      profile.avatarAttachmentId = avatarAttachmentId;
-    } else if (Array.isArray(avatarList) && avatarList.length === 0 && initial?.avatar) {
-      // 用户删除了已有头像 → 显式清空(后端 validator 接受 null)
-      profile.avatarAttachmentId = null;
-    }
-    delete profile.avatarUpload;
-
-    // 把证书附件 upload 转换为 attachmentId(保留已有未上传的)
-    const certs = ((values.certificates as Array<Record<string, unknown>> | undefined) ?? []).map((c) => ({ ...c }));
-    for (const c of certs) {
-      const uploadList = c.attachmentUpload as Array<{ response?: { id?: string }; id?: string }> | undefined;
-      if (Array.isArray(uploadList) && uploadList.length > 0) {
-        const item = uploadList[0];
-        const id = item?.response?.id ?? item?.id;
-        if (id) {
-          c.attachmentId = id;
-        }
-      }
-      delete c.attachmentUpload;
-    }
-
-    // 日期字段(来自 ProFormDatePicker 的 dayjs 对象)统一转 ISO 字符串
-    for (const key of [
-      "birthday",
-      "entryDate",
-      "probationEndDate",
-      "formalDate",
-      "resignationDate",
-      "contractStartDate",
-      "contractEndDate"
-    ]) {
-      const iso = toIsoDateTime(profile[key]);
-      if (iso !== undefined) profile[key] = iso;
-      else if (profile[key] === undefined || profile[key] === "") delete profile[key];
-    }
-
-    return {
-      profile,
-      educations: (values.educations as unknown[] | undefined) ?? [],
-      workExperiences: (values.workExperiences as unknown[] | undefined) ?? [],
-      certificates: certs,
-      skills: (values.skills as unknown[] | undefined) ?? [],
-      emergencyContacts: (values.emergencyContacts as unknown[] | undefined) ?? []
-    };
+  /** 保存成功后同步乐观锁基线、字段基线和最新 profileId（后端响应为 data.data 双层包装）。 */
+  function applySavedResponse(bodyJson: unknown) {
+    const dto = extractProfileDtoFromResponse(bodyJson);
+    const profile = dto?.profile as Record<string, unknown> | null | undefined;
+    if (!profile) return;
+    if (typeof profile.updatedAt === "string") baselineRef.current = profile.updatedAt;
+    baselineProfileRef.current = { ...baselineProfileRef.current, ...profile };
+    if (typeof profile.id === "string" && profile.id) setProfileId(profile.id);
   }
 
   /** 统一提交:带乐观锁基线,409 时弹覆盖确认;成功后刷新基线 */
@@ -215,7 +165,7 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
             });
             const j2 = await r2.json();
             if (j2.code !== 0) return message.error(j2.message);
-            baselineRef.current = j2.data?.profile?.updatedAt ?? baselineRef.current;
+            applySavedResponse(j2);
             message.success("已覆盖保存");
             if (opts.navigate) router.push(`/admin/users/${userId}`);
           }
@@ -225,7 +175,7 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
       message.error(j.message);
       return false;
     }
-    baselineRef.current = j.data?.profile?.updatedAt ?? baselineRef.current;
+    applySavedResponse(j);
     message.success(opts.successText);
     if (opts.navigate) router.push(`/admin/users/${userId}`);
     return true;
@@ -234,10 +184,24 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
   /** 最后一步统一提交:全量 body + 保存后返回详情页 */
   async function handleFinish(values: Record<string, unknown>) {
     try {
-      const body = { ...normalizeValues(values), expectedUpdatedAt: baselineRef.current };
-      await submitBody(body, { successText: "档案已保存", navigate: true });
+      const profile = normalizeProfileSliceForSubmit(
+        (values.profile as Record<string, unknown> | undefined) ?? {},
+        baselineProfileRef.current,
+        STEP_SLICES.flatMap((s) => s.profile)
+      );
+      const body: Record<string, unknown> = {
+        profile,
+        educations: normalizeTable("educations", values),
+        workExperiences: normalizeTable("workExperiences", values),
+        certificates: normalizeTable("certificates", values),
+        skills: normalizeTable("skills", values),
+        emergencyContacts: normalizeTable("emergencyContacts", values),
+        expectedUpdatedAt: baselineRef.current
+      };
+      return await submitBody(body, { successText: "档案已保存", navigate: true });
     } catch (e) {
       message.error((e as Error).message);
+      return false;
     }
   }
 
@@ -252,18 +216,20 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
       return; // 校验失败,antd 已在字段上提示
     }
     try {
-      const full = normalizeValues(form.getFieldsValue(true));
-      const profile: Record<string, unknown> = {};
-      for (const k of slice.profile) {
-        if (full.profile[k] !== undefined) profile[k] = full.profile[k];
-      }
+      const rawValues = form.getFieldsValue(true);
+      const profile = normalizeProfileSliceForSubmit(
+        (rawValues.profile as Record<string, unknown> | undefined) ?? {},
+        baselineProfileRef.current,
+        slice.profile
+      );
       const body: Record<string, unknown> = { expectedUpdatedAt: baselineRef.current };
       if (Object.keys(profile).length > 0) body.profile = profile;
-      for (const t of slice.tables) body[t] = full[t];
+      for (const t of slice.tables) body[t] = normalizeTable(t, rawValues);
       setSavingStep(step);
-      await submitBody(body, { successText: "本步已保存" });
+      return await submitBody(body, { successText: "本步已保存" });
     } catch (e) {
       message.error((e as Error).message);
+      return false;
     } finally {
       setSavingStep(null);
     }
@@ -280,18 +246,6 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
           <Text type="secondary" style={{ fontSize: 13 }}>
             按以下 5 步填写完整档案;每步可点「保存本步」单独保存,也可在最后一步「提交」统一保存。
           </Text>
-        </Space>
-        <Space size={6} wrap style={{ marginTop: 12 }}>
-          {STEPS.map((s, i) => (
-            <Tag
-              key={s.title}
-              icon={s.icon}
-              color="blue"
-              style={{ padding: "4px 10px", borderRadius: 999, margin: 0 }}
-            >
-              {i + 1}. {s.title}
-            </Tag>
-          ))}
         </Space>
       </ProCard>
 
@@ -335,26 +289,29 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
           >
             <div className="profile-wizard-hero" style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(160px, 200px) 1fr", gap: 24, alignItems: "flex-start" }}>
               <div>
-                <ProFormUploadButton
+                <UploadButton
                   name={["profile", "avatarUpload"]}
                   label="头像"
                   max={1}
                   fieldProps={{
                     name: "file",
                     listType: "picture",
+                    accept: "image/jpeg,image/png,image/webp",
                     customRequest: async (options) => {
-                      // 档案已存在时直接挂到档案下(canReadAttachment 按档案附件口径放行本人/OPS);
-                      // 新建档案尚无 profileId,先落 tmp,保存后由 avatarOfProfile 反向关系兜底
-                      const att = await uploadFileToMinIO(options.file as File, {
-                        category: "AVATAR",
-                        employeeProfileId: initial?.profile?.id ?? null
-                      });
-                      options.onSuccess?.(att, new XMLHttpRequest());
+                      try {
+                        const att = await uploadFileToMinIO(options.file as File, {
+                          category: "AVATAR",
+                          employeeProfileId: profileId
+                        });
+                        options.onSuccess?.(att, new XMLHttpRequest());
+                      } catch (e) {
+                        options.onError?.(e as Error);
+                      }
                     }
                   }}
                 />
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  支持 JPG/PNG,建议 1:1,最大 5MB
+                  支持 JPG/PNG/WEBP，建议 1:1，最大 20MB
                 </Text>
               </div>
               <FormGrid columns={2}>
@@ -392,7 +349,7 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
 
           <FormSection
             title="紧急联系人"
-            description="至少 1 位,出险时优先联系"
+            description="建议至少填写 1 位，出险时优先联系"
             icon={<UserOutlined />}
             gap={0}
           >
@@ -473,6 +430,7 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
             <SubtableEditor
               name="workExperiences"
               label="工作经历"
+              allowCopy
               initialValue={initialValues.workExperiences as Record<string, unknown>[]}
               fields={[
                 { name: "company", label: "公司", valueType: "text", required: true },
@@ -490,6 +448,7 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
             <SubtableEditor
               name="educations"
               label="教育经历"
+              allowCopy
               initialValue={initialValues.educations as Record<string, unknown>[]}
               fields={[
                 { name: "school", label: "学校", valueType: "text", required: true },
@@ -507,10 +466,11 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
             <SubtableEditor
               name="skills"
               label="技能"
+              allowCopy
               initialValue={initialValues.skills as Record<string, unknown>[]}
               fields={[
                 { name: "name", label: "技能名", valueType: "text", required: true },
-                { name: "level", label: "熟练度", valueType: "select", options: SKILL_LEVEL },
+                { name: "level", label: "熟练度", valueType: "select", options: SKILL_LEVEL, initialValue: "INTERMEDIATE" },
                 { name: "obtainDate", label: "取得日期", valueType: "date" },
                 { name: "remark", label: "备注", valueType: "textarea" }
               ]}
@@ -533,7 +493,7 @@ export function ProfileWizard({ userId, initial, isAdmin }: Props) {
               name="certificates"
               label="证书"
               initialValue={initialValues.certificates as Record<string, unknown>[]}
-              uploadEmployeeProfileId={initial?.profile?.id ?? null}
+              uploadEmployeeProfileId={profileId}
               fields={[
                 { name: "name", label: "证书名", valueType: "text", required: true },
                 { name: "number", label: "编号", valueType: "text" },

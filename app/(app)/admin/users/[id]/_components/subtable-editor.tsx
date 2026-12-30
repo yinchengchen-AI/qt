@@ -1,8 +1,9 @@
 "use client";
-import { ProFormList, ProFormText, ProFormDatePicker, ProFormSelect, ProFormTextArea, ProFormSwitch, ProFormDigit, ProFormUploadButton } from "@ant-design/pro-components";
+import { ProFormList, ProFormText, ProFormDatePicker, ProFormSelect, ProFormTextArea, ProFormSwitch, ProFormDigit } from "@ant-design/pro-components";
 import { Button, Card, Popconfirm, Space, Tag, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import { uploadFileToMinIO } from "@/lib/client/upload-client";
+import { proCustomRequest } from "@/lib/client/upload-client";
+import { PreviewableProFormUploadButton as UploadButton } from "@/components/file/pro-form-upload-button";
 
 const { Text } = Typography;
 
@@ -11,6 +12,7 @@ type Field = {
   label: string;
   valueType: "text" | "date" | "select" | "digit" | "switch" | "textarea" | "upload";
   options?: { value: string; label: string }[];
+  initialValue?: string;
   required?: boolean;
   /** 仅 text 类型有效:格式校验(填了才校验) */
   pattern?: { regex: RegExp; message: string };
@@ -27,6 +29,7 @@ type Props = {
   hint?: React.ReactNode;
   /** 每行右上角的标签 (例如 "证书 1") */
   itemLabelIndex?: boolean;
+  allowCopy?: boolean;
   /**
    * upload 类型字段上传时关联的员工档案 id。
    * 传入后附件直接挂到该档案(canReadAttachment 走档案附件口径: 本人/ADMIN/OPS);
@@ -42,7 +45,7 @@ type Props = {
  * - 字段宽: text/date/select/digit/upload 默认 md;
  *    textarea 与 switch 占满一整行
  */
-export function SubtableEditor({ name, label, fields, initialValue, hint, itemLabelIndex, uploadEmployeeProfileId }: Props) {
+export function SubtableEditor({ name, label, fields, initialValue, hint, itemLabelIndex, allowCopy = false, uploadEmployeeProfileId }: Props) {
   return (
     <ProFormList
       name={name}
@@ -104,7 +107,7 @@ export function SubtableEditor({ name, label, fields, initialValue, hint, itemLa
           </Card>
         );
       }}
-      copyIconProps={false}
+      copyIconProps={allowCopy ? undefined : false}
     >
       {(field, index) => (
         <div
@@ -157,6 +160,7 @@ export function SubtableEditor({ name, label, fields, initialValue, hint, itemLa
                     label={f.label}
                     width="md"
                     options={f.options}
+                    initialValue={f.initialValue}
                     rules={f.required ? [{ required: true }] : []}
                   />
                 </div>
@@ -190,7 +194,7 @@ export function SubtableEditor({ name, label, fields, initialValue, hint, itemLa
             if (f.valueType === "upload") {
               return (
                 <div key={f.name} style={wrapStyle}>
-                  <ProFormUploadButton
+                <UploadButton
                     name={f.name}
                     label={f.label}
                     max={1}
@@ -198,22 +202,10 @@ export function SubtableEditor({ name, label, fields, initialValue, hint, itemLa
                     fieldProps={{
                       name: "file",
                       listType: "text",
-                      customRequest: async (options: { file?: File | unknown; onSuccess?: (res: unknown, xhr: XMLHttpRequest) => void; onError?: (err: Error) => void }) => {
-                        const file = options.file as File | undefined;
-                        if (!file) {
-                          options.onError?.(new Error("空文件"));
-                          return;
-                        }
-                        try {
-                          const res = await uploadFileToMinIO(file, {
-                            category: f.uploadCategory ?? "GENERAL",
-                            employeeProfileId: uploadEmployeeProfileId ?? null
-                          });
-                          options.onSuccess?.(res, new XMLHttpRequest());
-                        } catch (e) {
-                          options.onError?.(e as Error);
-                        }
-                      }
+                      customRequest: proCustomRequest({
+                        category: f.uploadCategory ?? "GENERAL",
+                        employeeProfileId: uploadEmployeeProfileId ?? null
+                      }) as never
                     }}
                   />
                 </div>

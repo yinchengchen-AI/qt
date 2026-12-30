@@ -101,6 +101,12 @@ export function buildProfileUpdateData(input: EmployeeProfileUpdateInput): Recor
   return data;
 }
 
+function toNullableDateInput(value: string | null | undefined): Date | null | undefined {
+  if (value === null) return null;
+  if (!value) return undefined;
+  return new Date(value);
+}
+
 export function redactForAudit(data: Record<string, unknown>): Record<string, unknown> {
   const out = { ...data };
   for (const key of ENCRYPTED_FIELDS) {
@@ -347,13 +353,13 @@ export async function updateUserFullProfile(
   const profileData = input.profile
     ? buildProfileUpdateData({
         ...input.profile,
-        birthday: input.profile.birthday ? new Date(input.profile.birthday) : undefined,
-        entryDate: input.profile.entryDate ? new Date(input.profile.entryDate) : undefined,
-        probationEndDate: input.profile.probationEndDate ? new Date(input.profile.probationEndDate) : undefined,
-        formalDate: input.profile.formalDate ? new Date(input.profile.formalDate) : undefined,
-        resignationDate: input.profile.resignationDate ? new Date(input.profile.resignationDate) : undefined,
-        contractStartDate: input.profile.contractStartDate ? new Date(input.profile.contractStartDate) : undefined,
-        contractEndDate: input.profile.contractEndDate ? new Date(input.profile.contractEndDate) : undefined
+        birthday: toNullableDateInput(input.profile.birthday),
+        entryDate: toNullableDateInput(input.profile.entryDate),
+        probationEndDate: toNullableDateInput(input.profile.probationEndDate),
+        formalDate: toNullableDateInput(input.profile.formalDate),
+        resignationDate: toNullableDateInput(input.profile.resignationDate),
+        contractStartDate: toNullableDateInput(input.profile.contractStartDate),
+        contractEndDate: toNullableDateInput(input.profile.contractEndDate)
       } as EmployeeProfileUpdateInput)
     : {};
 

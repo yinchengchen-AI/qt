@@ -2,18 +2,26 @@ import { z } from "zod";
 import { GENDER, EMPLOYMENT_TYPE } from "@/lib/types/enums";
 
 export function optionalString(max: number) {
-  return z.string().max(max).optional().or(z.literal("").transform(() => undefined));
+  return z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().max(max).nullable().optional()
+  );
 }
 
 // 敏感字符串字段(银行卡/开户行/社保/公积金)额外接受 null = 显式清空,
-// 与 salary/idCard 的清空语义对齐;其余 optionalString 字段(地址/岗位等)维持
-// "null 拒绝,前端须剔除"的原契约(见 user-with-profile validator 测试)。
+// 与 salary/idCard 的清空语义对齐；所有可空 profile 字段统一 null = 显式清空、""/undefined = 不动。
 export function nullableOptionalString(max: number) {
-  return z.string().max(max).nullish().or(z.literal("").transform(() => undefined));
+  return z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().max(max).nullable().optional()
+  );
 }
 
 export function optionalDate() {
-  return z.union([z.iso.datetime(), z.iso.date()]).optional().or(z.literal("").transform(() => undefined));
+  return z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.union([z.iso.datetime(), z.iso.date()]).nullable().optional()
+  );
 }
 
 export function isoDateOrDateTime() {
@@ -40,10 +48,13 @@ function isValidIdCard(v: string): boolean {
 // PR3:删 workExperience/educationHistory/certificates/address/emergencyContactName+Phone,加省市区 + avatarAttachmentId
 export const employeeProfileUpdateSchema = z.object({
   // 基础
-  gender: z.enum(GENDER).optional().or(z.literal("").transform(() => undefined)),
+  gender: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.enum(GENDER).nullable().optional()
+  ),
   birthday: optionalDate(),
   idCard: z.preprocess(
-    (val) => (val === "" ? undefined : val),
+    (val) => (typeof val === "string" ? val.trim().toUpperCase() || undefined : val),
     // null = 显式清除已存身份证号(随机 IV 加密使 @unique 无法防重,应用层查重见 service)
     z.string().max(18).nullish().refine((v) => !v || isValidIdCard(v), { message: "身份证号格式错误" })
   ),
@@ -59,7 +70,10 @@ export const employeeProfileUpdateSchema = z.object({
   // 人事/岗位
   position: optionalString(50),
   jobLevel: optionalString(50),
-  employmentType: z.enum(EMPLOYMENT_TYPE).optional().or(z.literal("").transform(() => undefined)),
+  employmentType: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.enum(EMPLOYMENT_TYPE).nullable().optional()
+  ),
   probationEndDate: optionalDate(),
   formalDate: optionalDate(),
   resignationDate: optionalDate(),

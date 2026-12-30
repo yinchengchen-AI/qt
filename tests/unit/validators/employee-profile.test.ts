@@ -69,8 +69,29 @@ describe("employeeProfileUpdateSchema", () => {
     }
   });
 
-  it("非敏感可选字符串字段(district 等)仍拒绝 null(原契约不变)", () => {
-    const res = employeeProfileUpdateSchema.safeParse({ district: null });
-    expect(res.success).toBe(false);
+  it("可空字段统一 null = 显式清空、空字符串 = 不动(undefined)", () => {
+    const res = employeeProfileUpdateSchema.safeParse({
+      district: null,
+      birthday: null,
+      position: null,
+      gender: null,
+      addressDetail: "",
+      idCard: ""
+    });
+    expect(res.success).toBe(true);
+    if (res.success) {
+      expect(res.data.district).toBeNull();
+      expect(res.data.birthday).toBeNull();
+      expect(res.data.position).toBeNull();
+      expect(res.data.gender).toBeNull();
+      expect(res.data.addressDetail).toBeUndefined();
+      expect(res.data.idCard).toBeUndefined();
+    }
+  });
+
+  it("身份证输入自动去空格并转大写", () => {
+    const res = employeeProfileUpdateSchema.safeParse({ idCard: " 11010519491231002x " });
+    expect(res.success).toBe(true);
+    if (res.success) expect(res.data.idCard).toBe("11010519491231002X");
   });
 });

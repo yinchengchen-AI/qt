@@ -1,7 +1,6 @@
 // userWithProfileUpdateSchema 回归:
 //   1) 紧急联系人电话:手机号 / 座机(带或不带分隔符)通过,非法拒绝
-//   2) profile 字段为 null 一律拒绝 —— 前端 normalizeValues 必须剔除 null
-//      (服务端 null 初值、直辖市两级级联 district:null 都会带到表单 store)
+//   2) profile 可空字段 null = 显式清空；undefined / "" = 不动
 //   3) "每步独立保存"的 payload 形状(仅子表 + expectedUpdatedAt)合法
 
 import { describe, it, expect } from "vitest";
@@ -25,9 +24,25 @@ describe("userWithProfileUpdateSchema", () => {
     expect(userWithProfileUpdateSchema.safeParse(contact("12345")).success).toBe(false);
   });
 
-  it("profile 字段为 null 拒绝(前端须先剔除 null)", () => {
-    expect(userWithProfileUpdateSchema.safeParse({ profile: { district: null } }).success).toBe(false);
-    expect(userWithProfileUpdateSchema.safeParse({ profile: { birthday: null } }).success).toBe(false);
+  it("profile 可空字段 null 允许显式清空，空字符串转为不动(undefined)", () => {
+    const r = userWithProfileUpdateSchema.safeParse({ profile: { district: null, birthday: null, position: "" } });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.profile?.district).toBeNull();
+      expect(r.data.profile?.birthday).toBeNull();
+      expect(r.data.profile?.position).toBeUndefined();
+    }
+  });
+
+  it("子表日期顺序校验：颁发晚于到期 / 开始晚于结束拒绝并定位到结束字段", () => {
+    const badCert = userWithProfileUpdateSchema.safeParse({
+      certificates: [{ name: "PMP", issueDate: "2027-01-01", expiryDate: "2026-01-01" }]
+    });
+    expect(badCert.success).toBe(false);
+    const badEdu = userWithProfileUpdateSchema.safeParse({
+      educations: [{ school: "浙大", startDate: "2020-09-01", endDate: "2019-06-01" }]
+    });
+    expect(badEdu.success).toBe(false);
   });
 
   it("仅子表 + expectedUpdatedAt(每步独立保存的 payload 形状)通过", () => {
