@@ -148,13 +148,59 @@ function findButtonByTextInTree(node: unknown, text: string) {
   return findByType(node, Button).filter((el) => el.props.children === text);
 }
 
+type DeferredResponse = {
+  promise: Promise<Response>;
+  resolve: (r: Response) => void;
+};
+
 describe('AiTasksTab', () => {
   let harnesses: Array<HookHarness<Record<string, never>>>;
   let fetchMock: ReturnType<typeof vi.fn>;
   let messageMock: MessageMock;
+  let openDeferreds: Set<DeferredResponse>;
+
+  function deferredResponse(): DeferredResponse {
+    let resolveFn!: (r: Response) => void;
+    const promise = new Promise<Response>((res) => {
+      resolveFn = res;
+    });
+    const d: DeferredResponse = {
+      promise,
+      resolve: (r: Response) => {
+        openDeferreds.delete(d);
+        resolveFn(r);
+      },
+    };
+    openDeferreds.add(d);
+    return d;
+  }
+
+  function settleOpenDeferreds(): void {
+    for (const d of Array.from(openDeferreds)) {
+      d.resolve(jsonResponse({ code: 0, data: { started: 0 } }));
+    }
+    openDeferreds.clear();
+  }
+
+  function getCalls(): Array<[string, RequestInit | undefined]> {
+    return fetchMock.mock.calls
+      .filter(
+        ([input, init]) =>
+          String(input).startsWith('/api/admin/ai-tasks?') &&
+          (!init || !init.method || init.method === 'GET'),
+      )
+      .map(([input, init]) => [String(input), init as RequestInit | undefined]);
+  }
+
+  function currentTableDataSource(tree: unknown): Array<ReturnType<typeof makeRow>> {
+    const tables = findByType(tree, Table).filter((t) => t.props.rowKey === 'id');
+    expect(tables).toHaveLength(1);
+    return tables[0]!.props.dataSource as Array<ReturnType<typeof makeRow>>;
+  }
 
   beforeEach(() => {
     harnesses = [];
+    openDeferreds = new Set();
     mocks.sessionState.permissions = [{ resource: 'AI_USAGE', actions: ['READ', 'UPDATE'] }];
     mocks.listAdminAiTasks.mockReset();
     mocks.listAdminAiTasks.mockImplementation(async () => ({
@@ -189,6 +235,7 @@ describe('AiTasksTab', () => {
   });
 
   afterEach(() => {
+    settleOpenDeferreds();
     for (const harness of harnesses.splice(0)) harness.unmount();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -405,5 +452,182 @@ describe('AiTasksTab', () => {
     expect(drawer.props.open).toBe(true);
     expect(drawer.props.size).toBe(620);
     expect(drawer.props).not.toHaveProperty('width');
+  });
+
+  it('唤醒 POST 在途期间切换状态筛选为 FAILED，完成后仍按最新筛选刷新', async () => {
+    const pendingRow = makeRow('task-pending-init', 'PENDING');
+    const failedRow = makeRow('task-failed-1', 'FAILED');
+    const wakeDeferred = deferredResponse();
+    const noPollCounts = { ...COUNTS, pendingNow: 0, running: 0 };
+
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.startsWith('/api/admin/ai-tasks?') && method === 'GET') {
+        const status = new URL(`http://localhost${url}`).searchParams.get('status');
+        const list = status === 'FAILED' ? [failedRow] : [pendingRow];
+        return listGET(
+          new Request(`http://localhost${url}`, { method: 'GET' }),
+        ).then(async (res) => {
+          expect(res.status).toBe(200);
+          return jsonResponse({
+            code: 0,
+            data: { list, total: list.length, page: 1, pageSize: 20, counts: noPollCounts },
+          });
+        });
+      }
+      if (url === '/api/admin/ai-tasks/wake' && method === 'POST') {
+        return wakeDeferred.promise;
+      }
+      return jsonResponse({ code: 404, message: 'not found' }, 404);
+    });
+
+    const harness = new HookHarness<Record<string, never>>(
+      () => AiTasksTab(),
+      {},
+      { contexts: makeContexts(messageMock) },
+    );
+    harnesses.push(harness);
+    await harness.flush();
+    expect(lastGetUrl(fetchMock).searchParams.has('status')).toBe(false);
+    expect(currentTableDataSource(harness.tree).map((r) => r.id)).toEqual(['task-pending-init']);
+
+    // a. 触发 wake，POST 挂起不 resolve
+    const wakePopconfirm = findByType(harness.tree, Popconfirm).find(
+      (p) => p.props.title === '确认立即唤醒队列处理待跑任务？',
+    )!;
+    expect(wakePopconfirm).toBeDefined();
+    (wakePopconfirm.props.onConfirm as (e?: { stopPropagation: () => void }) => void)({
+      stopPropagation: () => {},
+    });
+    await harness.flush();
+    expect(
+      fetchMock.mock.calls.some(
+        ([u, init]) => String(u) === '/api/admin/ai-tasks/wake' && init?.method === 'POST',
+      ),
+    ).toBe(true);
+
+    // b. POST 在途期间修改状态筛选为 FAILED 并等待 GET 完成
+    const statusSelect = findByType(harness.tree, Select).find(
+      (s) => s.props['aria-label'] === '任务状态',
+    )!;
+    (statusSelect.props.onChange as (v: string | undefined) => void)('FAILED');
+    await harness.flush();
+    expect(lastGetUrl(fetchMock).searchParams.get('status')).toBe('FAILED');
+    expect(currentTableDataSource(harness.tree).map((r) => r.id)).toEqual(['task-failed-1']);
+
+    // c. resolve 挂起的 POST
+    const getCountBeforeResolve = getCalls().length;
+    const failedGetCountBeforeResolve = getCalls().filter(
+      ([u]) => new URL(`http://localhost${u}`).searchParams.get('status') === 'FAILED',
+    ).length;
+    expect(failedGetCountBeforeResolve).toBe(1);
+    wakeDeferred.resolve(jsonResponse({ code: 0, data: { started: 2 } }));
+    await harness.flush();
+
+    // d. 新发出的最后一次 GET 仍带 status=FAILED，表格不被旧筛选数据覆盖
+    expect(getCalls().length).toBeGreaterThan(getCountBeforeResolve);
+    expect(
+      getCalls().filter(
+        ([u]) => new URL(`http://localhost${u}`).searchParams.get('status') === 'FAILED',
+      ).length,
+    ).toBe(failedGetCountBeforeResolve + 1);
+    expect(lastGetUrl(fetchMock).searchParams.get('status')).toBe('FAILED');
+    expect(currentTableDataSource(harness.tree).map((r) => r.id)).toEqual(['task-failed-1']);
+    expect(currentTableDataSource(harness.tree).map((r) => r.status)).toEqual(['FAILED']);
+    expect(messageMock.success).toHaveBeenCalledWith('已唤醒队列，本次启动处理 2 个任务');
+    expect(messageMock.error).not.toHaveBeenCalled();
+
+    settleOpenDeferreds();
+    await harness.flush();
+    harness.unmount();
+  });
+
+  it('重试 POST 在途期间切换状态筛选为 RUNNING，完成后仍按最新筛选刷新', async () => {
+    const failedRow = makeRow('task-failed-1', 'FAILED');
+    const runningRow = makeRow('task-running-1', 'RUNNING');
+    const retryDeferred = deferredResponse();
+    const noPollCounts = { ...COUNTS, pendingNow: 0, running: 0 };
+
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.startsWith('/api/admin/ai-tasks?') && method === 'GET') {
+        const status = new URL(`http://localhost${url}`).searchParams.get('status');
+        const list = status === 'RUNNING' ? [runningRow] : [failedRow];
+        return listGET(
+          new Request(`http://localhost${url}`, { method: 'GET' }),
+        ).then(async (res) => {
+          expect(res.status).toBe(200);
+          return jsonResponse({
+            code: 0,
+            data: { list, total: list.length, page: 1, pageSize: 20, counts: noPollCounts },
+          });
+        });
+      }
+      if (url.endsWith('/retry') && method === 'POST') {
+        return retryDeferred.promise;
+      }
+      return jsonResponse({ code: 404, message: 'not found' }, 404);
+    });
+
+    const harness = new HookHarness<Record<string, never>>(
+      () => AiTasksTab(),
+      {},
+      { contexts: makeContexts(messageMock) },
+    );
+    harnesses.push(harness);
+    await harness.flush();
+    expect(currentTableDataSource(harness.tree).map((r) => r.id)).toEqual(['task-failed-1']);
+
+    // a. 触发 retry，POST 挂起不 resolve
+    const retryPopconfirm = findByType(renderActionCell(harness.tree, failedRow), Popconfirm)[0]!;
+    expect(retryPopconfirm).toBeDefined();
+    (retryPopconfirm.props.onConfirm as (e?: { stopPropagation: () => void }) => void)({
+      stopPropagation: () => {},
+    });
+    await harness.flush();
+    expect(
+      fetchMock.mock.calls.some(
+        ([u, init]) => String(u).endsWith('/retry') && init?.method === 'POST',
+      ),
+    ).toBe(true);
+
+    // b. POST 在途期间切换状态为 RUNNING
+    const statusSelect = findByType(harness.tree, Select).find(
+      (s) => s.props['aria-label'] === '任务状态',
+    )!;
+    (statusSelect.props.onChange as (v: string | undefined) => void)('RUNNING');
+    await harness.flush();
+    expect(lastGetUrl(fetchMock).searchParams.get('status')).toBe('RUNNING');
+    expect(currentTableDataSource(harness.tree).map((r) => r.id)).toEqual(['task-running-1']);
+
+    // c. resolve 挂起的 POST
+    const getCountBeforeResolve = getCalls().length;
+    const runningGetCountBeforeResolve = getCalls().filter(
+      ([u]) => new URL(`http://localhost${u}`).searchParams.get('status') === 'RUNNING',
+    ).length;
+    expect(runningGetCountBeforeResolve).toBe(1);
+    retryDeferred.resolve(
+      jsonResponse({ code: 0, data: { taskId: 'task-failed-1', status: 'PENDING' } }),
+    );
+    await harness.flush();
+
+    // d. 最后一次 GET 仍带 status=RUNNING，表格保持 RUNNING 数据
+    expect(getCalls().length).toBeGreaterThan(getCountBeforeResolve);
+    expect(
+      getCalls().filter(
+        ([u]) => new URL(`http://localhost${u}`).searchParams.get('status') === 'RUNNING',
+      ).length,
+    ).toBe(runningGetCountBeforeResolve + 1);
+    expect(lastGetUrl(fetchMock).searchParams.get('status')).toBe('RUNNING');
+    expect(currentTableDataSource(harness.tree).map((r) => r.id)).toEqual(['task-running-1']);
+    expect(currentTableDataSource(harness.tree).map((r) => r.status)).toEqual(['RUNNING']);
+    expect(messageMock.success).toHaveBeenCalledWith('已重新加入队列');
+    expect(messageMock.error).not.toHaveBeenCalled();
+
+    settleOpenDeferreds();
+    await harness.flush();
+    harness.unmount();
   });
 });

@@ -218,7 +218,7 @@ export function AiTasksTab() {
         const j = await res.json();
         if (j.code === 0) {
           message.success('已重新加入队列');
-          await load(true);
+          await loadRef.current(true);
         } else {
           message.error(j.message || '重试失败');
         }
@@ -228,7 +228,7 @@ export function AiTasksTab() {
         setRetryingId(null);
       }
     },
-    [load, message, retryingId],
+    [message, retryingId],
   );
 
   const wake = useCallback(async () => {
@@ -242,7 +242,7 @@ export function AiTasksTab() {
       const j = await res.json();
       if (j.code === 0) {
         message.success(`已唤醒队列，本次启动处理 ${j.data.started} 个任务`);
-        await load(true);
+        await loadRef.current(true);
       } else {
         message.error(j.message || '唤醒失败');
       }
@@ -251,7 +251,7 @@ export function AiTasksTab() {
     } finally {
       setWaking(false);
     }
-  }, [load, message, waking]);
+  }, [message, waking]);
 
   const statCards: Array<{
     key: string;
