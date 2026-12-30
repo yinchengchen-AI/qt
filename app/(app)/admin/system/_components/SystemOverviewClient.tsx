@@ -212,6 +212,7 @@ export function SystemOverviewClient() {
   const [jobsLoading, setJobsLoading] = useState(false);
   const [aiBudget, setAiBudget] = useState<AiBudgetView | null>(null);
   const [runningJobCode, setRunningJobCode] = useState<string | null>(null);
+  const runLockRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const [runs, setRuns] = useState<JobRunRowView[]>([]);
@@ -229,6 +230,8 @@ export function SystemOverviewClient() {
   const [historyJobCode, setHistoryJobCode] = useState<string | null>(null);
   const [historyRuns, setHistoryRuns] = useState<JobRunRowView[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const runsReqSeqRef = useRef(0);
+  const historyReqSeqRef = useRef(0);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -281,6 +284,7 @@ export function SystemOverviewClient() {
 
   const loadRuns = useCallback(
     async (opts?: { silent?: boolean }) => {
+      const seq = ++runsReqSeqRef.current;
       const silent = opts?.silent ?? false;
       if (!silent) setRunsLoading(true);
       try {
@@ -291,37 +295,48 @@ export function SystemOverviewClient() {
         if (queryStatus) qs.set('status', queryStatus);
         if (queryTriggerType) qs.set('triggerType', queryTriggerType);
         const data = await fetchJson<JobRunListView>(`/api/system/job-runs?${qs.toString()}`);
-        if (!mountedRef.current) return;
+        if (seq !== runsReqSeqRef.current || !mountedRef.current) return;
         setRuns(Array.isArray(data.list) ? data.list : []);
         setRunsTotal(typeof data.total === 'number' ? data.total : 0);
       } catch (e) {
-        if (!silent && mountedRef.current) message.error(errorText(e, '加载运行记录失败'));
+        if (seq !== runsReqSeqRef.current || !mountedRef.current) return;
+        if (!silent) message.error(errorText(e, '加载运行记录失败'));
       } finally {
-        if (!silent && mountedRef.current) setRunsLoading(false);
+        if (seq === runsReqSeqRef.current && mountedRef.current) setRunsLoading(false);
       }
     },
     [page, pageSize, queryJobName, queryStatus, queryTriggerType, message]
   );
 
-  const loadHistoryRuns = useCallback(
-    async (code: string) => {
+  const openHistory = useCallback(
+    async (jobName: string) => {
+      const seq = ++historyReqSeqRef.current;
+      setHistoryJobCode(jobName);
+      setHistoryRuns([]);
       setHistoryLoading(true);
       try {
         const data = await fetchJson<JobRunListView>(
-          `/api/system/job-runs?jobName=${encodeURIComponent(code)}&page=1&pageSize=50`
+          `/api/system/job-runs?jobName=${encodeURIComponent(jobName)}&page=1&pageSize=50`
         );
-        if (mountedRef.current) setHistoryRuns(Array.isArray(data.list) ? data.list : []);
+        if (seq !== historyReqSeqRef.current || !mountedRef.current) return;
+        setHistoryRuns(Array.isArray(data.list) ? data.list : []);
       } catch (e) {
-        if (mountedRef.current) {
-          setHistoryRuns([]);
-          message.error(errorText(e, '加载执行历史失败'));
-        }
+        if (seq !== historyReqSeqRef.current || !mountedRef.current) return;
+        setHistoryRuns([]);
+        message.error(errorText(e, '加载执行历史失败'));
       } finally {
-        if (mountedRef.current) setHistoryLoading(false);
+        if (seq === historyReqSeqRef.current && mountedRef.current) setHistoryLoading(false);
       }
     },
     [message]
   );
+
+  const closeHistory = useCallback(() => {
+    historyReqSeqRef.current += 1;
+    setHistoryJobCode(null);
+    setHistoryRuns([]);
+    setHistoryLoading(false);
+  }, []);
 
   // 首屏加载健康与任务；任务列表同时供 runs Tab 的任务 Select 生成 options（即使直接进入 ?tab=runs）。
   useEffect(() => {
@@ -356,14 +371,6 @@ export function SystemOverviewClient() {
     return () => clearInterval(timer);
   }, [hasRunningJob, loadJobs, tab, loadRuns]);
 
-  useEffect(() => {
-    if (historyJobCode) {
-      void loadHistoryRuns(historyJobCode);
-    } else {
-      setHistoryRuns([]);
-    }
-  }, [historyJobCode, loadHistoryRuns]);
-
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -380,6 +387,8 @@ export function SystemOverviewClient() {
 
   const runJob = useCallback(
     async (jobName: string) => {
+      if (runLockRef.current) return;
+      runLockRef.current = true;
       setRunningJobCode(jobName);
       try {
         const d = await fetchJson<RunJobData>('/api/system/jobs/run', {
@@ -393,9 +402,15 @@ export function SystemOverviewClient() {
           } else if (d.jobRun?.status === 'SUCCESS') {
             message.success('执行成功');
           } else if (d.jobRun?.status === 'PARTIAL') {
-            message.warning(d.jobRun?.errorMessage || '部分完成');
+            message.warning(
+              d.jobRun?.errorMessage ? `部分完成：${d.jobRun.errorMessage}` : '部分完成'
+            );
           } else {
-            message.error(d.jobRun?.errorMessage || '任务执行失败');
+            message.error(
+              d.jobRun?.errorMessage
+                ? `任务执行失败：${d.jobRun.errorMessage}`
+                : '任务执行失败'
+            );
           }
         } else if (d.kind === 'all') {
           const results = d.results ?? [];
@@ -416,16 +431,17 @@ export function SystemOverviewClient() {
       } catch (e) {
         message.error(errorText(e, '执行失败'));
       } finally {
+        runLockRef.current = false;
         if (mountedRef.current) setRunningJobCode(null);
-        await Promise.allSettled([
+        void Promise.allSettled([
           loadJobs({ silent: true }),
           loadHealth({ silent: true }),
           ...(tab === 'runs' ? [loadRuns({ silent: true })] : []),
         ]);
-        if (historyJobCode) void loadHistoryRuns(historyJobCode);
+        if (historyJobCode) void openHistory(historyJobCode);
       }
     },
-    [message, loadJobs, loadHealth, tab, loadRuns, historyJobCode, loadHistoryRuns]
+    [message, loadJobs, loadHealth, tab, loadRuns, historyJobCode, openHistory]
   );
 
   const handleSearchRuns = useCallback(() => {
@@ -553,7 +569,7 @@ export function SystemOverviewClient() {
             size="small"
             type="link"
             style={{ paddingInline: 4 }}
-            disabled={!canRun || r.running || !r.manualEnabled || Boolean(r.nextEligibleAt)}
+            disabled={!canRun || runningJobCode !== null || r.running || !r.manualEnabled || Boolean(r.nextEligibleAt)}
             loading={runningJobCode === r.code}
             onClick={() => void runJob(r.code)}
           >
@@ -563,7 +579,7 @@ export function SystemOverviewClient() {
             size="small"
             type="link"
             style={{ paddingInline: 4 }}
-            onClick={() => setHistoryJobCode(r.code)}
+            onClick={() => void openHistory(r.code)}
           >
             历史
           </Button>
@@ -959,7 +975,7 @@ export function SystemOverviewClient() {
         title={historyJobCode ? `${historyJobCode} - 执行历史` : '执行历史'}
         size={620}
         open={historyJobCode !== null}
-        onClose={() => setHistoryJobCode(null)}
+        onClose={closeHistory}
         destroyOnHidden
       >
         {historyJobNameText ? (
