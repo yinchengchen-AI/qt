@@ -6,12 +6,12 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.30.1-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.30.2-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.30.1**(2026-12-30)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.30.2**(2026-12-30)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
 <!-- 最近更新于 2026-12-30 — 【系统】菜单重构：参数在线治理、任务调度可视与数据生命周期闭环 -->
 
@@ -401,6 +401,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.30.2(2026-12-30)修复测试库安全防线对 GitHub CI 临时库的兼容
+
+新补的真实库写测试防线原先写死只认 `/qt_biz_ci_test`，导致在库名为 `/qt_biz` 的 GitHub Actions 一次性 service 库上拒绝执行。现统一为共享防线：本地仍严格只允许 `/qt_biz_ci_test`，仅对 `GITHUB_ACTIONS=true` 且 loopback 主机的临时库放行，并补 5 条边界单测。无 DB schema 变化，完整功能说明见下方 `v0.30.0`。
 
 ### v0.30.1(2026-12-30)修复 CI 附件上传测试暴露的存储桶校验顺序问题
 

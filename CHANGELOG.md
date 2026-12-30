@@ -2,6 +2,14 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.30.2(2026-12-30)修复真实库写测试安全防线对 GitHub CI 临时库的兼容
+
+`v0.30.1` CI 进一步暴露：新补的两条真实库写集成测试（预算预警 advisory lock 并发去重、角色种子脚本 CLI）的安全防线把允许库名写死为 `/qt_biz_ci_test`，而 GitHub Actions 一次性 PG16 service 容器的库名按 workflow 配置为 `/qt_biz`，导致防线在 CI 主动抛错拒绝执行。**DB schema 无变化**。
+
+### 变更
+
+- **fix(ci)**：抽出共享测试库防线 `assertAllowedTestDatabaseUrl`（`tests/helpers/test-db-guard.ts`）——本地仍只允许 `/qt_biz_ci_test`（本地 dev 库 `/qt_biz` 在非 `GITHUB_ACTIONS=true` 下即使设 `CI=true` 也一律拒绝写入）；对 `GITHUB_ACTIONS === 'true'` 且数据库 URL 主机为 `localhost`/`127.0.0.1` 的 GitHub runner 本机临时 service 库放行，并额外核对实际连接库 `current_database()` 与 URL 目标一致。新增 5 条纯函数边界单测覆盖全部放行与拒绝分支，原集成测试断言零放宽。发布前已在独立 PG16 临时容器（库名 `qt_biz`、无 `.env`、`GITHUB_ACTIONS=true`）完整彩排 `migrate-deploy` + `seed` + `seed:dev-users` + 全量 Vitest 全绿。
+
 ## v0.30.1(2026-12-30)修复 v0.30.0 CI 附件上传测试暴露的存储桶校验顺序问题
 
 `v0.30.0` 推送后 GitHub Actions 真实 PG16（无 MinIO 环境变量）CI 兜底发现：`tests/api/contract-deliverable-attachments.test.ts` 原在 fixture 不足时静默早退（本次零断言治理后已改为真实执行 15 条用例），暴露出 `presignUpload` 在权限/参数校验之前就解析 MinIO 桶名（`getBucket()`），在无 MinIO 环境下把本应有的 `VALIDATION_FAILED`/`NOT_FOUND`/`FORBIDDEN` 变成 `MINIO_BUCKET 未配置`。**DB schema 无变化**（不新增迁移，`202612290001_system_menu_redesign` 与 v0.30.0 完全相同）。
