@@ -13,6 +13,8 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import { prisma } from "@/server/db/prisma";
 import { getRequestContext } from "@/server/http/request-context";
 import { startOfBusinessDay } from "@/lib/shared/business-date";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
+import { computeMonthStart, recordBudgetWarningIfCrossed } from "./budget";
 import { estimateTokenCostUsd } from "./pricing";
 import { isAiOutboundEnabled, resolveAiProfile, type AiProfileName, type ResolvedAiProfile } from "./profile";
 import { Semaphore } from "./semaphore";
@@ -142,6 +144,9 @@ export async function logAiUsage(entry: UsageLogEntry): Promise<string | null> {
         requestId: getRequestContext()?.requestId ?? null
       }
     });
+    if (entry.status === "SUCCESS" && !entry.cacheHit) {
+      void recordBudgetWarningIfCrossed().catch((e) => console.warn("[ai-budget] 预算预警检查失败:", e));
+    }
     return (row as { id?: string } | null)?.id ?? null;
   } catch (e) {
     console.warn("[ai-client] 用量日志写入失败 (不影响主流程):", e instanceof Error ? e.message : e);
@@ -188,12 +193,14 @@ export function estimateCostUsd(
 }
 
 function dailyLimitUsd(): number {
-  const raw = Number(process.env.AI_DAILY_COST_LIMIT_USD ?? "5");
+  const raw = Number(getConfig<string | undefined>("ai.dailyCostLimitUsd") ?? "5");
   return Number.isFinite(raw) && raw > 0 ? raw : 5;
 }
 
 /** 出站前置闸: 开关、Key、东八区当日成本保守上限。OCR 也复用此闸。 */
-export async function assertAiReady(feature: string): Promise<void> {
+export async function assertAiReady(feature: string, userId?: string): Promise<void> {
+  await ensureConfigFresh();
+  const now = new Date();
   if (!isAiOutboundEnabled(feature)) {
     throw new AiCallError("AI 功能已被管理员停用", { status: 503, aiCode: "AI_DISABLED", retryable: false });
   }
@@ -208,7 +215,7 @@ export async function assertAiReady(feature: string): Promise<void> {
     const aggregate = prisma.aiUsageLog.aggregate;
     if (typeof aggregate !== "function") return;
     const agg = await prisma.aiUsageLog.aggregate({
-      where: { createdAt: { gte: startOfBusinessDay(new Date()) } },
+      where: { createdAt: { gte: startOfBusinessDay(now) } },
       _sum: { costEstimate: true }
     });
     const spent = new Prisma.Decimal(agg._sum.costEstimate?.toString() ?? "0");
@@ -218,6 +225,43 @@ export async function assertAiReady(feature: string): Promise<void> {
         aiCode: "BUDGET_EXCEEDED",
         retryable: false
       });
+    }
+    const monthBudgetStr = getConfig<string | null>("ai.monthlyBudgetUsd");
+    const monthMode = getConfig<string>("ai.budgetMode") ?? "WARN";
+    if (
+      monthBudgetStr != null &&
+      monthBudgetStr.trim() !== "" &&
+      Number(monthBudgetStr) > 0 &&
+      Number.isFinite(Number(monthBudgetStr)) &&
+      monthMode === "BLOCK"
+    ) {
+      const mStart = computeMonthStart(now);
+      const mAgg = await prisma.aiUsageLog.aggregate({
+        where: { createdAt: { gte: mStart, lte: now } },
+        _sum: { costEstimate: true }
+      });
+      const spentMonth = new Prisma.Decimal(mAgg._sum.costEstimate?.toString() ?? "0");
+      if (spentMonth.greaterThanOrEqualTo(new Prisma.Decimal(monthBudgetStr))) {
+        // 在 executeChat 循环 try 之前抛出, 不会触发内部 logFailure; 此处先记恰好 1 条失败日志供拦截次数统计
+        await logAiUsage({
+          feature,
+          userId: userId ?? "system",
+          model: "unknown",
+          requestedModel: null,
+          cacheHit: false,
+          promptTokens: 0,
+          completionTokens: 0,
+          costEstimate: null,
+          latencyMs: 0,
+          status: AI_CALL_STATUS.FAILURE,
+          errorMessage: `AI_BUDGET_EXCEEDED: 本月预算 $${monthBudgetStr} 已用尽（已用 $${spentMonth.toFixed(2)}）`
+        });
+        throw new AiCallError(`本月 AI 预算已达上限（已用 $${spentMonth.toFixed(2)} / $${monthBudgetStr}），请联系管理员调整预算`, {
+          status: 503,
+          aiCode: "BUDGET_EXCEEDED",
+          retryable: false
+        });
+      }
     }
   } catch (e) {
     if (e instanceof AiCallError) throw e;
@@ -376,7 +420,7 @@ async function executeChat<T>(
   let maxTokens = profile.maxTokens;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    await assertAiReady(params.feature);
+    await assertAiReady(params.feature, params.userId);
     const startedAt = Date.now();
     let res: Response | undefined;
     let rawText = "";

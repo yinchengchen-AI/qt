@@ -24,6 +24,7 @@ const db = vi.hoisted(() => ({
 
 vi.mock("@/server/db/prisma", () => ({
   prisma: {
+    systemConfig: { findMany: vi.fn(async () => []) },
     aiResponseCache: {
       findUnique: async () => { db.findUniqueCalls += 1; return db.cacheRow; },
       update: async () => { db.updateCalls += 1; return {}; },
@@ -44,6 +45,11 @@ vi.mock("@/server/db/prisma", () => ({
     }
   }
 }));
+
+vi.mock("@/server/services/ai/budget", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/services/ai/budget")>();
+  return { ...mod, recordBudgetWarningIfCrossed: vi.fn(async () => {}) };
+});
 
 import { AI_FEATURE, AiCallError, callAiChat, computeCacheKey, estimateCostUsd, normalizePayload } from "@/server/services/ai/client";
 

@@ -138,6 +138,7 @@ function errorInfo(e: unknown): { code: string; message: string; retryable: bool
     retryable: Boolean(obj?.retryable)
   };
   if (typeof obj?.retryAfterMs === "number" && Number.isFinite(obj.retryAfterMs)) info.retryAfterMs = obj.retryAfterMs;
+  if (code === "AI_BUDGET_EXCEEDED" || code === "BUDGET_EXCEEDED") info.retryable = false;
   return info;
 }
 

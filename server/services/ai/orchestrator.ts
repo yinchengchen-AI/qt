@@ -8,6 +8,7 @@ import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import { ACTION, RESOURCE, setRuntimePermissions, type Action, type Permission, type Resource } from "@/lib/shared/permissions";
 import { hasPermission } from "@/lib/shared/permissions";
 import { canEditContract } from "@/server/services/contract/policy";
+import { assertWithinBudget } from "./budget";
 import { sha256Hex } from "./grounding";
 import { enqueueTaskRow, drainAiTasks, kickAiWorker, registerAiTaskHandler, type AiTaskHandler } from "./task-runner";
 import { computePrefillMeta, runPrefillProposalWorkflow, validatePrefillTarget, type PrefillTargetInput } from "./contract-prefill";
@@ -97,11 +98,13 @@ const executeScenarioTask: AiTaskHandler = async (task: AiTask) => {
   const user = await loadActiveDbSessionUser(task.requestedById);
   if (task.kind === "CONTRACT_PREFILL") {
     assertScenarioEnabled("PREFILL");
+    await assertWithinBudget({ feature: "CONTRACT_PREFILL", userId: task.requestedById, model: "deepseek-flash", recordUsageLog: false });
     const out = await runPrefillProposalWorkflow(user, task);
     return { result: out.result, usageLogId: out.usageLogId };
   }
   if (task.kind === "CONTRACT_REVIEW") {
     assertScenarioEnabled("REVIEW");
+    await assertWithinBudget({ feature: "CONTRACT_REVIEW", userId: task.requestedById, model: "deepseek-flash", recordUsageLog: false });
     const out = await runReviewWorkflow(user, task);
     return { result: out.result, usageLogId: out.usageLogId, inputFingerprint: out.inputFingerprint };
   }
@@ -133,6 +136,7 @@ export async function enqueuePrefillTask(
 ): Promise<{ taskId: string; status: string; reused: boolean }> {
   await ensureConfigFresh();
   assertScenarioEnabled("PREFILL");
+  await assertWithinBudget({ feature: "CONTRACT_PREFILL", userId: user.id, model: "deepseek-flash", recordUsageLog: false });
   const fresh = await refreshHttpRolePermissions(user);
   const target = await validatePrefillTarget(fresh, input);
   const meta = await computePrefillMeta(fresh, target);
@@ -164,6 +168,7 @@ export async function enqueueReviewTask(
 ): Promise<{ taskId: string; status: string; reused: boolean }> {
   await ensureConfigFresh();
   assertScenarioEnabled("REVIEW");
+  await assertWithinBudget({ feature: "CONTRACT_REVIEW", userId: user.id, model: "deepseek-flash", recordUsageLog: false });
   const fresh = await refreshHttpRolePermissions(user);
   await loadReviewTarget(fresh, contractId);
   const linked = await prisma.attachment.findFirst({ where: { id: input.attachmentId, contractId, deletedAt: null }, select: { id: true } });

@@ -9,6 +9,7 @@ const logs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
 vi.mock("@/server/db/prisma", () => ({
   prisma: {
+    systemConfig: { findMany: vi.fn(async () => []) },
     aiResponseCache: { findUnique: async () => null, update: async () => ({}), upsert: async () => ({}) },
     aiUsageLog: {
       aggregate: async () => ({ _sum: { costEstimate: null } }),
@@ -16,6 +17,11 @@ vi.mock("@/server/db/prisma", () => ({
     }
   }
 }));
+
+vi.mock("@/server/services/ai/budget", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/services/ai/budget")>();
+  return { ...mod, recordBudgetWarningIfCrossed: vi.fn(async () => {}) };
+});
 
 import { buildBusinessReportPayload, generateBusinessReport, generateLLMReport, generateLocalSummary } from "@/server/services/ai/report-generation";
 import { annualSummaryFixture } from "@/tests/fixtures/annual-summary";
