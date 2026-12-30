@@ -433,7 +433,7 @@ export function AiUsageOverviewTab() {
             <Progress
               percent={Math.min(100, Math.max(0, item.costShare))}
               showInfo={false}
-              strokeWidth={4}
+              size={[-1, 4]}
               style={{ flex: 1, minWidth: 32, margin: 0 }}
             />
             <span style={{ whiteSpace: 'nowrap' }}>{item.costShare}%</span>
