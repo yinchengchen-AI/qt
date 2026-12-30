@@ -208,18 +208,18 @@ if [ "$PUBLISH_EXIT" -ne 0 ]; then
   log_warn "       稍后手动补: cd /opt/qt && npx tsx scripts/release/publish.ts"
 fi
 
-# ---- seed-roles (幂等同步角色权限矩阵 → DB) ----
-# 权限以 DB Role.permissions 为准 (lib/permissions.ts 运行时缓存);
-# 新增资源/权限 (如 RECONCILIATION) 只改代码矩阵不同步 DB 的话, 线上全员 403。
-# seed-roles 是 upsert, 每次部署跑一遍保证 DB 与代码矩阵一致。
-log "==> seed-roles (同步内置角色权限到 DB, 幂等)"
+# ---- seed-roles (--preserve-permissions: 只确保内置角色与 system user 存在, 不覆盖 DB Role.permissions) ----
+# DB Role.permissions 是运行时权限真源 (【角色权限】页可直接修改), 日常部署不能用静态代码矩阵覆盖。
+# 代码矩阵默认权限的新增授予通过数据库迁移幂等合并 (如 202612290001_system_menu_redesign),
+# --preserve-permissions 只补缺角色与 system user 并确保 isSystem=true, 保留角色页 DB 授权。
+log "==> seed-roles --preserve-permissions (只补缺角色/system user, 保留 DB 角色权限)"
 set +e
-npx tsx scripts/shared/seed-roles.ts
+npx tsx scripts/shared/seed-roles.ts --preserve-permissions
 SEED_EXIT=$?
 set -e
 if [ "$SEED_EXIT" -ne 0 ]; then
-  log_warn "seed-roles 失败 (exit=$SEED_EXIT) — 部署继续, 但新增权限可能未生效"
-  log_warn "       稍后手动补: cd /opt/qt && npx tsx scripts/shared/seed-roles.ts"
+  log_warn "seed-roles --preserve-permissions 失败 (exit=$SEED_EXIT) — 部署继续, 请检查内置角色与 system user"
+  log_warn "       稍后手动补: cd /opt/qt && npx tsx scripts/shared/seed-roles.ts --preserve-permissions"
 fi
 
 # ---- restart app (native) ----

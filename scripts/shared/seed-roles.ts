@@ -1,12 +1,20 @@
 #!/usr/bin/env tsx
 /**
- * 插 5 个 system roles (ADMIN/SALES/FINANCE/OPS/EXPERT) + id="system" 的占位 user,
- * 用 lib/shared/permissions 里的 ROLE_PERMISSIONS 作为 permissions 字段。
+ * 维护 5 个内置角色 (ADMIN/SALES/FINANCE/OPS/EXPERT) + id="system" 的占位 user。
  *
- * 适用场景: 生产部署 (不跑 seed) 但 create-admin.ts 需要 ADMIN role 存在。
+ * 两种模式:
+ * 1) 默认手动模式 (不带参数, 如 npm run seed-roles):
+ *    把内置角色的 name/description/permissions 重置为 lib/shared/permissions 的 ROLE_PERMISSIONS,
+ *    供运维在明确要恢复代码默认矩阵时手动执行; 缺失角色仍按默认矩阵创建。
+ * 2) 部署保留模式 (--preserve-permissions, scripts/prod/deploy.sh 使用):
+ *    只补缺内置角色与 system 占位 user, 对已存在内置角色仅确保 isSystem=true,
+ *    绝不覆盖 DB 中已有的 permissions/name/description (DB Role.permissions 是运行时真源, 角色页可直接改;
+ *    代码矩阵新增默认权限通过数据库迁移幂等合并到 Role.permissions)。
  *
  * 用法:
  *   pnpm seed-roles
+ *   pnpm seed-roles -- --preserve-permissions
+ *   npx tsx scripts/shared/seed-roles.ts --preserve-permissions
  */
 import { randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
@@ -22,10 +30,16 @@ const ROLE_DEFS = [
 ] as const;
 
 async function main(): Promise<void> {
+  const preservePermissions = process.argv.includes("--preserve-permissions");
+  if (preservePermissions) {
+    console.log("[seed-roles] --preserve-permissions: 已存在的内置角色保留 DB permissions/name/description 不覆盖");
+  }
   for (const r of ROLE_DEFS) {
     const role = await prisma.role.upsert({
       where: { code: r.code },
-      update: { name: r.name, description: r.description, permissions: ROLE_PERMISSIONS[r.code] as unknown as object, isSystem: true },
+      update: preservePermissions
+        ? { isSystem: true }
+        : { name: r.name, description: r.description, permissions: ROLE_PERMISSIONS[r.code] as unknown as object, isSystem: true },
       create: {
         code: r.code,
         name: r.name,
@@ -34,7 +48,7 @@ async function main(): Promise<void> {
         isSystem: true
       }
     });
-    console.log(`[OK] upsert role: ${role.code} (${role.name})  id=${role.id}`);
+    console.log(`[OK] upsert role: ${role.code} (${role.name})  id=${role.id}${preservePermissions ? " (permissions preserved)" : ""}`);
   }
 
   // System actor: 状态机自动转换/定时任务 等"非人"行为共用 id="system" 的占位 user
