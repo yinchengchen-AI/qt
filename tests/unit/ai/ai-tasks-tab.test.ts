@@ -454,6 +454,51 @@ describe('AiTasksTab', () => {
     expect(drawer.props).not.toHaveProperty('width');
   });
 
+  it('队列已在处理时唤醒返回 alreadyRunning 显示 info 提示且不弹 success 并刷新列表', async () => {
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.startsWith('/api/admin/ai-tasks?') && method === 'GET') {
+        return jsonResponse({
+          code: 0,
+          data: { list: [], total: 0, page: 1, pageSize: 20, counts: COUNTS },
+        });
+      }
+      if (url === '/api/admin/ai-tasks/wake' && method === 'POST') {
+        return jsonResponse({ code: 0, data: { started: 0, alreadyRunning: true } });
+      }
+      return jsonResponse({ code: 404, message: 'not found' }, 404);
+    });
+
+    const harness = new HookHarness<Record<string, never>>(
+      () => AiTasksTab(),
+      {},
+      { contexts: makeContexts(messageMock) },
+    );
+    harnesses.push(harness);
+    await harness.flush();
+
+    const getCountBefore = fetchMock.mock.calls.filter(
+      ([u, init]) => String(u).startsWith('/api/admin/ai-tasks?') && (!init?.method || init.method === 'GET'),
+    ).length;
+    const wakePopconfirm = findByType(harness.tree, Popconfirm).find(
+      (p) => p.props.title === '确认立即唤醒队列处理待跑任务？',
+    )!;
+    expect(wakePopconfirm).toBeDefined();
+    (wakePopconfirm.props.onConfirm as (e?: { stopPropagation: () => void }) => void)({
+      stopPropagation: () => {},
+    });
+    await harness.flush();
+
+    expect(messageMock.info).toHaveBeenCalledWith('队列正在处理中，无需重复唤醒');
+    expect(messageMock.success).not.toHaveBeenCalled();
+    expect(messageMock.error).not.toHaveBeenCalled();
+    const getCountAfter = fetchMock.mock.calls.filter(
+      ([u, init]) => String(u).startsWith('/api/admin/ai-tasks?') && (!init?.method || init.method === 'GET'),
+    ).length;
+    expect(getCountAfter).toBeGreaterThan(getCountBefore);
+  });
+
   it('唤醒 POST 在途期间切换状态筛选为 FAILED，完成后仍按最新筛选刷新', async () => {
     const pendingRow = makeRow('task-pending-init', 'PENDING');
     const failedRow = makeRow('task-failed-1', 'FAILED');

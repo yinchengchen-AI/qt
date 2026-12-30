@@ -324,16 +324,16 @@ export async function retryAdminAiTask(
   return { taskId, status: 'PENDING' };
 }
 
-export async function wakeAiQueue(user: SessionUser): Promise<{ started: number }> {
+export async function wakeAiQueue(user: SessionUser): Promise<{ started: number; alreadyRunning?: boolean }> {
   requirePermission(user.roleCode, RESOURCE.AI_USAGE, ACTION.UPDATE);
 
-  const r = await drainAiTasks({ budgetMs: 20_000, maxConcurrent: 2 });
+  const r = await drainAiTasks({ budgetMs: 20_000, maxConcurrent: 2, joinExisting: false });
   await audit(prisma, {
     actorId: user.id,
     action: 'AI_TASK_DRAIN_MANUAL',
     entity: 'AiTask',
     entityId: 'queue',
-    after: { started: r.started },
+    after: { started: r.started, ...(r.alreadyRunning ? { alreadyRunning: true } : {}) },
   });
-  return { started: r.started };
+  return r.alreadyRunning ? { started: r.started, alreadyRunning: true } : { started: r.started };
 }

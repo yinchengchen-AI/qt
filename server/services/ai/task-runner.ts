@@ -210,8 +210,11 @@ async function finishFailure(
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 let activeDrain: Promise<{ started: number }> | null = null;
 
-export async function drainAiTasks(opts?: { budgetMs?: number; maxConcurrent?: number }): Promise<{ started: number }> {
-  if (activeDrain) return activeDrain;
+export async function drainAiTasks(opts?: { budgetMs?: number; maxConcurrent?: number; joinExisting?: boolean }): Promise<{ started: number; alreadyRunning?: boolean }> {
+  if (activeDrain) {
+    if (opts?.joinExisting === false) return { started: 0, alreadyRunning: true };
+    return activeDrain;
+  }
   const budgetMs = opts?.budgetMs ?? 120_000;
   const maxConcurrent = Math.max(1, Math.min(4, opts?.maxConcurrent ?? 4));
   const startedAt = Date.now();

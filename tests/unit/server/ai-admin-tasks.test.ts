@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn<(tx: unknown, input: Record<string, unknown>) => Promise<unknown>>(async () => ({})),
   kickAiWorker: vi.fn<() => void>(),
   drainAiTasks: vi.fn<
-    (opts?: { budgetMs?: number; maxConcurrent?: number }) => Promise<{ started: number }>
+    (opts?: { budgetMs?: number; maxConcurrent?: number; joinExisting?: boolean }) => Promise<{ started: number; alreadyRunning?: boolean }>
   >(async () => ({ started: 3 })),
 }));
 
@@ -235,13 +235,33 @@ describe('AI 任务队列管理', () => {
       status: 403,
     });
     await wakeAiQueue(ADMIN);
-    expect(mocks.drainAiTasks).toHaveBeenCalledWith({ budgetMs: 20_000, maxConcurrent: 2 });
+    expect(mocks.drainAiTasks).toHaveBeenCalledWith({ budgetMs: 20_000, maxConcurrent: 2, joinExisting: false });
     expect(mocks.audit).toHaveBeenCalledWith(expect.anything(), {
       actorId: 'admin-1',
       action: 'AI_TASK_DRAIN_MANUAL',
       entity: 'AiTask',
       entityId: 'queue',
       after: { started: 3 },
+    });
+  });
+
+  it('wakeAiQueue 在已有队列 drain 运行时传 joinExisting=false 并返回及审计 alreadyRunning', async () => {
+    mocks.drainAiTasks.mockResolvedValueOnce({ started: 0, alreadyRunning: true });
+    const r = await wakeAiQueue(ADMIN);
+    expect(r).toEqual({ started: 0, alreadyRunning: true });
+    expect(mocks.drainAiTasks).toHaveBeenCalledTimes(1);
+    expect(mocks.drainAiTasks).toHaveBeenCalledWith({
+      budgetMs: 20_000,
+      maxConcurrent: 2,
+      joinExisting: false,
+    });
+    expect(mocks.audit).toHaveBeenCalledTimes(1);
+    expect(mocks.audit).toHaveBeenCalledWith(expect.anything(), {
+      actorId: 'admin-1',
+      action: 'AI_TASK_DRAIN_MANUAL',
+      entity: 'AiTask',
+      entityId: 'queue',
+      after: { started: 0, alreadyRunning: true },
     });
   });
 

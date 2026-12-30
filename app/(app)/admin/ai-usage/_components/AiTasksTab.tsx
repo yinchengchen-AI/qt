@@ -241,7 +241,11 @@ export function AiTasksTab() {
       });
       const j = await res.json();
       if (j.code === 0) {
-        message.success(`已唤醒队列，本次启动处理 ${j.data.started} 个任务`);
+        if (j.data?.alreadyRunning) {
+          message.info('队列正在处理中，无需重复唤醒');
+        } else {
+          message.success(`已唤醒队列，本次启动处理 ${j.data.started} 个任务`);
+        }
         await loadRef.current(true);
       } else {
         message.error(j.message || '唤醒失败');

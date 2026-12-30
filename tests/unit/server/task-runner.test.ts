@@ -10,11 +10,13 @@ const state = vi.hoisted(() => ({
   raced: null as AiTask | null,
   updateCalls: [] as Array<{ where: Record<string, unknown>; data: Record<string, unknown> }>,
   created: [] as Array<Record<string, unknown>>,
-  forceP2002: false
+  forceP2002: false,
+  queryRaw: vi.fn(async (..._args: unknown[]): Promise<AiTask[]> => [])
 }));
 
 vi.mock("@/server/db/prisma", () => ({
   prisma: {
+    $queryRaw: (...args: unknown[]) => state.queryRaw(...args),
     aiTask: {
       findFirst: async (args: { where: Record<string, unknown> }) => {
         if ("dedupeKey" in args.where) return state.activeSame;
@@ -36,7 +38,7 @@ vi.mock("@/server/db/prisma", () => ({
   }
 }));
 
-import { enqueueTaskRow, runClaimedAiTask } from "@/server/services/ai/task-runner";
+import { drainAiTasks, enqueueTaskRow, runClaimedAiTask } from "@/server/services/ai/task-runner";
 
 function task(overrides?: Partial<AiTask>): AiTask {
   const now = new Date();
@@ -66,6 +68,52 @@ beforeEach(() => {
   state.updateCalls = [];
   state.created = [];
   state.forceP2002 = false;
+  state.queryRaw.mockReset().mockResolvedValue([]);
+});
+
+describe("drainAiTasks 并发唤醒语义", () => {
+  it("joinExisting:false 在已有 drain 运行时立即返回 alreadyRunning，默认调用仍等待同一 drain", async () => {
+    let releaseQuery!: (rows: AiTask[]) => void;
+    const gate = new Promise<AiTask[]>((resolve) => {
+      releaseQuery = resolve;
+    });
+    state.queryRaw.mockReset().mockReturnValueOnce(gate).mockResolvedValue([]);
+
+    const first = drainAiTasks({ budgetMs: 1000, maxConcurrent: 1 });
+    let joining: Promise<{ started: number; alreadyRunning?: boolean }> | null = null;
+    try {
+      const nonJoining = await Promise.race([
+        drainAiTasks({ budgetMs: 1000, maxConcurrent: 1, joinExisting: false }).then(
+          (value) => ({ resolved: true as const, value }),
+        ),
+        new Promise<{ resolved: false }>((resolve) =>
+          setTimeout(() => resolve({ resolved: false }), 50),
+        ),
+      ]);
+      expect(nonJoining).toEqual({
+        resolved: true,
+        value: { started: 0, alreadyRunning: true },
+      });
+
+      let joinedSettled = false;
+      joining = drainAiTasks({ budgetMs: 1000, maxConcurrent: 1 });
+      void joining.then(() => {
+        joinedSettled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(joinedSettled).toBe(false);
+      expect(state.queryRaw).toHaveBeenCalledTimes(1);
+
+      releaseQuery([]);
+      await expect(first).resolves.toEqual({ started: 0 });
+      await expect(joining).resolves.toEqual({ started: 0 });
+      expect(state.queryRaw).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseQuery([]);
+      await first.catch(() => undefined);
+      if (joining) await joining.catch(() => undefined);
+    }
+  });
 });
 
 describe("enqueueTaskRow 去重与限流", () => {
