@@ -16,7 +16,19 @@
 //
 // DB 不可达时整组 skip; 测试数据用唯一前缀, 跑完自己清理.
 
-import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi, type TestContext } from "vitest";
+
+// CI 环境只配了 PG/NEXTAUTH 变量、未配 MinIO: presignUpload 只返回代理上传 URL 不直接打 S3,
+// 但创建 Attachment 记录需要 bucket 字段。仅给 getBucket 加测试桶名回退(本地有 MINIO_BUCKET 时仍用真值),
+// 并保留真实 ensureBucketAndCors(CI 未启用 MinIO 时它首行 return 不发任何网络请求)。
+vi.mock("@/server/storage/minio", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/server/storage/minio")>();
+  return {
+    ...mod,
+    getBucket: () => process.env.MINIO_BUCKET || "vitest-deliverable-test-bucket",
+  };
+});
+
 import { prisma } from "@/server/db/prisma";
 import { presignUpload, softDeleteAttachment } from "@/server/storage/presign";
 import { getContractOverview } from "@/server/services/contract";

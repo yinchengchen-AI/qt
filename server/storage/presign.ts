@@ -1,5 +1,5 @@
 // presign upload / download 业务封装
-// - 上传:鉴权 + MIME/大小校验 + 写 Attachment 记录 + 返回代理上传 URL
+// - 上传:MIME/大小校验 + 权限/归属校验 + 存储桶检查 + 写 Attachment 记录 + 返回代理上传 URL
 // - 下载:鉴权(角色) + 校验对象存在 + 返回代理下载 URL
 // 浏览器实际拿数据走 Next.js 代理(/api/files/upload/[id] / /api/files/raw/[id]),
 // 而不是直接打 MinIO — 因为 MinIO 绑在 server-localhost:9000,公网到不了;
@@ -180,16 +180,9 @@ export async function presignUpload(input: PresignUploadInput): Promise<PresignU
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "filename 无效", 400);
   }
 
-  await ensureBucketAndCors();
-  const bucket = getBucket();
-  const ext = extFromMime(input.mimeType);
-  const safeName = slugFilename(input.filename).replace(/\.[^.]+$/, "") || "file";
-
-  // 先写 Attachment 记录,拿到 cuid 作为 objectKey 一部分
-  // 这样下载时直接按 id 查即可,objectKey 永远从 DB 出,不会因前端篡改而越权
-  const now = new Date();
   // 交付物附件写权限校验: 必须在 contractId 存在的前提下, 用户是 admin / 签订人 / 负责人
   // 非交付物附件 (isDeliverable=false) 走下方的归属校验 (H4)
+  // 校验与归属权限先于存储桶配置解析: 非法/越权请求即使未配置 MinIO 也应返回准确的 4xx 错误
   const isDeliverable = input.isDeliverable === true;
   if (isDeliverable) {
     await assertCanManageDeliverables(input.uploadedById, input.contractId ?? null);
@@ -202,6 +195,14 @@ export async function presignUpload(input: PresignUploadInput): Promise<PresignU
     });
   }
 
+  await ensureBucketAndCors();
+  const bucket = getBucket();
+  const ext = extFromMime(input.mimeType);
+  const safeName = slugFilename(input.filename).replace(/\.[^.]+$/, "") || "file";
+
+  // 先写 Attachment 记录,拿到 cuid 作为 objectKey 一部分
+  // 这样下载时直接按 id 查即可,objectKey 永远从 DB 出,不会因前端篡改而越权
+  const now = new Date();
   const att = await prisma.attachment.create({
     data: {
       objectKey: "placeholder", // 下面立即覆盖
