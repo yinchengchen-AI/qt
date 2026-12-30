@@ -50,6 +50,7 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
   const { isMobile } = useResponsive();
   const [items, setItems] = useState<ConfigItemView[]>([]);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
+  const [invalidKeys, setInvalidKeys] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [resettingKey, setResettingKey] = useState<string | null>(null);
@@ -68,6 +69,7 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
       for (const item of list) nextDraft[item.key] = cloneConfigValue(item.currentValue);
       setItems(list);
       setDraft(nextDraft);
+      setInvalidKeys({});
     } catch (e) {
       if (seq !== requestSeqRef.current) return;
       setError((e as Error).message || "加载参数失败");
@@ -218,6 +220,7 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
             const dirtyItems = groupItems.filter(
               (item) => item.key in draft && isConfigDirty(item.currentValue, draft[item.key])
             );
+            const groupHasInvalid = groupItems.some((it) => invalidKeys[it.key]);
             return (
               <div key={group} style={{ marginBottom: 24 }}>
                 <Typography.Title level={5} style={{ marginTop: 0 }}>
@@ -253,6 +256,11 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
                             spec={spec}
                             value={item.key in draft ? draft[item.key] : item.currentValue}
                             onChange={(next) => setDraft((prev) => ({ ...prev, [item.key]: next }))}
+                            onValidityChange={(ok) => setInvalidKeys((prev) => {
+                              const bad = !ok;
+                              if (Boolean(prev[item.key]) === bad) return prev;
+                              return { ...prev, [item.key]: bad };
+                            })}
                             disabled={readOnly}
                           />
                           <Tag color={tag.color}>{tag.text}</Tag>
@@ -287,9 +295,14 @@ export function ConfigScopePanel({ scope, groupFilter, readOnly = false, onSaved
                           本组有 {dirtyItems.length} 项未保存修改
                         </Typography.Text>
                       ) : null}
+                      {groupHasInvalid ? (
+                        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                          本组存在非法档位输入，请修正后再保存（当前非法输入未提交）
+                        </Typography.Text>
+                      ) : null}
                       <Button
                         type="primary"
-                        disabled={dirtyItems.length === 0}
+                        disabled={dirtyItems.length === 0 || groupHasInvalid}
                         onClick={() => openSaveConfirm(dirtyItems)}
                       >
                         保存本组修改

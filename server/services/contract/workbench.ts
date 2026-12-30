@@ -14,6 +14,7 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { SessionUser } from "@/lib/types/session";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import { computeContractRisks, RISK_LEVEL_ORDER, type ContractRisk } from "@/server/services/contract/risk-score";
 import { buildRiskReport } from "@/server/services/contract/risk-report";
 import {
@@ -25,7 +26,7 @@ import {
 const DAY_MS = 86_400_000;
 /** 即将到期窗口 (天), 与 spec §3.5 的 0-7 天一致 */
 const EXPIRING_WINDOW_DAYS = 7;
-/** 生效多久无已开票发票才算 "未开票" 待办 (天), 与 Phase 3 超期未开票口径同源 */
+/** 默认 30 天，在线读 linkage.noInvoiceDays */
 const NO_INVOICE_GRACE_DAYS = 30;
 
 /** getMyStats 需要的 ACTIVE 合同字段 (risk 批量算分复用) */
@@ -243,10 +244,12 @@ export type TodoItem = {
 
 export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
   requirePermission(user.roleCode, RESOURCE.CONTRACT, ACTION.READ);
+  await ensureConfigFresh();
+  const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays") ?? NO_INVOICE_GRACE_DAYS;
 
   const now = new Date();
   const in7Days = new Date(now.getTime() + EXPIRING_WINDOW_DAYS * DAY_MS);
-  const noInvoiceCutoff = new Date(now.getTime() - NO_INVOICE_GRACE_DAYS * DAY_MS);
+  const noInvoiceCutoff = new Date(now.getTime() - noInvoiceDays * DAY_MS);
 
   // 一次查询拿所有 ACTIVE 合同 + 客户名 + 已开票发票 (未开票判定用), 避免 N+1
   const contracts = await prisma.contract.findMany({
@@ -311,7 +314,7 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
       });
     }
 
-    // 生效 ≥ 30 天无已开票发票 (priority 3; 口径与 Phase 3 超期未开票对齐)
+    // 生效满 linkage.noInvoiceDays 天无已开票发票 (priority 3; 默认 30 天)
     if (c.startDate && c.startDate.getTime() <= noInvoiceCutoff.getTime() && c.invoices.length === 0) {
       const daysSinceStart = Math.floor((now.getTime() - c.startDate.getTime()) / DAY_MS);
       todos.push({

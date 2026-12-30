@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Input, InputNumber, Radio, Space, Switch, Table, Typography } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
@@ -19,6 +19,7 @@ export type ConfigValueInputProps = {
   value: unknown;
   onChange: (next: unknown) => void;
   disabled?: boolean;
+  onValidityChange?: (valid: boolean) => void;
 };
 
 /** antd 6.4 已废弃 Input/InputNumber 的 addonAfter，改用 Space + 文本展示单位避免运行时告警。 */
@@ -36,7 +37,7 @@ function toDaysText(value: unknown): string {
   return Array.isArray(value) ? value.join(", ") : "";
 }
 
-function DaysListField({ spec, value, onChange, disabled }: ConfigValueInputProps) {
+function DaysListField({ spec, value, onChange, disabled, onValidityChange }: ConfigValueInputProps) {
   const [text, setText] = useState(() => toDaysText(value));
   const valueJson = JSON.stringify(value ?? null);
 
@@ -46,7 +47,15 @@ function DaysListField({ spec, value, onChange, disabled }: ConfigValueInputProp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [valueJson]);
 
-  const invalid = text.trim() !== "" && parseDaysListInput(text) === null;
+  const parsed = parseDaysListInput(text);
+  const valid = Boolean(parsed && parsed.length > 0);
+  const invalid = !valid;
+  const onValidityChangeRef = useRef(onValidityChange);
+  onValidityChangeRef.current = onValidityChange;
+
+  useEffect(() => {
+    onValidityChangeRef.current?.(valid);
+  }, [valid]);
 
   return (
     <div>
@@ -61,8 +70,6 @@ function DaysListField({ spec, value, onChange, disabled }: ConfigValueInputProp
             if (n && n.length > 0) {
               onChange(n);
               setText(n.join(", "));
-            } else if (text.trim() === "") {
-              onChange([]);
             }
           }}
           placeholder={spec.placeholder ?? "如 30, 7, 1"}
@@ -70,7 +77,7 @@ function DaysListField({ spec, value, onChange, disabled }: ConfigValueInputProp
         />
       </UnitWrap>
       <div style={{ fontSize: 12, color: invalid ? "#cf1322" : "rgba(0, 0, 0, 0.45)", marginTop: 4 }}>
-        逗号分隔 1～365 整数，最多 5 个档位
+        {invalid ? "请输入 1～5 个逗号分隔的 1～365 整数（不可为空）" : "逗号分隔 1～365 整数，最多 5 个档位"}
       </div>
     </div>
   );
@@ -258,7 +265,7 @@ function ModelPricesField({ spec, value, onChange, disabled }: ConfigValueInputP
   );
 }
 
-export function ConfigValueInput({ spec, value, onChange, disabled }: ConfigValueInputProps) {
+export function ConfigValueInput({ spec, value, onChange, disabled, onValidityChange }: ConfigValueInputProps) {
   switch (spec.valueType) {
     case "number":
       return (
@@ -272,7 +279,7 @@ export function ConfigValueInput({ spec, value, onChange, disabled }: ConfigValu
         </UnitWrap>
       );
     case "daysList":
-      return <DaysListField spec={spec} value={value} onChange={onChange} disabled={disabled} />;
+      return <DaysListField spec={spec} value={value} onChange={onChange} disabled={disabled} onValidityChange={onValidityChange} />;
     case "boolean":
       return <Switch checked={Boolean(value)} disabled={disabled} onChange={(v) => onChange(v)} />;
     case "budgetMode":

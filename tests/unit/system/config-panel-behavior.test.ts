@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { Popconfirm } from "antd";
+import { Input, Popconfirm } from "antd";
 import { getConfigSpec } from "@/lib/shared/system-config-schema";
 import { ConfigScopePanel, type ConfigScopePanelProps } from "@/components/system/config-scope-panel";
 import { ConfigValueInput } from "@/components/system/config-value-input";
 import type { ConfigItemView } from "@/server/services/system/config";
-import { HookHarness, findByType, findButtonByText } from "@/tests/helpers/hook-harness";
+import { HookHarness, findByType, findButtonByText, findElements } from "@/tests/helpers/hook-harness";
 
 vi.mock("@/lib/client/use-breakpoint", () => ({
   useResponsive: () => ({ isMobile: false, bp: null, md: true, sm: true, lg: true, isPhone: false }),
@@ -159,6 +159,113 @@ describe("ConfigScopePanel 真实状态与请求行为（hook 驱动，非 SSR �
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("daysList 非法或空输入禁用本组保存且不写 draft，恢复合法后重新允许保存", async () => {
+    currentItems = [
+      makeItem("contract.expireRemindDays", [30, 7, 1]),
+      makeItem("invoice.overdueRemindDays", 30),
+    ];
+    const harness = mountPanel();
+    const childHarnesses: {
+      value: HookHarness<Record<string, unknown>> | null;
+      field: HookHarness<Record<string, unknown>> | null;
+    } = { value: null, field: null };
+
+    const syncDays = async () => {
+      for (let round = 0; round < 4; round++) {
+        await harness.flush();
+        const matches = findByType(harness.tree, ConfigValueInput).filter(
+          (el) => (el.props as { spec?: { key?: string } }).spec?.key === "contract.expireRemindDays",
+        );
+        expect(matches).toHaveLength(1);
+        const nextProps = matches[0]!.props as Record<string, unknown>;
+        if (!childHarnesses.value) {
+          childHarnesses.value = new HookHarness<Record<string, unknown>>(
+            (p) => ConfigValueInput(p as unknown as Parameters<typeof ConfigValueInput>[0]),
+            nextProps,
+          );
+        } else {
+          await childHarnesses.value.updateProps(nextProps);
+        }
+        await childHarnesses.value.flush();
+
+        const fieldEl = childHarnesses.value.tree as {
+          type: (p: Record<string, unknown>) => unknown;
+          props: Record<string, unknown>;
+        } | null;
+        expect(fieldEl && typeof fieldEl.type === "function").toBe(true);
+        if (!childHarnesses.field) {
+          childHarnesses.field = new HookHarness<Record<string, unknown>>(fieldEl!.type, fieldEl!.props);
+        } else {
+          await childHarnesses.field.updateProps(fieldEl!.props);
+        }
+        await childHarnesses.field.flush();
+      }
+    };
+
+    const getDaysInput = () => {
+      const inputs = findByType(childHarnesses.field!.tree, Input);
+      expect(inputs).toHaveLength(1);
+      return inputs[0]!.props as unknown as {
+        value: string;
+        status?: string;
+        onChange: (e: { target: { value: string } }) => void;
+        onBlur: () => void;
+      };
+    };
+    const saveButton = () => {
+      const buttons = groupSaveButtons(harness);
+      expect(buttons).toHaveLength(1);
+      return buttons[0]!;
+    };
+    const invalidHint = "请输入 1～5 个逗号分隔的 1～365 整数（不可为空）";
+    const groupWarning = "本组存在非法档位输入，请修正后再保存（当前非法输入未提交）";
+
+    try {
+      await harness.flush();
+      await syncDays();
+      expect(getDaysInput().value).toBe("30, 7, 1");
+      expect(saveButton().disabled).toBe(true);
+
+      inputProps(harness, "invoice.overdueRemindDays").onChange(45);
+      await syncDays();
+      expect(inputProps(harness, "invoice.overdueRemindDays").value).toBe(45);
+      expect(saveButton().disabled).toBe(false);
+
+      getDaysInput().onChange({ target: { value: "abc" } });
+      await syncDays();
+      expect(getDaysInput().status).toBe("error");
+      expect(getDaysInput().value).toBe("abc");
+      expect(findElements(childHarnesses.field!.tree, (el) => el.props.children === invalidHint)).toHaveLength(1);
+      expect(findElements(harness.tree, (el) => el.props.children === groupWarning)).toHaveLength(1);
+      expect(saveButton().disabled).toBe(true);
+
+      getDaysInput().onChange({ target: { value: "" } });
+      await syncDays();
+      getDaysInput().onBlur();
+      await syncDays();
+      expect(inputProps(harness, "contract.expireRemindDays").value).toEqual([30, 7, 1]);
+      expect(getDaysInput().value).toBe("");
+      expect(findElements(harness.tree, (el) => el.props.children === groupWarning)).toHaveLength(1);
+      expect(saveButton().disabled).toBe(true);
+
+      getDaysInput().onChange({ target: { value: "15, 5" } });
+      await syncDays();
+      getDaysInput().onBlur();
+      await syncDays();
+      expect(inputProps(harness, "contract.expireRemindDays").value).toEqual([15, 5]);
+      expect(getDaysInput().value).toBe("15, 5");
+      expect(getDaysInput().status).toBeUndefined();
+      expect(findElements(childHarnesses.field!.tree, (el) => el.props.children === invalidHint)).toHaveLength(0);
+      expect(findElements(childHarnesses.field!.tree, (el) => el.props.children === "逗号分隔 1～365 整数，最多 5 个档位")).toHaveLength(1);
+      expect(findElements(harness.tree, (el) => el.props.children === groupWarning)).toHaveLength(0);
+      expect(saveButton().disabled).toBe(false);
+    } finally {
+      childHarnesses.field?.unmount();
+      childHarnesses.value?.unmount();
+      harness.unmount();
+    }
   });
 
   it("A 组保存只提交 A 组 dirty keys，刷新后 B 组未保存草稿与 dirty 状态保留，onSaved 在刷新后调用", async () => {
