@@ -7,7 +7,7 @@ import { runAgingSnapshot } from "@/server/jobs/aging-snapshot";
 import { runRiskScoreSnapshot } from "@/server/jobs/risk-score-snapshot";
 import { runContractRenewalRemind } from "@/server/jobs/contract-renewal-remind";
 import { runDailyLinkageCheck } from "@/server/jobs/daily-linkage-check";
-import { runAiMaintenance } from "@/server/jobs/ai-maintenance";
+import { runAiMaintenanceDetailed } from '@/server/jobs/ai-maintenance';
 import { runScheduledAiWorker } from "@/server/services/ai/orchestrator";
 import { runAuditLogArchive } from '@/server/services/system/archive';
 
@@ -209,13 +209,21 @@ export const JOB_DEFINITIONS: readonly JobDefinition[] = [
   {
     code: "ai-maintenance",
     name: "AI 缓存与用量维护",
-    description: "清理过期 AI 响应缓存（7 天前）与超期 AI 用量明细日志（180 天前）",
+    description: "清理过期 AI 响应缓存（7 天前），超期 AI 用量明细按系统参数留存天数（默认 180 天）先按东八区日聚合落库再删除",
     scheduleText: "每 24 小时一次（随每小时 run-all 节流检查）",
     timeoutMs: DEFAULT_TIMEOUT_MS,
     inRunAll: true,
     minIntervalHours: 24,
     manualEnabled: true,
-    run: async (ctx) => wrap(await runAiMaintenance(ctx.now)),
+    run: async (ctx) => {
+      const r = await runAiMaintenanceDetailed(ctx.now);
+      return {
+        created: r.result.created ?? 0,
+        scanned: r.result.scanned ?? 0,
+        updated: r.result.updated ?? 0,
+        summary: r.detail,
+      };
+    },
   },
   {
     code: "ai-task-worker",
