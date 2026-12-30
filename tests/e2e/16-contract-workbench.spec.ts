@@ -10,7 +10,7 @@
 //   7) 移动端 viewport 响应式布局
 //
 // 串行 chromium, 复用 _dev-credentials 的 sales 账号.
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { loginCookiesOnce } from "./_auth";
 
 // 登录限速 5 次/分钟/IP (proxy.ts), 登录态走 _auth.ts 进程内共享 (全 run 只登录一次)
@@ -29,6 +29,17 @@ async function gotoWorkbench(page: import("@playwright/test").Page) {
   await page.waitForLoadState("domcontentloaded");
 }
 
+async function ensureSubmenuOpen(titleLocator: Locator) {
+  const li = titleLocator.locator("xpath=..");
+  await expect(async () => {
+    const cls = (await li.getAttribute("class")) ?? "";
+    if (!cls.includes("ant-menu-submenu-open")) {
+      await titleLocator.click();
+    }
+    await expect(li).toHaveClass(/ant-menu-submenu-open/, { timeout: 2000 });
+  }).toPass({ timeout: 10_000 });
+}
+
 test.describe.serial("场景 16: 合同工作台 E2E", () => {
   test.afterEach(async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -40,7 +51,8 @@ test.describe.serial("场景 16: 合同工作台 E2E", () => {
     // 侧边栏在全局 shell, 直接进工作台页即可 (避开 dashboard 大图表的 dev 冷编译)
     await gotoWorkbench(page);
     // 侧边栏「业务」是可展开分组, 先展开再断言子项
-    await page.getByRole("menuitem", { name: "业务" }).click();
+    const bizTitle = page.locator(".ant-layout-sider .ant-menu-submenu-title").filter({ hasText: "业务" }).first();
+    await ensureSubmenuOpen(bizTitle);
     await expect(page.getByRole("menuitem", { name: "合同工作台" })).toBeVisible({ timeout: 10000 });
   });
 
