@@ -102,4 +102,32 @@ describe("getAnnualSummary", () => {
     expect(result.scopeLabel).toContain("销售");
     expect(result.team).toBeNull();
   });
+
+  it("SERVICE_TYPE 字典查询不按 isActive 过滤且已停用自定义类型的 label 取字典名称", async () => {
+    const inactiveRow = { code: "OLD_CUSTOM", label: "已停用自定义类型", isActive: false };
+    vi.mocked(prisma.dictionary.findMany).mockImplementation((async (args?: { where?: { isActive?: boolean } }) => {
+      const where = (args as { where?: { isActive?: boolean } } | undefined)?.where;
+      if (where && typeof where.isActive === "boolean" && where.isActive !== inactiveRow.isActive) {
+        return [];
+      }
+      return [inactiveRow];
+    }) as never);
+    vi.mocked(getAnnualDimensions).mockResolvedValueOnce({
+      team: [],
+      customers: [],
+      regions: [],
+      serviceTypes: [{ key: "OLD_CUSTOM", contractCount: 3, contractAmount: 500 }],
+      activeCustomerCount: 0,
+    });
+
+    const result = await getAnnualSummary(admin, 2026, new Date(2026, 11, 4, 10, 30));
+
+    expect(prisma.dictionary.findMany).toHaveBeenCalledWith({
+      where: { category: "SERVICE_TYPE" },
+      select: { code: true, label: true },
+    });
+    expect(result.contractStats.byServiceType).toEqual([
+      { key: "OLD_CUSTOM", contractCount: 3, contractAmount: 500, label: "已停用自定义类型" },
+    ]);
+  });
 });

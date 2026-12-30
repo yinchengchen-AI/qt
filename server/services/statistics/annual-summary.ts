@@ -82,7 +82,7 @@ export async function getAnnualSummary(
     prisma.customer.count({ where: customerWhere(range) }),
     prisma.customer.count({ where: customerWhere(previousRange) }),
     prisma.dictionary.findMany({
-      where: { category: "SERVICE_TYPE", isActive: true },
+      where: { category: "SERVICE_TYPE" },
       select: { code: true, label: true }
     })
   ]);

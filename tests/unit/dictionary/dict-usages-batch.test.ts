@@ -377,7 +377,13 @@ describe("字典汇总、引用计数与批量启停", () => {
         action: "DICT_BATCH_DISABLE",
         entity: "Dictionary",
         entityId: "CUSTOMER_INDUSTRY",
-        after: { category: "CUSTOMER_INDUSTRY", isActive: false, count: 2 },
+        after: {
+          category: "CUSTOMER_INDUSTRY",
+          isActive: false,
+          count: 2,
+          ids: ["d1", "d3"],
+          codes: ["CHEM", "MED"],
+        },
       },
     );
   });
@@ -394,7 +400,7 @@ describe("字典汇总、引用计数与批量启停", () => {
       expect.objectContaining({
         action: "DICT_BATCH_ENABLE",
         entityId: "SERVICE_TYPE",
-        after: { category: "SERVICE_TYPE", isActive: true, count: 1 },
+        after: { category: "SERVICE_TYPE", isActive: true, count: 1, ids: ["d1"], codes: ["SAFETY"] },
       }),
     );
   });

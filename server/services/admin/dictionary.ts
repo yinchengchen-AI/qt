@@ -292,7 +292,7 @@ export async function batchSetDictStatus(
       action: isActive ? "DICT_BATCH_ENABLE" : "DICT_BATCH_DISABLE",
       entity: "Dictionary",
       entityId: category,
-      after: { category, isActive, count: r.count },
+      after: { category, isActive, count: r.count, ids: rows.map((row) => row.id), codes: rows.map((row) => row.code) },
     });
     return r;
   });
