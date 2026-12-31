@@ -18,6 +18,7 @@ import {
 import { assertTrustedLegacyAttachments, resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
 import { manualPlannedPaymentWhere } from "@/lib/payment/policy";
 import { audit } from "@/server/audit";
+import { isInvoiceNumberUniqueConflict } from "@/server/services/invoice/unique-conflict";
 
 const INVOICE_AUDIT_FIELDS = [
   "invoiceType", "titleType", "titleName", "amount", "taxRate", "taxAmount",
@@ -341,8 +342,9 @@ export async function createInvoice(
     return tx.invoice.findUnique({ where: { id: invoice.id } });
     });
   } catch (e) {
-    // 并发下撞部分唯一索引/申请单号唯一约束 → 友好 422, 不外泄 500
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    // 并发下撞正式号部分唯一索引/申请单号唯一约束 → 友好 422, 不外泄 500;
+    // 只映射发票号/申请单号目标, 事务内其他表 (Payment/Sequence 等) 的 P2002 原样抛出
+    if (isInvoiceNumberUniqueConflict(e)) {
       throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "发票号或申请单号已被使用", 422);
     }
     throw e;

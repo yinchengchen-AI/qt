@@ -158,7 +158,7 @@ export async function getInvoiceDataQualityIssues(
     createdAt: r.createdAt.toISOString(),
     resolvedAt: r.resolvedAt?.toISOString() ?? null,
     invoiceId: r.invoice.id,
-    invoiceNo: r.invoice.invoiceNo ?? r.invoice.applicationNo,
+    invoiceNo: r.invoice.invoiceNo || r.invoice.applicationNo,
     customerName: r.invoice.customerName,
     contractNo: r.invoice.contract?.contractNo ?? null,
     ownerName: r.invoice.contract?.owner?.name ?? null,

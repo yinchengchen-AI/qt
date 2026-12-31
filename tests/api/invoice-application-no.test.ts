@@ -10,32 +10,28 @@
 //   7) updateInvoice 忽略 invoiceNo/applicationNo
 //   8) 驳回通知与全局搜索: invoiceNo=null 时展示 applicationNo, 不出现 "null"/"undefined"
 //
-// businessDateParts 在本文件内 mock 成 2099-07-02: 既固定断言格式,
-// 又能证明 sequence 消费东八区业务日历而非服务器本地年份。
+// 序号东八区年界用 vi.useFakeTimers({ toFake: ["Date"] }) 伪造真实时钟验证
+// (UTC 2026-12-31 16:30 = 东八区 2027-01-01), 不 mock businessDateParts 本身。
 //
 // DB 不可达时整组 skip. 数据带唯一 TAG 前缀, 跑完自清理.
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 
-vi.mock("@/lib/shared/business-date", async (importOriginal) => {
-  const orig = await importOriginal<typeof import("@/lib/shared/business-date")>();
-  return {
-    ...orig,
-    businessDateParts: vi.fn(() => ({ year: 2099, month: 7, day: 2 }))
-  };
-});
-
 import { prisma } from "@/server/db/prisma";
 import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
+import { ApiError } from "@/server/http/api";
+import { nextBusinessNo } from "@/server/db/sequence";
 import { createInvoice, updateInvoice, getInvoice, invoiceAction } from "@/server/services/invoice";
 import { searchAll } from "@/server/services/search";
+import { getContractOverview } from "@/server/services/contract/overview";
 
 let dbReachable = false;
 const TAG = `TEST-INV-APPNO-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const testStart = new Date();
 const createdInvoiceIds: string[] = [];
 const createdContractNos: string[] = [];
+const createdContractIds: string[] = [];
 const createdPaymentIds: string[] = [];
 let adminUser: { id: string; employeeNo: string; name: string; email: string; roleCode: "ADMIN" } | null = null;
 let financeUser: { id: string; employeeNo: string; name: string; email: string; roleCode: "FINANCE" } | null = null;
@@ -78,34 +74,53 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    if (createdPaymentIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { id: { in: createdPaymentIds } } });
+  // 多步独立清理: 任一步失败不跳过后续, 全部跑完后统一抛 AggregateError (不吞错)
+  const errors: unknown[] = [];
+  const step = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (e) {
+      errors.push(e);
     }
-    if (createdInvoiceIds.length > 0) {
-      await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-      await prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-      await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
-    }
-    if (createdContractNos.length > 0) {
-      await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
-    }
-    if (adminUser) {
-      await prisma.message.deleteMany({
-        where: {
-          receiverUserId: adminUser.id,
-          type: { in: ["INVOICE_ISSUED", "INVOICE_REJECTED"] },
-          createdAt: { gte: testStart }
-        }
-      });
-    }
-    if (testCustomerId) {
-      await prisma.customer.delete({ where: { id: testCustomerId } });
-    }
-  } catch {
-    // ignore
-  }
+  };
+  const allEntityIds = [...createdInvoiceIds, ...createdContractIds, ...createdPaymentIds, ...(testCustomerId ? [testCustomerId] : [])];
+  await step(() => createdPaymentIds.length > 0
+    ? prisma.payment.deleteMany({ where: { id: { in: createdPaymentIds } } })
+    : Promise.resolve());
+  // 先清自身产生的 OperationLog (audit diff 含 TAG 值; 按收集的 entityId 精确清理)
+  await step(() => allEntityIds.length > 0
+    ? prisma.operationLog.deleteMany({ where: { entityId: { in: allEntityIds } } })
+    : Promise.resolve());
+  await step(() => createdInvoiceIds.length > 0
+    ? prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } })
+    : Promise.resolve());
+  await step(() => createdInvoiceIds.length > 0
+    ? prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } })
+    : Promise.resolve());
+  // 硬删覆盖软删行 (软删占号用例产生的 deletedAt 行也一并清除)
+  await step(() => createdInvoiceIds.length > 0
+    ? prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } })
+    : Promise.resolve());
+  await step(() => createdContractNos.length > 0
+    ? prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } })
+    : Promise.resolve());
+  await step(async () => {
+    if (!adminUser) return;
+    await prisma.message.deleteMany({
+      where: {
+        receiverUserId: adminUser.id,
+        type: { in: ["INVOICE_ISSUED", "INVOICE_REJECTED"] },
+        createdAt: { gte: testStart }
+      }
+    });
+  });
+  await step(async () => {
+    if (testCustomerId) await prisma.customer.delete({ where: { id: testCustomerId } });
+  });
   await prisma.$disconnect();
+  if (errors.length > 0) {
+    throw new AggregateError(errors, `afterAll 清理失败 ${errors.length} 步`);
+  }
 });
 
 const guard = (fn: () => Promise<void>) => async () => {
@@ -131,7 +146,7 @@ async function mkContract(totalAmount: string, suffix: string) {
   if (!adminUser || !testCustomerId) throw new Error("setup not ready");
   const no = `${TAG}-${suffix}`;
   createdContractNos.push(no);
-  return prisma.contract.create({
+  const contract = await prisma.contract.create({
     data: {
       contractNo: no,
       customerId: testCustomerId,
@@ -154,6 +169,8 @@ async function mkContract(totalAmount: string, suffix: string) {
       updatedById: adminUser.id
     }
   });
+  createdContractIds.push(contract.id);
+  return contract;
 }
 
 type CreateArgs = Parameters<typeof createInvoice>[1];
@@ -202,9 +219,8 @@ describe("申请单号自动生成与正式号分离", () => {
     const inv2 = await mkInvoice(c.id, { amount: 200 });
     expect(inv1.invoiceNo).toBeNull();
     expect(inv2.invoiceNo).toBeNull();
-    // businessDateParts mock 成 2099: 证明序号年取自东八区业务日历而非服务器本地年份
-    expect(appNoOf(inv1)).toMatch(/^QT-INV-2099-\d{4}$/);
-    expect(appNoOf(inv2)).toMatch(/^QT-INV-2099-\d{4}$/);
+    expect(appNoOf(inv1)).toMatch(/^QT-INV-\d{4}-\d{4}$/);
+    expect(appNoOf(inv2)).toMatch(/^QT-INV-\d{4}-\d{4}$/);
     expect(appNoOf(inv1)).not.toBe(appNoOf(inv2));
   }));
 
@@ -212,7 +228,7 @@ describe("申请单号自动生成与正式号分离", () => {
     const c = await mkContract("100.00", "EXPLICIT");
     const inv = await mkInvoice(c.id, { invoiceNo: `  ${TAG}-EXPLICIT-NO  ` });
     expect(inv.invoiceNo).toBe(`${TAG}-EXPLICIT-NO`);
-    expect(appNoOf(inv)).toMatch(/^QT-INV-2099-\d{4}$/);
+    expect(appNoOf(inv)).toMatch(/^QT-INV-\d{4}-\d{4}$/);
   }));
 
   it("显式 invoiceNo 撞号 (含软删占号) → 422 而非 DB 撞 unique 变 500", guard(async () => {
@@ -228,7 +244,7 @@ describe("申请单号自动生成与正式号分离", () => {
     const c = await mkContract("100.00", "SEARCH-NULL");
     const inv = await mkInvoice(c.id, { amount: 66 });
     const appNo = appNoOf(inv);
-    expect(appNo).toMatch(/^QT-INV-2099-/);
+    expect(appNo).toMatch(/^QT-INV-\d{4}-/);
     const result = await searchAll(buildAdmin(), appNo!);
     const hit = result.invoices.items.find((i) => i.id === inv.id) as
       | { id: string; invoiceNo: string | null; applicationNo?: string }
@@ -379,7 +395,7 @@ describe("红冲申请单号与正式号", () => {
     } as unknown as Parameters<typeof invoiceAction>[2])) as { redFlush: { id: string; invoiceNo: string } };
     createdInvoiceIds.push(result.redFlush.id);
     expect(result.redFlush.invoiceNo).toBe(`${TAG}-RED-CUSTOM-NO`);
-    expect(appNoOf(result.redFlush)).toMatch(/^QT-INV-2099-\d{4}$/);
+    expect(appNoOf(result.redFlush)).toMatch(/^QT-INV-\d{4}-\d{4}$/);
     expect(appNoOf(result.redFlush)).not.toBe(appNoOf(inv));
 
     const originalDetail = (await getInvoice(buildAdmin(), inv.id)) as unknown as {
@@ -454,5 +470,83 @@ describe("通知空值安全", () => {
     expect(msg).toBeTruthy();
     expect(msg!.title).not.toContain("null");
     expect(msg!.title).not.toContain("undefined");
+  }));
+});
+
+describe("东八区序号年界 (仅 fake Date, 不 mock businessDateParts)", () => {
+  it("UTC 年界两侧分别落到 2026/2027; 月度序号 QT-C-202701; 结束后恢复 Sequence", guard(async () => {
+    // 快照会涉及的 Sequence 行: 结束后原本不存在的删掉, 原本存在的恢复原 lastValue
+    const seqKeys = [
+      { prefix: "QT-INV-2027", year: 2027 },
+      { prefix: "QT-INV-2026", year: 2026 },
+      { prefix: "QT-C-202701", year: 2027 }
+    ];
+    const snapshot = new Map<string, number | null>();
+    for (const k of seqKeys) {
+      const row = await prisma.sequence.findUnique({ where: { prefix_year: { prefix: k.prefix, year: k.year } } });
+      snapshot.set(k.prefix, row ? row.lastValue : null);
+    }
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // UTC 2026-12-31 16:30 = 东八区 2027-01-01 00:30 → 新年
+      vi.setSystemTime(new Date("2026-12-31T16:30:00.000Z"));
+      expect(await nextBusinessNo("INVOICE")).toMatch(/^QT-INV-2027-\d{4}$/);
+      expect(await nextBusinessNo("CUSTOMER", { yyyymm: true })).toMatch(/^QT-C-202701-\d{4}$/);
+      // UTC 2026-12-31 15:59:59 = 东八区 2026-12-31 23:59:59 → 仍属旧年
+      vi.setSystemTime(new Date("2026-12-31T15:59:59.000Z"));
+      expect(await nextBusinessNo("INVOICE")).toMatch(/^QT-INV-2026-\d{4}$/);
+    } finally {
+      vi.useRealTimers();
+      for (const k of seqKeys) {
+        const before = snapshot.get(k.prefix);
+        if (before === null || before === undefined) {
+          await prisma.sequence.deleteMany({ where: { prefix: k.prefix, year: k.year } });
+        } else {
+          await prisma.sequence.updateMany({ where: { prefix: k.prefix, year: k.year }, data: { lastValue: before } });
+        }
+      }
+    }
+  }));
+});
+
+describe("并发撞号 P2002 友好映射", () => {
+  it("4 个不同合同并发同号创建 → 恰 1 成功, 其余 ApiError 422 而非原始 P2002", guard(async () => {
+    // createInvoice 只锁各自合同行, 跨合同互不串行: 预查重全部放行后撞库唯一索引,
+    // 真正打到外层 P2002 → 422 映射分支 (Invoice_invoiceNo_key)
+    const contracts = await Promise.all([
+      mkContract("100.00", "CC-1"),
+      mkContract("100.00", "CC-2"),
+      mkContract("100.00", "CC-3"),
+      mkContract("100.00", "CC-4")
+    ]);
+    const sharedNo = `${TAG}-CC-SHARED`;
+    const results = await Promise.allSettled(
+      contracts.map((c) => mkInvoice(c.id, { invoiceNo: sharedNo }))
+    );
+    const ok = results.filter((r) => r.status === "fulfilled");
+    const bad = results.filter((r) => r.status === "rejected");
+    expect(ok).toHaveLength(1);
+    expect(bad).toHaveLength(3);
+    for (const r of bad) {
+      const reason = (r as PromiseRejectedResult).reason;
+      expect(reason).toBeInstanceOf(ApiError);
+      expect(reason).toMatchObject({ errorCode: ERROR_CODES.VALIDATION_FAILED, status: 422 });
+    }
+    // DB 不变量: 同号只有 1 行
+    expect(await prisma.invoice.count({ where: { invoiceNo: sharedNo } })).toBe(1);
+  }));
+});
+
+describe("展示回退一致性 (invoiceNo || applicationNo)", () => {
+  it("invoiceNo 为空串的脏数据行, 合同 overview DTO 回退展示 applicationNo", guard(async () => {
+    const c = await mkContract("100.00", "EMPTY-NO-DTO");
+    const inv = await mkInvoice(c.id, { invoiceType: "VAT_GENERAL", taxNo: undefined });
+    // 模拟历史脏数据: 正式号是空白串而非 null (部分唯一索引下空串也占号, 本测试独占)
+    await prisma.invoice.update({ where: { id: inv.id }, data: { invoiceNo: "" } });
+    const ov = await getContractOverview(buildAdmin(), c.id);
+    const row = ov.invoices.find((i) => i.id === inv.id);
+    expect(row).toBeTruthy();
+    expect(row!.invoiceNo).toBe(appNoOf(inv));
+    expect(row!.invoiceNo).not.toBe("");
   }));
 });

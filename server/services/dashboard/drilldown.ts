@@ -278,7 +278,7 @@ export async function getDashboardDrilldown(
       items: rows.map((r) => makeItem({
         id: r.id,
         href: `/invoices/${r.id}`,
-        code: r.invoiceNo ?? r.applicationNo,
+        code: r.invoiceNo || r.applicationNo,
         title: r.customerName,
         customerName: r.customerName,
         contractNo: r.contract?.contractNo ?? null,

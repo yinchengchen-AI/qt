@@ -13,7 +13,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import { createCustomer, updateCustomer, getCustomer } from "@/server/services/customer";
-import { customerCreateSchema } from "@/lib/validators/customer";
+import { customerCreateSchema, customerUpdateSchema } from "@/lib/validators/customer";
 
 let dbReachable = false;
 const TAG = `TEST-CUST-INVPROF-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -38,14 +38,28 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    if (createdCustomerIds.length > 0) {
-      await prisma.customer.deleteMany({ where: { id: { in: createdCustomerIds } } });
+  // 多步独立清理: 任一步失败不跳过后续, 全部跑完后统一抛 AggregateError (不吞错)
+  const errors: unknown[] = [];
+  const step = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (e) {
+      errors.push(e);
     }
-  } catch {
-    // ignore
-  }
+  };
+  // 先清自身产生的 OperationLog (audit diff 含 TAG 值, 不属业务数据)
+  await step(() =>
+    prisma.operationLog.deleteMany({ where: { entity: "Customer", entityId: { in: createdCustomerIds } } })
+  );
+  await step(() =>
+    createdCustomerIds.length > 0
+      ? prisma.customer.deleteMany({ where: { id: { in: createdCustomerIds } } })
+      : Promise.resolve()
+  );
   await prisma.$disconnect();
+  if (errors.length > 0) {
+    throw new AggregateError(errors, `afterAll 清理失败 ${errors.length} 步`);
+  }
 });
 
 const guard = (fn: () => Promise<void>) => async () => {
@@ -178,4 +192,62 @@ describe("客户开票资料 6 字段", () => {
     expect(customerCreateSchema.safeParse({ ...base, invoiceTaxNo: "x".repeat(31) }).success).toBe(false);
     expect(customerCreateSchema.safeParse({ ...base, invoicePhone: "1".repeat(21) }).success).toBe(false);
   });
+
+  it("validator 解析后的 null 逐字段清空开票资料", guard(async () => {
+    const c = await createCustomer(buildAdmin(), baseCustomer("null-clear", {
+      invoiceTitle: `${TAG}-抬头`,
+      invoiceTaxNo: "91330000123456789X",
+      invoiceBankName: "开户行",
+      invoiceBankAccount: "1202024409900123456",
+      invoiceAddress: "地址",
+      invoicePhone: "0571-88888888"
+    }));
+    createdCustomerIds.push(c.id);
+
+    // 经 customerUpdateSchema 解析 (HTTP 合同口径): null 必须能穿透到 service
+    for (const f of PROFILE_FIELDS) {
+      const parsed = customerUpdateSchema.parse({ [f]: null });
+      expect(parsed[f as keyof typeof parsed]).toBeNull();
+      await updateCustomer(buildAdmin(), c.id, parsed as unknown as UpdateArgs);
+      const got = profileOf(await getCustomer(buildAdmin(), c.id));
+      expect(got[f]).toBeNull();
+    }
+    // 全部清空后再读一次, 确认 6 字段全 null
+    const final = profileOf(await prisma.customer.findUniqueOrThrow({ where: { id: c.id } }));
+    for (const f of PROFILE_FIELDS) {
+      expect(final[f]).toBeNull();
+    }
+  }));
+
+  it("更新开票资料写审计时 invoiceTaxNo/invoiceBankAccount/invoicePhone 已脱敏", guard(async () => {
+    const c = await createCustomer(buildAdmin(), baseCustomer("audit-redact", {
+      invoiceTitle: `${TAG}-脱敏前抬头`,
+      invoiceTaxNo: "91330000123456789X",
+      invoiceBankName: "某银行",
+      invoiceBankAccount: "1202024409900123456",
+      invoicePhone: "0571-88888888"
+    }));
+    createdCustomerIds.push(c.id);
+
+    await updateCustomer(buildAdmin(), c.id, {
+      invoiceTitle: `${TAG}-脱敏后抬头`,
+      invoiceTaxNo: "91110000111111111A",
+      invoiceBankAccount: "9999888877776666",
+      invoicePhone: "0571-99999999"
+    } as unknown as UpdateArgs);
+
+    const log = await prisma.operationLog.findFirst({
+      where: { entity: "Customer", entityId: c.id, action: "CUSTOMER_UPDATE" },
+      orderBy: { at: "desc" }
+    });
+    expect(log).toBeTruthy();
+    const diff = log!.diff as { before?: Record<string, unknown>; after?: Record<string, unknown> };
+    // 敏感三键: before/after 值一律脱敏
+    for (const key of ["invoiceTaxNo", "invoiceBankAccount", "invoicePhone"] as const) {
+      expect(diff.before?.[key]).toBe("***REDACTED***");
+      expect(diff.after?.[key]).toBe("***REDACTED***");
+    }
+    // 非敏感的抬头仍记真实新值 (证明审计本身在工作)
+    expect(diff.after?.invoiceTitle).toBe(`${TAG}-脱敏后抬头`);
+  }));
 });

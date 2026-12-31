@@ -27,13 +27,13 @@ export const customerCreateSchema = z.object({
   contactTitle: z.string().max(50).optional(),
   contactPhone: z.string().min(5, "请输入联系电话").max(20),
   sourceChannel: z.string().max(50).optional(),
-  // 客户开票资料 (Task 1): 均可空, 空串由 service 归一为 null
-  invoiceTitle: z.string().max(100).optional(),
-  invoiceTaxNo: z.string().max(30).optional(),
-  invoiceBankName: z.string().max(50).optional(),
-  invoiceBankAccount: z.string().max(50).optional(),
-  invoiceAddress: z.string().max(200).optional(),
-  invoicePhone: z.string().max(20).optional(),
+  // 客户开票资料 (Task 1): 均可空; null 表示显式清空, 空串由 service 归一为 null
+  invoiceTitle: z.string().max(100).nullable().optional(),
+  invoiceTaxNo: z.string().max(30).nullable().optional(),
+  invoiceBankName: z.string().max(50).nullable().optional(),
+  invoiceBankAccount: z.string().max(50).nullable().optional(),
+  invoiceAddress: z.string().max(200).nullable().optional(),
+  invoicePhone: z.string().max(20).nullable().optional(),
   ownerUserId: z.string().trim().min(1, "负责人不能为空").max(64).optional()
 });
 

@@ -375,7 +375,7 @@ async function getAgingBaseRows(
       positionEntries.push({
         invoiceId: inv.id,
         // 正式号可空: 展示退化为申请单号
-        invoiceNo: inv.invoiceNo ?? inv.applicationNo,
+        invoiceNo: inv.invoiceNo || inv.applicationNo,
         customerId: inv.customerId,
         customerName: inv.customerName,
         contractId: inv.contractId,
@@ -410,7 +410,7 @@ async function getAgingBaseRows(
     }
     rows.push({
       invoiceId: inv.id,
-      invoiceNo: inv.invoiceNo ?? inv.applicationNo,
+      invoiceNo: inv.invoiceNo || inv.applicationNo,
       customerId: inv.customerId,
       customerName: inv.customerName,
       contractId: inv.contractId,

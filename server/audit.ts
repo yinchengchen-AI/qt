@@ -42,6 +42,10 @@ const SENSITIVE_KEYS = new Set([
   "phone",
   "contactPhone",
   "email",
+  // 客户开票资料 (Task 1): 与 taxNo/bankAccount/phone 同口径脱敏
+  "invoiceTaxNo",
+  "invoiceBankAccount",
+  "invoicePhone",
 ]);
 function redact<T>(v: T): T {
   if (v == null || typeof v !== "object") return v;
