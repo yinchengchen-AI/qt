@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import type { AnalysisReport } from "@/lib/types/business-report";
+import type { ReceivablePosition } from "@/lib/types/aging";
 import { businessIsoDate } from "@/lib/shared/business-date";
 import { AI_FEATURE, callAiChat } from "@/server/services/ai/client";
 import {
@@ -56,20 +57,45 @@ export function buildBusinessFactMap(data: BusinessReportData): FactMap {
     INVOICE_AMOUNT: { label: "区间已开票金额", valueText: cny(o.invoiceAmount) },
     INVOICE_COUNT: { label: "区间开票张数", valueText: `${Math.round(o.invoiceCount)} 张` },
     PAYMENT_AMOUNT: { label: "区间已回款金额", valueText: cny(o.paymentAmount) },
-    PAYMENT_COUNT: { label: "区间回款笔数", valueText: `${Math.round(o.paymentCount)} 笔` },
-    UNPAID_AMOUNT: { label: "区间未回款金额", valueText: cny(o.unpaidAmount) },
-    INVOICE_RATE: { label: "区间开票率", valueText: pctText(o.invoiceRate) },
-    PAYMENT_RATE: { label: "区间回款率", valueText: pctText(o.paymentRate) },
-    RECEIVABLE_TOTAL: { label: "期末应收余额", valueText: cny(a.totalReceivable) },
-    AGING_0_30: { label: "0-30 天应收", valueText: cny(a.buckets["0-30"]) },
-    AGING_31_60: { label: "31-60 天应收", valueText: cny(a.buckets["31-60"]) },
-    AGING_61_90: { label: "61-90 天应收", valueText: cny(a.buckets["61-90"]) },
-    AGING_90_PLUS: { label: "90+ 天应收", valueText: cny(a.buckets["90+"]) },
-    OVER90_AMOUNT: { label: "90 天以上应收", valueText: cny(a.over90Amount) },
-    OVER90_RATIO: { label: "90 天以上应收占比", valueText: pctText(a.over90Ratio) },
-    DQ_EXCLUDED_AMOUNT: { label: "数据质量隔离金额", valueText: cny(a.dataQualityExcludedAmount) },
-    DQ_EXCLUDED_COUNT: { label: "数据质量隔离发票数", valueText: `${Math.round(a.dataQualityExcludedInvoiceCount)} 张` }
+    PAYMENT_COUNT: { label: "区间回款笔数", valueText: `${Math.round(o.paymentCount)} 笔` }
   };
+
+  if (data.annual) {
+    // 年度总结页历史口径事实保持不变
+    facts = {
+      ...facts,
+      UNPAID_AMOUNT: { label: "区间未回款金额", valueText: cny(o.unpaidAmount) },
+      INVOICE_RATE: { label: "区间开票率", valueText: pctText(o.invoiceRate) },
+      PAYMENT_RATE: { label: "区间回款率", valueText: pctText(o.paymentRate) },
+      RECEIVABLE_TOTAL: { label: "期末应收余额", valueText: cny(a.totalReceivable) },
+      AGING_0_30: { label: "0-30 天应收", valueText: cny(a.buckets["0-30"]) },
+      AGING_31_60: { label: "31-60 天应收", valueText: cny(a.buckets["31-60"]) },
+      AGING_61_90: { label: "61-90 天应收", valueText: cny(a.buckets["61-90"]) },
+      AGING_90_PLUS: { label: "90+ 天应收", valueText: cny(a.buckets["90+"]) },
+      OVER90_AMOUNT: { label: "90 天以上应收", valueText: cny(a.over90Amount) },
+      OVER90_RATIO: { label: "90 天以上应收占比", valueText: pctText(a.over90Ratio) },
+      DQ_EXCLUDED_AMOUNT: { label: "数据质量隔离金额", valueText: cny(a.dataQualityExcludedAmount) },
+      DQ_EXCLUDED_COUNT: { label: "数据质量隔离发票数", valueText: `${Math.round(a.dataQualityExcludedInvoiceCount)} 张` }
+    };
+  } else {
+    // 非年度（工作台/统计总览）不喂跨周期流量比值，统一使用互斥完备的时点应收事实
+    const p = resolveReceivablePosition(data);
+    facts = {
+      ...facts,
+      RECEIVABLE_TOTAL: { label: "当前未收发票余额", valueText: cny(p.totalOpenAmount) },
+      OVERDUE_TOTAL: { label: "当前逾期应收余额", valueText: cny(p.overdueAmount) },
+      OVERDUE_RATIO: { label: "逾期应收占未收总额比例", valueText: pctText(p.overdueRatio) },
+      NOT_DUE_TOTAL: { label: "当前未到期应收余额", valueText: cny(p.notDueAmount) },
+      AGING_0_30: { label: "逾期 0-30 天应收", valueText: cny(p.buckets["0-30"]) },
+      AGING_31_60: { label: "逾期 31-60 天应收", valueText: cny(p.buckets["31-60"]) },
+      AGING_61_90: { label: "逾期 61-90 天应收", valueText: cny(p.buckets["61-90"]) },
+      AGING_90_PLUS: { label: "逾期 90 天以上应收", valueText: cny(p.buckets["90+"]) },
+      OVER90_AMOUNT: { label: "90 天以上逾期应收", valueText: cny(p.over90Amount) },
+      OVER90_RATIO: { label: "90 天以上占逾期应收比例", valueText: pctText(p.over90ShareOfOverdue) },
+      DQ_EXCLUDED_AMOUNT: { label: "数据质量隔离金额", valueText: cny(p.dataQualityExcludedAmount) },
+      DQ_EXCLUDED_COUNT: { label: "数据质量隔离发票数", valueText: `${Math.round(p.dataQualityExcludedInvoiceCount)} 张` }
+    };
+  }
 
   (data.series ?? []).slice(-12).forEach((row, index) => {
     const n = index + 1;
@@ -97,6 +123,27 @@ export function buildBusinessFactMap(data: BusinessReportData): FactMap {
     };
   }
   return facts;
+}
+
+function resolveReceivablePosition(data: BusinessReportData): ReceivablePosition {
+  if (data.aging.position) return data.aging.position;
+  const a = data.aging;
+  const totalOpenAmount = Math.round((a.totalReceivable + a.dataQualityExcludedAmount) * 100) / 100;
+  return {
+    basisUsed: "due",
+    totalOpenAmount,
+    totalOpenCount: 0,
+    overdueAmount: a.totalReceivable,
+    overdueRatio: totalOpenAmount > 0 ? Math.round((a.totalReceivable / totalOpenAmount) * 10000) / 100 : 0,
+    overdueInvoiceCount: 0,
+    notDueAmount: 0,
+    notDueInvoiceCount: 0,
+    over90Amount: a.over90Amount,
+    over90ShareOfOverdue: a.over90Ratio,
+    buckets: a.buckets,
+    dataQualityExcludedAmount: a.dataQualityExcludedAmount,
+    dataQualityExcludedInvoiceCount: a.dataQualityExcludedInvoiceCount
+  };
 }
 
 export function buildBusinessReportPayload(data: BusinessReportData): Record<string, unknown> {
@@ -142,10 +189,10 @@ export function parseAiReport(
 const SYSTEM_PROMPT = [
   "你是企业经营分析助手。只能根据给定事实目录写定性解读。",
   "严禁在文字中直接写任何阿拉伯数字（包括金额、百分比、数量、日期、月份）；凡需引用数值、金额、比例、日期或趋势月份，一律使用 {{fact:KEY}} 占位符（KEY 必须来自给定事实目录的 key）。",
-  "例：模板里写“本期合同额为 {{fact:CONTRACT_AMOUNT}}，回款率为 {{fact:PAYMENT_RATE}}”，程序会把占位符替换成权威格式化数值。",
+  "例：模板里写“本期合同额为 {{fact:CONTRACT_AMOUNT}}，逾期应收占比为 {{fact:OVERDUE_RATIO}}”，程序会把占位符替换成权威格式化数值。",
   "只能使用目录中列出的 key，不能自行计算新指标，不能推测输入之外的客户、员工、事件或因果，不作确定性预测。",
   "输出严格 JSON（不要 Markdown 代码块）：",
-  "{\"summary\":\"本期整体表现…，合同额 {{fact:CONTRACT_AMOUNT}}。\",\"keyFindings\":[\"回款率为 {{fact:PAYMENT_RATE}}，需关注…\"],\"recommendations\":[\"围绕回款缺口制定跟进计划\"]}",
+  "{\"summary\":\"本期整体表现…，合同额 {{fact:CONTRACT_AMOUNT}}。\",\"keyFindings\":[\"逾期应收占比为 {{fact:OVERDUE_RATIO}}，需关注…\"],\"recommendations\":[\"围绕逾期应收制定跟进计划\"]}",
   "summary 一句话至两句；keyFindings 1-4 条且每条至少一个事实占位符；recommendations 1-3 条可执行建议。"
 ].join("\n");
 
@@ -186,6 +233,32 @@ function sleep(ms: number): Promise<void> {
 export function generateLocalSummary(data: BusinessReportData, now = new Date()): AnalysisReport {
   const o = data.overview;
   const a = data.aging;
+  if (!data.annual) {
+    const p = resolveReceivablePosition(data);
+    const keyFindings = [
+      `当前逾期应收 ${decimalText(p.overdueAmount)} 元，占未收发票余额 ${p.overdueRatio}%`,
+      `90 天以上逾期应收 ${decimalText(p.over90Amount)} 元，占逾期应收 ${p.over90ShareOfOverdue}%`,
+      `当前未到期已开票未收 ${decimalText(p.notDueAmount)} 元`,
+      ...(p.dataQualityExcludedAmount > 0
+        ? [`数据质量隔离金额 ${decimalText(p.dataQualityExcludedAmount)} 元，单列不计入逾期与未到期应收`]
+        : [])
+    ];
+    const recommendations = [
+      ...(p.overdueAmount > 0 ? ["优先跟进逾期应收发票，逐笔核对回款计划"] : []),
+      ...(p.over90Amount > 0 ? ["复核 90 天以上逾期应收并制定专项跟进计划"] : []),
+      ...(p.dataQualityExcludedAmount > 0 ? ["先处理账龄数据质量隔离项"] : [])
+    ];
+    return {
+      summary: `本期合同额 ${decimalText(o.contractAmount)} 元，已开票 ${decimalText(o.invoiceAmount)} 元，已回款 ${decimalText(o.paymentAmount)} 元；当前未收发票余额 ${decimalText(p.totalOpenAmount)} 元，其中逾期 ${decimalText(p.overdueAmount)} 元`,
+      keyFindings,
+      recommendations: recommendations.length > 0 ? recommendations : ["保持当前开票与回款跟进节奏"],
+      generatedAt: now.toISOString(),
+      source: "LOCAL",
+      model: null,
+      cached: false,
+      notice: null
+    };
+  }
   const keyFindings = [
     ...(data.annual?.yoy.contractAmount !== null && data.annual?.yoy.contractAmount !== undefined
       ? [`合同额同比 ${data.annual.yoy.contractAmount}%`]

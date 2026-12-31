@@ -26,6 +26,21 @@ vi.mock("@/server/services/statistics", async (importOriginal) => {
 const agingResult: AgingResult = {
   buckets: { "0-30": 1250, "31-60": 0, "61-90": 0, "90+": 0 },
   total: 1,
+  position: {
+    basisUsed: "due",
+    totalOpenAmount: 1250,
+    totalOpenCount: 1,
+    overdueAmount: 1250,
+    overdueRatio: 100,
+    overdueInvoiceCount: 1,
+    notDueAmount: 0,
+    notDueInvoiceCount: 0,
+    over90Amount: 0,
+    over90ShareOfOverdue: 0,
+    buckets: { "0-30": 1250, "31-60": 0, "61-90": 0, "90+": 0 },
+    dataQualityExcludedAmount: 0,
+    dataQualityExcludedInvoiceCount: 0
+  },
   rows: [
     {
       invoiceId: "invoice-1",

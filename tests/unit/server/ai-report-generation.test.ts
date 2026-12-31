@@ -23,7 +23,7 @@ vi.mock("@/server/services/ai/budget", async (importOriginal) => {
   return { ...mod, recordBudgetWarningIfCrossed: vi.fn(async () => {}) };
 });
 
-import { buildBusinessReportPayload, generateBusinessReport, generateLLMReport, generateLocalSummary } from "@/server/services/ai/report-generation";
+import { buildBusinessFactMap, buildBusinessReportPayload, generateBusinessReport, generateLLMReport, generateLocalSummary } from "@/server/services/ai/report-generation";
 import { annualSummaryFixture } from "@/tests/fixtures/annual-summary";
 import type { BusinessReportData } from "@/server/services/statistics/business-report-data";
 import { businessReportDataFixture as fixture, reportOptions as options } from "@/tests/fixtures/business-report";
@@ -60,26 +60,39 @@ describe("AI 经营报告 (事实占位符版)", () => {
     const report = generateLocalSummary(fixture, new Date("2026-11-01T00:00:00.000Z"));
     expect(report).toMatchObject({ source: "LOCAL", model: null });
     expect(report.summary).toContain("1000.00");
+    expect(report.summary).toContain("260.00");
+    expect(report.summary).toContain("180.00");
+  });
+
+  it("非年度事实目录剔除跨周期流量比值，统一提供互斥时点应收事实", () => {
+    const facts = buildBusinessFactMap(fixture);
+    expect(facts.UNPAID_AMOUNT).toBeUndefined();
+    expect(facts.INVOICE_RATE).toBeUndefined();
+    expect(facts.PAYMENT_RATE).toBeUndefined();
+    expect(facts.RECEIVABLE_TOTAL).toEqual({ label: "当前未收发票余额", valueText: "¥260.00" });
+    expect(facts.OVERDUE_TOTAL).toEqual({ label: "当前逾期应收余额", valueText: "¥180.00" });
+    expect(facts.NOT_DUE_TOTAL).toEqual({ label: "当前未到期应收余额", valueText: "¥60.00" });
+    expect(facts.OVERDUE_RATIO?.valueText).toBe("69.23%");
   });
 
   it("AI 输出使用占位符: 正常渲染并带引用事实与本次 usageLogId", async () => {
     mockFetchSequence([JSON.stringify({
-      summary: "本期合同额为 {{fact:CONTRACT_AMOUNT}}，回款率为 {{fact:PAYMENT_RATE}}。",
+      summary: "本期合同额为 {{fact:CONTRACT_AMOUNT}}，逾期占比为 {{fact:OVERDUE_RATIO}}。",
       keyFindings: ["长期应收占比为 {{fact:OVER90_RATIO}}，账龄结构需关注"],
       recommendations: ["优先跟进已开票未回款合同"]
     })]);
     const report = await generateLLMReport(fixture, options);
     expect(report.source).toBe("AI");
     expect(report.summary).toContain("¥1,000.00");
-    expect(report.summary).toContain("62.5%");
+    expect(report.summary).toContain("69.23%");
     expect(report.usageLogId).toBe("log-1");
-    expect(report.evidenceFacts?.map((f) => f.key)).toEqual(expect.arrayContaining(["CONTRACT_AMOUNT", "PAYMENT_RATE", "OVER90_RATIO"]));
+    expect(report.evidenceFacts?.map((f) => f.key)).toEqual(expect.arrayContaining(["CONTRACT_AMOUNT", "OVERDUE_RATIO", "OVER90_RATIO"]));
   });
 
   it("prompt 只含日历区间与事实目录, 不含客户名/员工名/私有大表字段", async () => {
     const fn = mockFetchSequence([JSON.stringify({
       summary: "合同额 {{fact:CONTRACT_AMOUNT}}",
-      keyFindings: ["回款率 {{fact:PAYMENT_RATE}}"],
+      keyFindings: ["逾期占比 {{fact:OVERDUE_RATIO}}"],
       recommendations: ["保持跟进"]
     })]);
     await generateLLMReport(fixture, options);

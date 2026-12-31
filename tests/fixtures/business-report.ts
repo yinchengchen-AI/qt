@@ -23,6 +23,21 @@ export const agingResultFixture: AgingResult = {
   buckets: { "0-30": 100, "31-60": 50, "61-90": 20, "90+": 10 },
   total: 4,
   rows: [],
+  position: {
+    basisUsed: "due",
+    totalOpenAmount: 260,
+    totalOpenCount: 7,
+    overdueAmount: 180,
+    overdueRatio: 69.23,
+    overdueInvoiceCount: 4,
+    notDueAmount: 60,
+    notDueInvoiceCount: 2,
+    over90Amount: 10,
+    over90ShareOfOverdue: 5.56,
+    buckets: { "0-30": 100, "31-60": 50, "61-90": 20, "90+": 10 },
+    dataQualityExcludedAmount: 20,
+    dataQualityExcludedInvoiceCount: 1
+  },
   summary: {
     totalReceivable: 180,
     over90Amount: 10,
@@ -53,6 +68,7 @@ export const businessReportDataFixture: BusinessReportData = {
   overview: overviewFixture,
   aging: {
     buckets: agingResultFixture.buckets,
+  position: agingResultFixture.position,
     totalReceivable: 180,
     over90Amount: 10,
     over90Ratio: 5.56,

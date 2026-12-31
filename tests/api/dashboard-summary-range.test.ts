@@ -1,24 +1,12 @@
-// dashboard/summary 路由回归 — 区间过滤 + 待审计数
-//
-// 覆盖:
-//   1) range=month 时 topCustomers 只含当月签订合同的客户
-//      (回归: route 曾漏传 range,Top 5 客户无视月/季/年,显示全期数据)
-//   2) from/to 全期范围时 topCustomers 含去年签订的客户(对照组)
-//   3) invoices.pending 独立计数待财务审核发票,不受 actualIssueDate 区间过滤影响
-//      (回归: byStatus 按 actualIssueDate 过滤会排除 actualIssueDate=null 的
-//        PENDING_FINANCE,导致"待审/待开票"恒为 0)
-//
-// DB 不可达时整组 skip。数据用 unique TAG 前缀,跑完自己清理。
-
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { prisma } from "@/server/db/prisma";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+import { assertAllowedTestDatabaseUrl } from "@/tests/helpers/test-db-guard";
 import type { SessionUser } from "@/lib/types/session";
-import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
-import { GET as getDashboardSummary } from "@/app/api/dashboard/summary/route";
-import { createInvoice, invoiceAction } from "@/server/services/invoice";
+import { ApiError } from "@/server/http/api";
+import { ROLE_PERMISSIONS, _resetRuntimePermissionsForTests, setRuntimePermissions } from "@/lib/shared/permissions";
+import { resolveDashboardPeriod } from "@/server/services/dashboard/range";
 
-// 路由测试用: mock requireSession 返回当前 actor (per-case 注入)
 const sessionHolder = vi.hoisted(() => ({ actor: null as SessionUser | null }));
 vi.mock("@/server/auth/session", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/server/auth/session")>();
@@ -31,191 +19,356 @@ vi.mock("@/server/auth/session", async (importOriginal) => {
   };
 });
 
-let dbReachable = false;
-const TAG = `TEST-DASH-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-let adminUser: SessionUser | null = null;
+import { prisma } from "@/server/db/prisma";
+import { getDashboardSummary } from "@/server/services/dashboard";
+import { GET as getSummaryRoute } from "@/app/api/dashboard/summary/route";
+
+const allowedDbUrl = assertAllowedTestDatabaseUrl(process.env.DATABASE_URL);
+const expectedDbName = allowedDbUrl.pathname.replace(/^\//, "");
+const TAG = `TEST-DASH-RNG-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+const FIXED_NOW = new Date("2026-12-15T08:00:00.000Z");
+const monthRes = resolveDashboardPeriod({ range: "month" }, FIXED_NOW);
+const mMid = new Date((monthRes.from.getTime() + monthRes.to.getTime()) / 2);
+const prevMid = new Date(
+  (new Date(monthRes.period.previousFrom).getTime() + new Date(monthRes.period.previousTo).getTime()) / 2
+);
+
+let ownerA: SessionUser;
+let ownerB: SessionUser;
+const userIds: string[] = [];
 const customerIds: string[] = [];
-const contractNos: string[] = [];
+const contractIds: string[] = [];
 const invoiceIds: string[] = [];
+const paymentIds: string[] = [];
 
-const buildAdmin = (): SessionUser => {
-  if (!adminUser) throw new Error("admin not bootstrapped");
-  return adminUser;
-};
-
-async function makeContract(suffix: string, customerId: string, name: string, amount: number, signDate: Date) {
-  const ctr = await prisma.contract.create({
-    data: {
-      contractNo: `${TAG}-CTR-${suffix}`,
-      customerId,
-      customerName: name,
-      title: `${TAG}-title-${suffix}`,
-      serviceType: "OTHER",
-      signDate,
-      startDate: signDate,
-      endDate: new Date(signDate.getTime() + 365 * 86400_000),
-      totalAmount: amount,
-      taxRate: 0.06,
-      taxAmount: Number((amount * 0.06 / 1.06).toFixed(2)),
-      amountExcludingTax: Number((amount / 1.06).toFixed(2)),
-      paymentMethod: "LUMP_SUM",
-      installmentPlan: [] as unknown as Parameters<typeof prisma.contract.create>[0]["data"]["installmentPlan"],
-      status: "ACTIVE",
-      ownerUserId: adminUser!.id,
-      signerId: adminUser!.id,
-      attachments: [] as unknown as Parameters<typeof prisma.contract.create>[0]["data"]["attachments"],
-      createdById: adminUser!.id,
-      updatedById: adminUser!.id
-    }
-  });
-  contractNos.push(ctr.contractNo);
-  return ctr;
+function toActor(u: { id: string; employeeNo: string; name: string; email: string | null }, roleCode: SessionUser["roleCode"]): SessionUser {
+  return { id: u.id, employeeNo: u.employeeNo, name: u.name, email: u.email ?? "", roleCode, permissions: [] };
 }
 
-async function makeCustomer(code: string, name: string) {
-  const cust = await prisma.customer.create({
+async function makeUser(tag: string): Promise<SessionUser> {
+  const u = await prisma.user.create({
     data: {
-      code,
-      name,
+      employeeNo: `${TAG}-${tag}`,
+      name: `${TAG}-${tag}姓名`,
+      email: `${TAG}-${tag}@example.com`,
+      passwordHash: "not-valid",
+      isSystem: true,
+      role: { connect: { code: "SALES" } }
+    },
+    select: { id: true, employeeNo: true, name: true, email: true }
+  });
+  userIds.push(u.id);
+  return toActor(u, "SALES");
+}
+
+async function makeCustomer(code: string, ownerId: string, createdAt: Date) {
+  const c = await prisma.customer.create({
+    data: {
+      code: `${TAG}-${code}`,
+      name: `${TAG}-${code}客户`,
       customerType: "ENTERPRISE",
       province: "浙江省",
       city: "杭州市",
       contactPhone: "13800000000",
-      createdById: adminUser!.id,
-      updatedById: adminUser!.id,
-      ownerUserId: adminUser!.id
+      ownerUserId: ownerId,
+      createdById: ownerId,
+      updatedById: ownerId,
+      createdAt
     }
   });
-  customerIds.push(cust.id);
-  return cust;
+  customerIds.push(c.id);
+  return c;
 }
 
-const callSummary = (qs: string) => {
-  sessionHolder.actor = buildAdmin();
-  return getDashboardSummary(new Request(`http://localhost/api/dashboard/summary?${qs}`)).then((r) => r.json());
-};
+async function makeContract(opts: {
+  suffix: string;
+  customerId: string;
+  customerName: string;
+  ownerId: string;
+  amount: number;
+  signDate: Date;
+  startDate?: Date;
+  endDate?: Date;
+  status?: string;
+  isLegacy?: boolean;
+}) {
+  const amount = new Prisma.Decimal(opts.amount);
+  const c = await prisma.contract.create({
+    data: {
+      contractNo: `${TAG}-CTR-${opts.suffix}`,
+      customerId: opts.customerId,
+      customerName: opts.customerName,
+      title: `${TAG}-合同${opts.suffix}`,
+      serviceType: "OTHER",
+      signDate: opts.signDate,
+      startDate: opts.startDate ?? opts.signDate,
+      endDate: opts.endDate ?? new Date(opts.signDate.getTime() + 365 * 86_400_000),
+      totalAmount: amount,
+      taxRate: new Prisma.Decimal("0.06"),
+      taxAmount: amount.mul("0.06").div("1.06").toDecimalPlaces(2),
+      amountExcludingTax: amount.div("1.06").toDecimalPlaces(2),
+      paymentMethod: "LUMP_SUM",
+      installmentPlan: [],
+      status: opts.status ?? "ACTIVE",
+      isLegacyZeroAmount: opts.isLegacy ?? false,
+      ownerUserId: opts.ownerId,
+      signerId: opts.ownerId,
+      attachments: [],
+      createdById: opts.ownerId,
+      updatedById: opts.ownerId
+    }
+  });
+  contractIds.push(c.id);
+  return c;
+}
+
+async function makeInvoice(opts: {
+  suffix: string;
+  contractId: string;
+  customerId: string;
+  customerName: string;
+  amount: number;
+  status: string;
+  actualIssueDate: Date | null;
+  dueDate?: Date | null;
+}) {
+  const amount = new Prisma.Decimal(opts.amount);
+  const abs = amount.abs();
+  const taxAmount = abs.mul("0.06").div("1.06").toDecimalPlaces(2);
+  const inv = await prisma.invoice.create({
+    data: {
+      invoiceNo: `${TAG}-INV-${opts.suffix}`,
+      contractId: opts.contractId,
+      customerId: opts.customerId,
+      customerName: opts.customerName,
+      invoiceType: "VAT_SPECIAL",
+      amount,
+      taxRate: new Prisma.Decimal("0.06"),
+      taxAmount: amount.isNegative() ? taxAmount.negated() : taxAmount,
+      amountExcludingTax: amount.minus(amount.isNegative() ? taxAmount.negated() : taxAmount),
+      applyDate: opts.actualIssueDate ?? FIXED_NOW,
+      actualIssueDate: opts.actualIssueDate,
+      dueDate: opts.dueDate ?? null,
+      titleType: "COMPANY",
+      titleName: `${TAG}-抬头`,
+      status: opts.status,
+      applicantUserId: ownerA.id,
+      attachments: [],
+      createdById: ownerA.id,
+      updatedById: ownerA.id
+    }
+  });
+  invoiceIds.push(inv.id);
+  return inv;
+}
+
+async function makePayment(opts: {
+  suffix: string;
+  contractId: string;
+  customerId: string;
+  amount: number;
+  status: string;
+  receivedAt: Date;
+  invoiceId?: string | null;
+}) {
+  const p = await prisma.payment.create({
+    data: {
+      paymentNo: `${TAG}-PAY-${opts.suffix}`,
+      customerId: opts.customerId,
+      contractId: opts.contractId,
+      invoiceId: opts.invoiceId ?? null,
+      amount: new Prisma.Decimal(opts.amount),
+      receivedAt: opts.receivedAt,
+      method: "BANK_TRANSFER",
+      status: opts.status,
+      recorderUserId: ownerA.id,
+      createdById: ownerA.id,
+      updatedById: ownerA.id
+    }
+  });
+  paymentIds.push(p.id);
+  return p;
+}
 
 beforeAll(async () => {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    dbReachable = true;
-  } catch {
-    dbReachable = false;
-    return;
+  const rows = await prisma.$queryRaw<Array<{ db: string }>>`SELECT current_database() AS db`;
+  if (rows[0]?.db !== expectedDbName) {
+    throw new Error(`拒绝在非隔离库运行测试：实际 ${rows[0]?.db} != ${expectedDbName}`);
   }
-  const adminRow = await prisma.user.findFirst({
-    where: { role: { code: "ADMIN" }, deletedAt: null },
-    select: { id: true, employeeNo: true, name: true, email: true }
-  });
-  if (!adminRow) return;
-  adminUser = { id: adminRow.id, employeeNo: adminRow.employeeNo, name: adminRow.name, email: adminRow.email, roleCode: "ADMIN", permissions: [] };
 
-  const custMonth = await makeCustomer(`${TAG}-CUST-M`, `${TAG}-本月客户`);
-  await makeContract("month", custMonth.id, custMonth.name, 99_999_000, new Date());
-  const custLastYear = await makeCustomer(`${TAG}-CUST-L`, `${TAG}-去年客户`);
-  await makeContract("last-year", custLastYear.id, custLastYear.name, 88_888_000, new Date(Date.now() - 400 * 86400_000));
+  ownerA = await makeUser("A");
+  ownerB = await makeUser("B");
+  const custA = await makeCustomer("CA", ownerA.id, mMid);
+  const custA2 = await makeCustomer("CA2", ownerA.id, prevMid);
+  const custB = await makeCustomer("CB", ownerB.id, mMid);
 
-  // 一张待财务审核发票(PENDING_FINANCE, actualIssueDate=null)
-  const inv = await createInvoice(buildAdmin(), {
-    contractId: (await prisma.contract.findFirst({ where: { contractNo: `${TAG}-CTR-month` } }))!.id,
-    invoiceNo: `${TAG}-INV-1`,
-    invoiceType: "VAT_SPECIAL",
-    amount: 1000,
-    taxRate: 0.06,
-    applyDate: new Date().toISOString(),
-    titleType: "COMPANY",
-    titleName: `${TAG}-抬头`,
-    taxNo: "91110000123456789X",
-    attachments: []
-  });
-  if (inv) {
-    await invoiceAction(buildAdmin(), inv.id, { action: "submit" });
-    invoiceIds.push(inv.id);
-  }
+  const m1 = await makeContract({ suffix: "M1", customerId: custA.id, customerName: custA.name, ownerId: ownerA.id, amount: 100000, signDate: mMid });
+  const m2 = await makeContract({ suffix: "M2", customerId: custA2.id, customerName: custA2.name, ownerId: ownerA.id, amount: 50000, signDate: mMid, status: "CLOSED" });
+  await makeContract({ suffix: "DRAFT", customerId: custA.id, customerName: custA.name, ownerId: ownerA.id, amount: 999999, signDate: mMid, status: "DRAFT" });
+  await makeContract({ suffix: "LEGACY", customerId: custA.id, customerName: custA.name, ownerId: ownerA.id, amount: 0.01, signDate: mMid, isLegacy: true });
+  const prevC = await makeContract({ suffix: "PREV", customerId: custA.id, customerName: custA.name, ownerId: ownerA.id, amount: 40000, signDate: prevMid });
+
+  // ownerB 的区间大额合同与回款用于验证 SALES 行级隔离
+  const b1 = await makeContract({ suffix: "B1", customerId: custB.id, customerName: custB.name, ownerId: ownerB.id, amount: 777777, signDate: mMid });
+  await makeInvoice({ suffix: "B-INV", contractId: b1.id, customerId: custB.id, customerName: custB.name, amount: 66666, status: "ISSUED", actualIssueDate: mMid, dueDate: new Date(FIXED_NOW.getTime() - 5 * 86_400_000) });
+
+  const i1 = await makeInvoice({ suffix: "I1", contractId: m1.id, customerId: custA.id, customerName: custA.name, amount: 30000, status: "ISSUED", actualIssueDate: mMid, dueDate: new Date(FIXED_NOW.getTime() - 10 * 86_400_000) });
+  await makeInvoice({ suffix: "I2", contractId: m1.id, customerId: custA.id, customerName: custA.name, amount: 25000, status: "ISSUED", actualIssueDate: mMid, dueDate: new Date(FIXED_NOW.getTime() + 20 * 86_400_000) });
+  await makeInvoice({ suffix: "IRF", contractId: m1.id, customerId: custA.id, customerName: custA.name, amount: 10000, status: "RED_FLUSHED", actualIssueDate: mMid });
+  await makeInvoice({ suffix: "INEG", contractId: m1.id, customerId: custA.id, customerName: custA.name, amount: -10000, status: "ISSUED", actualIssueDate: mMid });
+  await makeInvoice({ suffix: "IPREVINV", contractId: prevC.id, customerId: custA.id, customerName: custA.name, amount: 15000, status: "ISSUED", actualIssueDate: prevMid, dueDate: new Date(FIXED_NOW.getTime() + 30 * 86_400_000) });
+  await makeInvoice({ suffix: "IPEND1", contractId: m1.id, customerId: custA.id, customerName: custA.name, amount: 4444, status: "PENDING_FINANCE", actualIssueDate: null });
+  await makeInvoice({ suffix: "IPEND2", contractId: m2.id, customerId: custA2.id, customerName: custA2.name, amount: 5556, status: "PENDING_FINANCE", actualIssueDate: null });
+
+  await makePayment({ suffix: "P1", contractId: m1.id, customerId: custA.id, amount: 12000, status: "CONFIRMED", receivedAt: mMid, invoiceId: i1.id });
+  await makePayment({ suffix: "P2", contractId: m1.id, customerId: custA.id, amount: 20000, status: "RECONCILED", receivedAt: mMid, invoiceId: null });
+  await makePayment({ suffix: "PPLAN", contractId: m1.id, customerId: custA.id, amount: 8000, status: "PLANNED", receivedAt: mMid });
+  await makePayment({ suffix: "PPREV", contractId: prevC.id, customerId: custA.id, amount: 10000, status: "CONFIRMED", receivedAt: prevMid });
+  await makePayment({ suffix: "PC2", contractId: m2.id, customerId: custA2.id, amount: 45000, status: "CONFIRMED", receivedAt: mMid });
+});
+
+afterEach(() => {
+  _resetRuntimePermissionsForTests();
+  sessionHolder.actor = null;
 });
 
 afterAll(async () => {
-  if (!dbReachable) return;
+  _resetRuntimePermissionsForTests();
+  if (paymentIds.length > 0) await prisma.payment.deleteMany({ where: { id: { in: paymentIds } } });
   if (invoiceIds.length > 0) {
-    await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
+    await prisma.invoiceDataQualityIssue.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
     await prisma.invoice.deleteMany({ where: { id: { in: invoiceIds } } });
   }
-  if (contractNos.length > 0) {
-    const ctrIds = (await prisma.contract.findMany({ where: { contractNo: { in: contractNos } }, select: { id: true } })).map((c) => c.id);
-    if (ctrIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { contractId: { in: ctrIds } } });
-    }
-    await prisma.contract.deleteMany({ where: { contractNo: { in: contractNos } } });
-  }
-  if (customerIds.length > 0) {
-    await prisma.customer.deleteMany({ where: { id: { in: customerIds } } });
-  }
+  if (contractIds.length > 0) await prisma.contract.deleteMany({ where: { id: { in: contractIds } } });
+  if (customerIds.length > 0) await prisma.customer.deleteMany({ where: { id: { in: customerIds } } });
+  if (userIds.length > 0) await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   await prisma.$disconnect();
 });
 
-const itDb = (name: string, fn: () => Promise<void>) =>
-  it(name, async (ctx) => {
-    if (!dbReachable || !adminUser) return ctx.skip();
-    await fn();
+describe("Dashboard 区间流量与时点存量精确口径", () => {
+  it("SALES 本人范围内流量/红冲净额/真实未收应收/累计履约全部精确且互不混算", async () => {
+    const s = await getDashboardSummary(ownerA, { range: "month" }, FIXED_NOW);
+    expect(s.meta.scope).toBe("PERSONAL");
+    expect(s.meta.rowRestricted).toBe(true);
+
+    expect(s.flow.contract).toMatchObject({
+      amount: 150000, count: 2, previousAmount: 40000, previousCount: 1, growthRate: 275
+    });
+    // 新签 15 万（草稿 999999、legacy 0.01、ownerB 777777 均排除）；上期 4 万 -> +275%
+    expect(s.flow.invoice).toMatchObject({ amount: 55000, count: 4, negativeCount: 1 });
+    expect(s.flow.payment).toMatchObject({ amount: 77000, count: 3, previousAmount: 10000, previousCount: 1, growthRate: 670 });
+
+    // 真实未收 = 逾期 I1 剩余(30000-12000=18000) + 未到期 I2(25000) + 未到期上月票(15000) = 58000
+    // 旧错误公式「区间开票 − 区间回款」会得到 55000 - 77000 截断为 0，严重失真
+    expect(s.receivables).toMatchObject({
+      overdueAmount: 18000,
+      overdueInvoiceCount: 1,
+      notDueAmount: 40000,
+      notDueInvoiceCount: 2,
+      totalOpenAmount: 58000,
+      totalOpenCount: 3,
+      over90Amount: 0,
+      overdueRatio: 31.03
+    });
+    expect(s.receivables.buckets).toEqual({ "0-30": 18000, "31-60": 0, "61-90": 0, "90+": 0 });
+
+    // 生效中履约只含 M1(10万) + PREV(4万)=14万；累计开票净额含上月 1.5 万=7万；累计回款含上月 1 万=4.2 万（CLOSED 的 M2 回款不计入生效合同池）
+    expect(s.fulfillment).toEqual({
+      activeContractCount: 2,
+      activeContractAmount: 140000,
+      invoicedAmount: 70000,
+      paidAmount: 42000,
+      invoiceProgress: 50,
+      paymentProgress: 30
+    });
+    expect(s.customers).toEqual({ total: 2, newInRange: 1 });
+
+    const pending = s.actions.find((a) => a.key === "invoice-pending-review")!;
+    expect(pending).toMatchObject({ title: "待财务审核", count: 2, amount: 10000, unit: "张" });
+    expect(JSON.stringify(s.actions)).not.toContain("待开票");
+
+    // Top 客户：新签榜 CA(10万) > CA2(5万)，回款榜 CA2(4.5万) > CA(3.2万)，两榜顺序不同且各自为真 Top
+    expect(s.topCustomers.byContract.slice(0, 2).map((c) => [c.code, c.contractAmount])).toEqual([
+      [`${TAG}-CA`, 100000],
+      [`${TAG}-CA2`, 50000]
+    ]);
+    expect(s.topCustomers.byPayment.slice(0, 2).map((c) => [c.code, c.paymentAmount])).toEqual([
+      [`${TAG}-CA2`, 45000],
+      [`${TAG}-CA`, 32000]
+    ]);
+
+    const sumTrend = (pick: "contractAmount" | "invoiceAmount" | "paymentAmount") =>
+      Math.round(s.trend.reduce((sum, t) => sum + t[pick], 0) * 100) / 100;
+    expect(s.trendGranularity).toBe("day");
+    expect(sumTrend("contractAmount")).toBe(s.flow.contract.amount);
+    expect(sumTrend("invoiceAmount")).toBe(s.flow.invoice.amount);
+    expect(sumTrend("paymentAmount")).toBe(s.flow.payment.amount);
   });
 
-describe("dashboard/summary 区间过滤", () => {
-  itDb("range=month: Top 5 只含当月签订合同的客户,不含去年客户", async () => {
-    const j = await callSummary("range=month");
-    expect(j.code).toBe(0);
-    const names = j.data.topCustomers.map((c: { name: string }) => c.name);
-    expect(names).toContain(`${TAG}-本月客户`);
-    expect(names).not.toContain(`${TAG}-去年客户`);
-  });
+  it("季度/年度区间放大时流量同步放大，ADMIN 汇总包含 ownerB", async () => {
+    const q = await getDashboardSummary(ownerA, { range: "quarter" }, FIXED_NOW);
+    expect(q.flow.contract.amount).toBe(190000); // 150000 本月 + 40000 上月（同季 Q4）
+    expect(q.trendGranularity).toBe("week");
+    const y = await getDashboardSummary(ownerA, { range: "year" }, FIXED_NOW);
+    expect(y.trendGranularity).toBe("month");
+    expect(y.flow.contract.amount).toBeGreaterThanOrEqual(q.flow.contract.amount);
 
-  itDb("range 预设优先于同时传入的 from/to", async () => {
-    const from = new Date(Date.now() - 401 * 86400_000).toISOString();
-    const to = new Date().toISOString();
-    const j = await callSummary(`range=month&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
-    expect(j.code).toBe(0);
-    const names = j.data.topCustomers.map((c: { name: string }) => c.name);
-    expect(names).toContain(`${TAG}-本月客户`);
-    expect(names).not.toContain(`${TAG}-去年客户`);
-  });
-
-  itDb("from/to 全期: Top 5 同时含本月与去年客户(对照组)", async () => {
-    const from = new Date(Date.now() - 401 * 86400_000).toISOString();
-    const to = new Date().toISOString();
-    const j = await callSummary(`from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
-    expect(j.code).toBe(0);
-    const names = j.data.topCustomers.map((c: { name: string }) => c.name);
-    expect(names).toContain(`${TAG}-本月客户`);
-    expect(names).toContain(`${TAG}-去年客户`);
+    const adminUser = await prisma.user.findFirst({ where: { role: { code: "ADMIN" }, deletedAt: null, status: "ACTIVE" } });
+    expect(adminUser).not.toBeNull();
+    const admin: SessionUser = {
+      id: adminUser!.id,
+      employeeNo: adminUser!.employeeNo,
+      name: adminUser!.name,
+      email: adminUser!.email,
+      roleCode: "ADMIN",
+      permissions: []
+    };
+    const company = await getDashboardSummary(admin, { range: "month" }, FIXED_NOW);
+    expect(company.meta.scope).toBe("COMPANY");
+    expect(company.flow.contract.amount).toBeGreaterThanOrEqual(150000 + 777777);
   });
 });
 
-describe("dashboard/summary 响应契约", () => {
-  itDb("非法 from 日期返回 400 VALIDATION_FAILED", async () => {
-    sessionHolder.actor = buildAdmin();
-    const response = await getDashboardSummary(new Request("http://localhost/api/dashboard/summary?from=not-a-date"));
-    const j = await response.json();
-    expect(response.status).toBe(400);
-    expect(j.errorCode).toBe(ERROR_CODES.VALIDATION_FAILED);
+describe("summary 路由校验与权限", () => {
+  it("自定义 from/to 与预设优先级正确，非法日期/区间返回 400", async () => {
+    sessionHolder.actor = ownerA;
+    const from = "2026-10-05T00:00:00.000Z";
+    const to = "2026-10-20T23:59:59.999Z";
+    const customRes = await getSummaryRoute(new Request(`http://localhost/api/dashboard/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`));
+    expect(customRes.status).toBe(200);
+    const customBody = await customRes.json();
+    expect(customBody.data.period.preset).toBe("custom");
+    expect(customBody.data.period.from).toBe(from);
+    expect(customBody.data.period.to).toBe(to);
+
+    const bothRes = await getSummaryRoute(new Request(`http://localhost/api/dashboard/summary?range=month&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`));
+    expect(bothRes.status).toBe(200);
+    expect((await bothRes.json()).data.period.key).toBe("preset:month");
+
+    const badStr = await getSummaryRoute(new Request("http://localhost/api/dashboard/summary?from=not-a-date"));
+    expect(badStr.status).toBe(400);
+    expect((await badStr.json()).errorCode).toBe(ERROR_CODES.VALIDATION_FAILED);
+
+    const reversed = await getSummaryRoute(new Request(`http://localhost/api/dashboard/summary?from=${encodeURIComponent(to)}&to=${encodeURIComponent(from)}`));
+    expect(reversed.status).toBe(400);
+    expect((await reversed.json()).errorCode).toBe(ERROR_CODES.VALIDATION_FAILED);
+
+    sessionHolder.actor = null;
+    const anon = await getSummaryRoute(new Request("http://localhost/api/dashboard/summary"));
+    expect(anon.status).toBe(401);
   });
 
-  itDb("range 使用 ISO string, agingBuckets 只有四个桶且不返回 distribution", async () => {
-    const j = await callSummary("range=month");
-    expect(j.code).toBe(0);
-    expect(j.data.overview.range).toEqual({ from: expect.any(String), to: expect.any(String) });
-    expect(Number.isNaN(Date.parse(j.data.overview.range.from))).toBe(false);
-    expect(Number.isNaN(Date.parse(j.data.overview.range.to))).toBe(false);
-    expect(Object.keys(j.data.agingBuckets)).toEqual(["0-30", "31-60", "61-90", "90+"]);
-    expect(j.data).not.toHaveProperty("distribution");
-  });
-});
+  it("角色被移除 STATISTICS.READ 时 summary 返回 403，移除 INVOICE.READ 时 invoice 钻取返回 403", async () => {
+    const limited = ROLE_PERMISSIONS.SALES.filter((p) => p.resource !== "STATISTICS");
+    setRuntimePermissions("SALES", limited);
+    sessionHolder.actor = ownerA;
+    const noStat = await getSummaryRoute(new Request("http://localhost/api/dashboard/summary?range=month"));
+    expect(noStat.status).toBe(403);
 
-describe("dashboard/summary 待审计数", () => {
-  itDb("invoices.pending 独立计数 PENDING_FINANCE,不受 actualIssueDate 区间过滤影响", async () => {
-    const j = await callSummary("range=month");
-    expect(j.code).toBe(0);
-    // 至少含本测试造的 1 张待审发票(其它并行用例可能还造了更多)
-    expect(j.data.invoices.pending).toBeGreaterThanOrEqual(1);
-    // byStatus 是区间内已开票口径,不含 PENDING_FINANCE
-    expect(j.data.invoices.byStatus.every((s: { status: string }) => s.status !== "PENDING_FINANCE")).toBe(true);
+    _resetRuntimePermissionsForTests();
+    setRuntimePermissions("SALES", ROLE_PERMISSIONS.SALES.filter((p) => p.resource !== "INVOICE"));
+    const { GET: getDrilldownRoute } = await import("@/app/api/dashboard/drilldown/route");
+    const noInvoice = await getDrilldownRoute(new Request("http://localhost/api/dashboard/drilldown?type=receivable"));
+    expect(noInvoice.status).toBe(403);
   });
 });

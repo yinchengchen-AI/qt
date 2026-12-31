@@ -50,7 +50,7 @@ test.describe.serial("场景 15: 账龄重设计 E2E", () => {
     }
     await expect(bucketFilter).toBeVisible();
     // KPI 卡片
-    await expect(page.getByText("应收总额")).toBeVisible();
+    await expect(page.getByText("逾期应收", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("90+ 余额")).toBeVisible();
     // ProCard 至少 1 个 (柱图 / 趋势 / Tab 内容)
     await expect(page.locator(".ant-pro-card").first()).toBeVisible();

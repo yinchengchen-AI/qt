@@ -13,8 +13,16 @@ import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
   AGING_BUCKET_KEYS,
   type AgingBucketKey,
-  type AgingBuckets
+  type AgingBuckets,
+  type ReceivablePosition
 } from "@/lib/types/aging";
+import {
+  bucketOfOverdueDays,
+  classifyDueReceivable,
+  daysBetweenUtcCalendar,
+  summarizeReceivableClasses,
+  type DueReceivableClass
+} from "./receivable-position";
 
 /**
  * 构造 Prisma DateTimeFilter。fieldName 仅用于在调用处自注释作用字段,
@@ -29,9 +37,7 @@ function dateWhere(range: DateRange, _fieldName: "actualIssueDate" | "receivedAt
 
 /** 按 UTC 日历日计算两个 Date 之间的整数天数,避免 86400_000 ms 法在 DST/时区边界差一天 */
 function daysBetween(later: Date, earlier: Date): number {
-  const a = Date.UTC(later.getUTCFullYear(), later.getUTCMonth(), later.getUTCDate());
-  const b = Date.UTC(earlier.getUTCFullYear(), earlier.getUTCMonth(), earlier.getUTCDate());
-  return Math.floor((a - b) / 86_400_000);
+  return daysBetweenUtcCalendar(later, earlier);
 }
 
 // 1. 总览：合同额 / 已开票额 / 已回款额 / 未回款额
@@ -182,6 +188,8 @@ export type AgingQuery = {
   // 报表中心:按发票开具/到期日期范围过滤
   from?: Date;
   to?: Date;
+  /** 统计时点，默认当前时间；用于保证卡片区间的 asOf 与账龄/回款核销时点一致 */
+  asOf?: Date;
 };
 
 export type AgingRow = {
@@ -235,6 +243,8 @@ export type AgingResult = {
   total: number;
   rows: AgingRow[];
   summary: AgingSummary;
+  /** 时点未收发票余额三类互斥拆分（固定按到期基准，不受分页/桶筛选/最小金额过滤影响） */
+  position: ReceivablePosition;
   byCustomer: AgingDimensionRow[];
   byOwner: AgingDimensionRow[];
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
@@ -243,13 +253,28 @@ export type AgingResult = {
 };
 
 function bucketOf(days: number): AgingBucketKey {
-  // 与现状保持一致:负数(数据错录)归 90+ 段,被视为最高风险
-  if (days < 0) return "90+";
-  if (days <= 30) return "0-30";
-  if (days <= 60) return "31-60";
-  if (days <= 90) return "61-90";
-  return "90+";
+  // 所有调用方均已排除基准日晚于 asOf 的记录（days >= 0）
+  return bucketOfOverdueDays(days);
 }
+
+/** 时点应收明细条目：cls.kind !== "skip"（已纳入 position 统计的发票），供 Dashboard 同源下钻使用。 */
+export type ReceivablePositionEntry = {
+  invoiceId: string;
+  invoiceNo: string;
+  customerId: string;
+  customerName: string;
+  contractId: string;
+  contractNo: string | null;
+  ownerUserId: string;
+  ownerName: string;
+  status: string;
+  actualIssueDate: Date | null;
+  dueDate: Date | null;
+  invoiceAmount: number;
+  paidAmount: number;
+  remaining: number;
+  cls: DueReceivableClass;
+};
 
 function summarizeAgingBuckets(rows: AgingRow[]): AgingBuckets {
   const buckets = Object.fromEntries(AGING_BUCKET_KEYS.map((key) => [key, 0])) as AgingBuckets;
@@ -260,10 +285,15 @@ function summarizeAgingBuckets(rows: AgingRow[]): AgingBuckets {
 async function getAgingBaseRows(
   user: SessionUser,
   query: AgingQuery
-): Promise<{ rows: AgingRow[]; dataQualityExcluded: DataQualityExcluded }> {
+): Promise<{
+  rows: AgingRow[];
+  dataQualityExcluded: DataQualityExcluded;
+  position: ReceivablePosition;
+  positionEntries: ReceivablePositionEntry[];
+}> {
   requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
   const basis = query.basis ?? "due";
-  const now = new Date();
+  const now = query.asOf ?? new Date();
   const baseWhere: Prisma.InvoiceWhereInput = {
     deletedAt: null,
     status: "ISSUED",
@@ -301,7 +331,7 @@ async function getAgingBaseRows(
       customerName: true,
       contractId: true,
       status: true,
-      contract: { select: { ownerUserId: true, owner: { select: { name: true } } } }
+      contract: { select: { contractNo: true, ownerUserId: true, owner: { select: { name: true } } } }
     }
   });
   const dqMap = await getOpenAgingExcludedIssues(invoices.map((i) => i.id));
@@ -310,7 +340,8 @@ async function getAgingBaseRows(
     where: {
       invoiceId: { in: invoices.map((i) => i.id) },
       status: { in: ["CONFIRMED", "RECONCILED"] },
-      deletedAt: null
+      deletedAt: null,
+      receivedAt: { lte: now }
     },
     _sum: { amount: true }
   });
@@ -318,6 +349,7 @@ async function getAgingBaseRows(
   for (const p of paid) paidMap.set(p.invoiceId!, Number(p._sum.amount ?? 0));
 
   const rows: AgingRow[] = [];
+  const positionEntries: ReceivablePositionEntry[] = [];
   const dataQualityExcluded: DataQualityExcluded = {
     amount: 0,
     invoiceCount: 0,
@@ -326,17 +358,49 @@ async function getAgingBaseRows(
   const dqInvoiceCountByCode = new Map<string, number>();
   const dqAmountByCode = new Map<string, number>();
   for (const inv of invoices) {
+    const paidAmount = paidMap.get(inv.id) ?? 0;
+    const isDqExcluded = Boolean(dqMap.get(inv.id)?.length);
+    const dueCls = classifyDueReceivable(
+      {
+        amount: inv.amount,
+        paidAmount,
+        actualIssueDate: inv.actualIssueDate,
+        dueDate: inv.dueDate,
+        isDqExcluded
+      },
+      now
+    );
+    if (dueCls.kind !== "skip") {
+      positionEntries.push({
+        invoiceId: inv.id,
+        invoiceNo: inv.invoiceNo,
+        customerId: inv.customerId,
+        customerName: inv.customerName,
+        contractId: inv.contractId,
+        contractNo: inv.contract?.contractNo ?? null,
+        ownerUserId: inv.contract?.ownerUserId ?? "",
+        ownerName: inv.contract?.owner?.name ?? "-",
+        status: inv.status,
+        actualIssueDate: inv.actualIssueDate,
+        dueDate: inv.dueDate,
+        invoiceAmount: round2(inv.amount),
+        paidAmount: round2(paidAmount),
+        remaining: dueCls.remaining,
+        cls: dueCls
+      });
+    }
     const basisDate = basis === "issue" ? inv.actualIssueDate : inv.dueDate ?? inv.actualIssueDate;
     if (!basisDate) continue;
+    // 与年度/快照口径一致：基准日晚于 asOf（未到期）不算逾期，更不得因负天数掉进 90+
+    if (now.getTime() < basisDate.getTime()) continue;
     const days = daysBetween(now, new Date(basisDate));
-    const remain = new Prisma.Decimal(inv.amount).minus(paidMap.get(inv.id) ?? 0);
+    const remain = new Prisma.Decimal(inv.amount).minus(paidAmount);
     if (remain.lessThanOrEqualTo(0.01)) continue;
-    const dqCodes = dqMap.get(inv.id);
-    if (dqCodes && dqCodes.length > 0) {
+    if (isDqExcluded) {
       const amount = round2(remain);
       dataQualityExcluded.amount = round2(dataQualityExcluded.amount + amount);
       dataQualityExcluded.invoiceCount += 1;
-      for (const code of dqCodes) {
+      for (const code of dqMap.get(inv.id)!) {
         dqAmountByCode.set(code, round2((dqAmountByCode.get(code) ?? 0) + amount));
         dqInvoiceCountByCode.set(code, (dqInvoiceCountByCode.get(code) ?? 0) + 1);
       }
@@ -364,7 +428,21 @@ async function getAgingBaseRows(
       { amount, invoiceCount: dqInvoiceCountByCode.get(code) ?? 0 }
     ])
   );
-  return { rows, dataQualityExcluded };
+  return {
+    rows,
+    dataQualityExcluded,
+    position: summarizeReceivableClasses(positionEntries.map((entry) => entry.cls)),
+    positionEntries
+  };
+}
+
+/** 供 Dashboard 汇总与同源于钻取复用的时点应收明细与 position（单次基础查询）。 */
+export async function getReceivablePositionDetail(
+  user: SessionUser,
+  asOf: Date = new Date()
+): Promise<{ position: ReceivablePosition; entries: ReceivablePositionEntry[] }> {
+  const { position, positionEntries } = await getAgingBaseRows(user, { basis: "due", asOf });
+  return { position, entries: positionEntries };
 }
 
 export async function getInvoiceAgingBuckets(user: SessionUser): Promise<AgingBuckets> {
@@ -379,7 +457,7 @@ export async function getInvoiceAging(
   const page = Math.max(1, query.page ?? 1);
   const pageSize = Math.min(200, Math.max(1, query.pageSize ?? 100));
   const sort = query.sort ?? "daysOverdue:desc";
-  const { rows: baseRows, dataQualityExcluded } = await getAgingBaseRows(user, query);
+  const { rows: baseRows, dataQualityExcluded, position } = await getAgingBaseRows(user, query);
 
   const contractIds = [...new Set(baseRows.map((row) => row.contractId))];
   const contracts = contractIds.length > 0
@@ -434,6 +512,7 @@ export async function getInvoiceAging(
     buckets,
     total, // 老字段:全量超期数
     rows: pageRows, // 老字段:当前页(分页后)
+    position,
     summary: {
       totalReceivable,
       over90Amount,
@@ -501,7 +580,8 @@ function aggregateByDimension(
 async function getAgingByDimensionGrouped(
   user: SessionUser,
   basis: "issue" | "due",
-  dim: "customer" | "owner"
+  dim: "customer" | "owner",
+  asOf: Date = new Date()
 ): Promise<AgingDimensionRow[]> {
   // 1) 拉所有 ISSUED 发票的基础数据 (amount, basis date, customerId/ownerUserId, customerName/ownerName)
   const baseWhere: Prisma.InvoiceWhereInput = {
@@ -529,21 +609,23 @@ async function getAgingByDimensionGrouped(
     where: {
       invoiceId: { in: invoices.map((i) => i.id) },
       status: { in: ["CONFIRMED", "RECONCILED"] },
-      deletedAt: null
+      deletedAt: null,
+      receivedAt: { lte: asOf }
     },
     _sum: { amount: true }
   });
   const paidMap = new Map<string, number>();
   for (const p of paid) paidMap.set(p.invoiceId!, Number(p._sum.amount ?? 0));
   // 3) 在内存里算 days/remaining/bucket, 然后按 dim key 聚合
-  const now = new Date();
+  const now = asOf;
   const agg = new Map<string, AgingDimensionRow>();
   for (const inv of invoices) {
-    if (dqMap.get(inv.id)?.length) continue;
     const basisDate = basis === "issue" ? inv.actualIssueDate : inv.dueDate ?? inv.actualIssueDate;
     if (!basisDate) continue;
     const remain = new Prisma.Decimal(inv.amount).minus(paidMap.get(inv.id) ?? 0);
     if (remain.lessThanOrEqualTo(0.01)) continue;
+    if (now.getTime() < basisDate.getTime()) continue;
+    if (dqMap.get(inv.id)?.length) continue;
     const days = daysBetween(now, new Date(basisDate));
     const bucket = bucketOf(days);
     const key = dim === "customer" ? inv.customerId : (inv.contract?.ownerUserId ?? "");
@@ -582,11 +664,11 @@ async function getAgingByDimensionGrouped(
 
 export async function getAgingByCustomer(
   user: SessionUser,
-  query: { basis?: "issue" | "due"; limit?: number; minAmount?: number } = {}
+  query: { basis?: "issue" | "due"; limit?: number; minAmount?: number; asOf?: Date } = {}
 ) {
   requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
   const basis = query.basis ?? "due";
-  let list = await getAgingByDimensionGrouped(user, basis, "customer");
+  let list = await getAgingByDimensionGrouped(user, basis, "customer", query.asOf);
   if (typeof query.minAmount === "number" && query.minAmount > 0) {
     list = list.filter((x) => x.totalReceivable >= query.minAmount!);
   }
@@ -595,11 +677,11 @@ export async function getAgingByCustomer(
 
 export async function getAgingByOwner(
   user: SessionUser,
-  query: { basis?: "issue" | "due"; limit?: number } = {}
+  query: { basis?: "issue" | "due"; limit?: number; asOf?: Date } = {}
 ) {
   requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
   const basis = query.basis ?? "due";
-  const list = await getAgingByDimensionGrouped(user, basis, "owner");
+  const list = await getAgingByDimensionGrouped(user, basis, "owner", query.asOf);
   return list.slice(0, query.limit ?? 20);
 }
 

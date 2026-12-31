@@ -54,13 +54,13 @@ export function AgingSummary({ buckets, summary, basisUsed, invoiceCount, column
       value: formatCurrency(summary.totalReceivable),
       description: `${invoiceCount} 张发票 / ${summary.customerCount} 个客户`,
       tooltip: basisUsed === "due"
-        ? <>基准日 = 到期日(<code>dueDate</code>);缺到期日时 fallback 到开票日(<code>actualIssueDate</code>)。<br/>应收 = 发票金额 − 已回款(&gt;0.01 元才计入),超期 = 今天 − 基准日。<br/>按到期日更能反映合同违约风险。</>
-        : <>基准日 = 开票日(<code>actualIssueDate</code>)。<br/>应收 = 发票金额 − 已回款(&gt;0.01 元才计入),超期 = 今天 − 基准日。<br/>按开票日更能反映发票账龄流转速度。</>
+        ? <>基准日 = 到期日(<code>dueDate</code>);缺到期日时 fallback 到开票日(<code>actualIssueDate</code>)。<br/>仅统计基准日 ≤ 当前时刻的已到期未收余额(单票 &gt;0.01 元),未到期与数据质量隔离部分单列,不计入逾期四桶。</>
+        : <>基准日 = 开票日(<code>actualIssueDate</code>)。<br/>仅统计基准日 ≤ 当前时刻的未收余额(单票 &gt;0.01 元),未来日期与数据质量隔离部分不计入四桶。</>
     },
     {
       label: t("aging.kpi.over90"),
       value: formatCurrency(summary.over90Amount),
-      description: `占比 ${summary.over90Ratio.toFixed(1)}%`,
+      description: `占逾期应收 ${summary.over90Ratio.toFixed(1)}%`,
       delta: { value: summary.over90Amount > 0 ? "高风险" : "—", direction: summary.over90Amount > 0 ? "down" : "up" }
     },
     {

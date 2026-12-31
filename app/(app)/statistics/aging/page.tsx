@@ -21,6 +21,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { HintBox } from "@/components/ui/callout";
 import { StatusTag } from "@/components/ui/status-tag";
 import { formatCurrency, formatDate } from "@/lib/shared/format";
+import type { ReceivablePosition } from "@/lib/types/aging";
 import { downloadExcel } from "@/lib/client/excel-client";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { useT } from "@/lib/shared/i18n";
@@ -73,6 +74,7 @@ type AgingResult = {
   buckets: Record<Bucket, number>;
   total: number;
   rows: AgingRow[];
+  position?: ReceivablePosition;
   summary: {
     totalReceivable: number;
     over90Amount: number;
@@ -322,6 +324,11 @@ export default function AgingPage() {
               columns={isMobile ? 2 : 5}
             />
           ) : null}
+          {agingData?.basisUsed === "due" && agingData.position && agingData.position.notDueAmount > 0 ? (
+            <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 12 }}>
+              另有未到期已开票未收 {formatCurrency(agingData.position.notDueAmount)}（{agingData.position.notDueInvoiceCount} 张），不计入上方逾期四桶。
+            </Typography.Paragraph>
+          ) : null}
 
           {/* 趋势 + 4 桶柱图 同行 */}
           <div style={{ marginTop: 24 }}>
@@ -346,7 +353,7 @@ export default function AgingPage() {
                     }}
                   />
                 ) : (
-                  <EmptyState empty title="暂无超期发票" description="当前所选口径下没有需要关注的应收" height="default" />
+                  <EmptyState empty title="暂无逾期应收" description="当前所选口径下没有已到期的未收发票" height="default" />
                 )}
               </ProCard>
               <ProCard title="近 30 天账龄总额趋势" colSpan={isMobile ? 24 : 12}>

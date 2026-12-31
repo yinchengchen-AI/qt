@@ -40,6 +40,13 @@ test("工作台不自动请求, 点击后生成且切换区间清空旧结果", 
   await expect(page.getByRole("heading", { name: "业务总览" })).toBeVisible();
   expect(requests).toEqual([]);
 
+  // Dashboard 中经营解读默认收起，展开后才出现生成按钮（展开本身也不发起模型请求）
+  const aiCard = page.locator(".ant-pro-card").filter({ hasText: "经营解读" }).first();
+  await expect(aiCard.getByRole("button", { name: "生成经营解读" })).toBeHidden();
+  await aiCard.locator(".ant-pro-card-collapsible-icon").first().click();
+  await expect(aiCard.getByRole("button", { name: "生成经营解读" })).toBeVisible();
+  expect(requests).toEqual([]);
+
   await page.getByRole("button", { name: "生成经营解读" }).click();
   await expect(page.getByText("经营摘要", { exact: true })).toBeVisible();
   expect(new URL(requests[0]!).searchParams.get("range")).toBe("month");
@@ -48,7 +55,7 @@ test("工作台不自动请求, 点击后生成且切换区间清空旧结果", 
   await expect.poll(() => requests.length).toBe(2);
   expect(new URL(requests[1]!).searchParams.get("force")).toBe("1");
 
-  await page.getByText("季度", { exact: true }).click();
+  await page.getByText("本季", { exact: true }).click();
   await expect(page.getByText("经营摘要", { exact: true })).toHaveCount(0);
 });
 

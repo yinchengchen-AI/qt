@@ -14,9 +14,13 @@ type AiReportCardProps = {
   from?: string;
   to?: string;
   year?: number;
+  /** 可折叠模式（Dashboard 默认收起，点击生成时才请求）；默认 false 不影响统计总览页 */
+  collapsible?: boolean;
+  /** 可折叠模式下副标题展示当前数据区间 */
+  periodLabel?: string;
 };
 
-export function AiReportCard({ range, from, to, year }: AiReportCardProps) {
+export function AiReportCard({ range, from, to, year, collapsible = false, periodLabel }: AiReportCardProps) {
   const { message } = AntdApp.useApp();
   const [report, setReport] = useState<AnalysisReport | null>(null);
   const [loading, setLoading] = useState(false);
@@ -68,6 +72,9 @@ export function AiReportCard({ range, from, to, year }: AiReportCardProps) {
   return (
     <ProCard
       title="经营解读"
+      subTitle={periodLabel ? `基于：${periodLabel}` : collapsible ? "按需生成，不自动调用模型" : undefined}
+      collapsible={collapsible}
+      defaultCollapsed={collapsible}
       style={{ marginBottom: 24 }}
       extra={(
         <Button size="small" loading={loading} onClick={() => void load(Boolean(report))}>

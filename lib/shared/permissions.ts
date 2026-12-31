@@ -165,3 +165,12 @@ function resolvePermissions(role: RoleCode): Permission[] {
 export function hasPermission(role: RoleCode, resource: Resource, action: Action): boolean {
   return resolvePermissions(role).some((p) => p.resource === resource && p.actions.includes(action));
 }
+
+/** 按调用方持有的权限列表（如 Session.user.permissions）精确判断，供客户端与显式会话权限场景使用。 */
+export function hasPermissionInList(
+  permissions: readonly Permission[] | null | undefined,
+  resource: Resource,
+  action: Action
+): boolean {
+  return (permissions ?? []).some((p) => p.resource === resource && p.actions.includes(action));
+}

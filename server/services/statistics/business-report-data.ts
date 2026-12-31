@@ -1,5 +1,6 @@
 import type { DateRange } from "@/lib/shared/date-range";
 import type { SessionUser } from "@/lib/types/session";
+import type { ReceivablePosition } from "@/lib/types/aging";
 import type {
   AnnualOverview,
   AnnualSummaryData,
@@ -32,6 +33,8 @@ export type BusinessReportData = {
     over90Ratio: number;
     dataQualityExcludedAmount: number;
     dataQualityExcludedInvoiceCount: number;
+    /** 非年度时点应收的三类互斥拆分（固定到期基准）；年度历史快照不提供 */
+    position?: ReceivablePosition;
   };
   series?: Awaited<ReturnType<typeof getTimeSeries>>;
   annual?: AnnualAiPayload;
@@ -52,6 +55,7 @@ export async function collectBusinessReportData(
     overview,
     aging: {
       buckets: aging.buckets,
+      position: aging.position,
       totalReceivable: aging.summary.totalReceivable,
       over90Amount: aging.summary.over90Amount,
       over90Ratio: aging.summary.over90Ratio,
