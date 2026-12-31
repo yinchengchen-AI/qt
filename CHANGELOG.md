@@ -2,6 +2,42 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.30.4(2026-12-31)业务总览重构：区间流量与时点存量分离、同源钻取与账龄口径修正
+
+重建工作台「业务总览」（`/dashboard`），解决旧版「表达不生动」背后的深层口径误导：区间流量与时点存量混算（本地真实数据曾出现真实未收发票 `¥65,050` 而 KPI 副文案「未回款」仅 `2,050`、「开票率」按区间开票÷区间新签显示 `0.02%`）、同屏分组合计与 KPI 对不上（草稿/计划单混入状态合计；26 张 `PENDING_FINANCE` 因 `actualIssueDate` 为空进不了按开票日过滤的状态分布）、未到期发票因负天数被实时账龄归入 `90+`、静态镇街分布漏掉未填镇街客户导致与总数不一致、下钻到列表页既不预填状态也不保持统计行级范围。**DB schema / migrations、auth、storage 均无变化**（不新增迁移、不改 `prisma/schema.prisma`、不改写任何已提交迁移）。
+
+### 行为与契约说明（上线与外部脚本需知）
+
+- **Dashboard 内部页面 BFF DTO 重构（非对外公开 API）**：`GET /api/dashboard/summary` 保留路径与 `range=month|quarter|year`、`from`/`to`（ISO datetime）参数；预设优先于 `from/to`，无预设自定义区间 `from > to` 返回 **400 `VALIDATION_FAILED`**。响应改为 `{ meta, period, flow, customers, receivables, fulfillment, actions, trendGranularity, trend, topCustomers: { byContract, byPayment } }`：旧字段 `overview`、`agingBuckets`、`contracts`、`invoices`、`payments`、单数组 `topCustomers`、`townDistribution` 不再返回，仓库内调用与测试 fixture 已同步更新。所有 `*Rate`/`*Ratio`/`*Progress` 均为百分数数值，`growthRate` 在上期基数 ≤0 时为 `null`。
+- **新增同源明细钻取接口 `GET /api/dashboard/drilldown`**：支持 `contract-sign` / `invoice-issued` / `payment-received` / `active-contract` / `receivable`（`bucket` 支持 `all|overdue|not-due|dq` 与四个逾期桶）/ `invoice-pending-review` / `contract-overdue` / `contract-expiring` / `contract-uninvoiced`，`page`（默认 1）、`pageSize`（默认 10，1..50）。需 `STATISTICS:READ` + 目标资源 `READ`，返回分页前全量 `totalCount`/`totalAmount`（`amountLabel` 明确合同总额/开票净额/回款金额/未收余额/申请金额）与分页 `items`（`href` 直达单据详情）。卡片、行动项、四桶、履约的展示与钻取复用同一组 where 构造和纯分类函数，服务端保证抽屉合计等于卡片数字。非应收类型传 `bucket`、`page < 1`、`pageSize > 50` 均返回 400。
+- **共享实时账龄口径修正（影响 `/statistics/aging`、账龄导出与非年度 AI 解读）**：
+  - 实时 `getAgingBaseRows` 与 `getAgingByDimensionGrouped`（`getAgingByCustomer` / `getAgingByOwner`）补上与年度/快照一致的 **`基准日 > asOf`（未到期）跳过** 条件，未到期发票不再因负天数进入 `90+`；同时 `paidMap` 只累计 **`receivedAt <= asOf`** 的 `CONFIRMED/RECONCILED` 回款（未来到账日期不提前冲减当前应收）。既有 `daysBetween`（UTC 日历日差）与 `0..30 / 31..60 / 61..90 / >90` 桶边界不变，`AgingBucketKey` 仍为四桶。
+  - 新增纯函数模块 `server/services/statistics/receivable-position.ts` 与 `ReceivablePosition` 类型；`AgingQuery` 增加可选 `asOf`。`/api/statistics/invoice-aging` 响应与 `AgingResult` 增量返回 `position`（固定到期基准 `dueDate ?? actualIssueDate`，不受 `basis`、分页、`buckets` 多选、`minAmount` 影响），满足三类互斥完备恒等式 **`totalOpenAmount = overdueAmount + notDueAmount + dataQualityExcludedAmount`**（`totalOpenCount` 同理），不含未挂票预收款。原 `summary.dataQualityExcludedAmount` 保持只计已到期隔离行的语义，`position` 对全未收池记账（含未来到期且带 DQ 的票只落 `position` 的 DQ 组）。
+  - `/statistics/aging` 页 KPI「应收总额」更名 **「逾期应收」**（英文 `Overdue Receivable`），90+ 副文案注明「占逾期应收」，客户/负责人维度「总应收」列更名「逾期应收」；`basis=due` 且存在未到期时新增副行提示「另有未到期已开票未收 ¥X（N 张），不计入上方逾期四桶」。
+- **AI 经营解读事实口径**：非年度（工作台/统计总览）`buildBusinessFactMap` 不再向模型提供 `UNPAID_AMOUNT`（区间未回款金额）、`INVOICE_RATE`、`PAYMENT_RATE` 跨周期流量比值；`RECEIVABLE_TOTAL` 改为 `当前未收发票余额`（`position.totalOpenAmount`），新增 `OVERDUE_TOTAL` / `OVERDUE_RATIO` / `NOT_DUE_TOTAL`，四桶/90+/DQ 事实标签与 `position` 对齐；非年度 `generateLocalSummary` 同步改用真实未收与逾期数据。年度分支（`data.annual`）保持原事实键不变。事实目录参与 payload 缓存哈希，旧缓存自然不命中。`AiReportCard` 新增可选 `collapsible`（默认 `false`，统计总览页行为不变）与 `periodLabel`。
+- **权限与范围（OPS 文档纠偏）**：SALES/EXPERT 在 Dashboard 保持 `PERSONAL`（`ownerEq`/`ownerViaContract`）行级范围，其余角色为 `COMPANY`，`scopeLabel` 由服务端返回，删除前端写死角色说明。按现行代码权限矩阵与 service 实际行为，持 `STATISTICS:READ` 的角色（含 OPS）可见金额；修正 DESIGN 旧「行政（无金额）」过时描述，不额外发明局部遮蔽。前端所有钻取/模块链接按 `session.user.permissions` 经新增的 `hasPermissionInList` 判断，不复用旧的仅查角色兜底的 `Authority`。无 `STATISTICS:READ` 时 summary 在入口即返回 403（未登录 401）。
+
+### 变更
+
+- **feat(dashboard)** 页面分层与信息架构：`page.tsx` 改为 Server Component（从 `getServerSession` 注入 `session.user` 给 `DashboardClient`），数据仍由客户端 SWR 请求 `/api/dashboard/summary`，保留 `keepPreviousData`、手动重试、首次错误恢复与延迟刷新状态。现代浅色经营指挥舱：主题变量 CSS Module、6px 圆角、无渐变/无卡片套卡片；四张 KPI（新签合同额、已开票净额、已回款额、当前未收发票余额）区分流量/时点标签、轻量内联 SVG sparkline 或三类构成条、同期对比 chip（`null` 显示「无基数」，不伪造 `+100%`）；主趋势为 G2 原生 `axis.y.labelFormatter` 万/亿刻度三序列 `Line`（`domain`+`range` 固定配色，图例开关不改其他线颜色，月按日/季按锚定 7 天段/年按月且各桶求和精确等于流量 KPI；全零流量显示明确空态而非假平线）；右侧「风险与行动」五类待办互斥优先级排列、全零显示「全部正常」；下方应收三类构成+四桶 meter、生效合同履约双进度、「按新签/按回款」双真 Top 5 条形榜（各自独立查询分组生成 Top 5）；底部 AI 解读默认折叠。移除镇街静态分布、混入草稿/计划的状态合计面板与顶部常驻 AI 大卡。
+- **feat(dashboard)** 同源明细抽屉 `dashboard-drilldown-drawer.tsx`：响应式宽度（手机全宽，antd v6 `size`）、打开时快照当前 `period`、按目标 key 重置分页、显示未分页合计与「与卡片同源汇总」标识、口径说明与资源范围；自适应行列表（无横向滚动表格），展示状态标签、日期、票面/剩余、逾期或距到期天数、累计开票/回款，行内直达详情页。
+- **fix(dashboard)** 数据可读性与防误读：跨期切换中 `data.period.key` 与请求 key 不一致时显示「数据更新中」+「屏幕暂保留旧区间」描述并将数据区降透明度，此时点开钻取仍按屏幕 `data.period` 查询；刷新失败保留旧数据并标明当前屏幕区间。金额统一负号在 `¥` 前（`-¥` 而非 `¥-`），大数字自适应 `万`/`亿` 单位不产生「万 元」拼接，`<1万` 直接 `¥x,xxx.xx`，Tooltip 恒显完整精确金额。
+- **fix(dashboard)** 移动端与响应式：手机（`<576px`）自定义区间改为「开始日期 / 结束日期」两个单月 `DatePicker`（自动保证起止不颠倒），修复双月 `RangePicker` 弹层在 390px 视口把页面撑到 588px 的横向溢出；KPI 卡 2×2 网格、紧凑单行标签 + 右侧箭头图标按钮（带可访问名称）；手机端行动中心自动排在趋势图之前。区间边界与趋势归桶固定东八区业务日历（`businessDateParts`/`businessDayStart`），不受服务器本地 `TZ` 影响。
+- **fix(statistics)** 共享账龄上述未到期与回款时点修复、`position` 透传，清理 `bucketOf` 负数归 `90+` 分支。
+- **refactor(ai-report)** 非年度事实目录与规则降级摘要切换至 `position`，`SYSTEM_PROMPT` 示例同步更新。
+
+### 验证
+
+- `npm run typecheck`：PASS（0 error，`tsc --noEmit`）；`npm run lint`：PASS（0 error / 0 warning，`eslint .`）。区间与账龄纯单测在默认时区及 `TZ=UTC` 下均 PASS（证明东八区日历分桶/预设不依赖机器时区）。
+- 隔离库 `/qt_biz_ci_test` 全量 Vitest（通过 `node /tmp/qt-sdd-scripts/with-ci-db.mjs npm test`，将 `DATABASE_URL` 与 `DIRECT_URL` 注入 `/qt_biz_ci_test`）：PASS，**247 个测试文件、1952 个用例全部通过（0 failed）**，Vitest `Duration 61.57s`（较 v0.30.3 基线 243 文件 / 1926 用例净增 4 文件 / 26 用例）。Dashboard 新增与重写的真实库 API 测试全部接入 `assertAllowedTestDatabaseUrl` 与 `SELECT current_database()` 强校验（替换旧「能连库即写数据」守卫）。全量跑完后核查本次 dashboard 夹具前缀的残留用户/客户/合同均为 **0**；共享账龄回归覆盖实时四桶 == 轻量四桶 == 年度期末桶 == 客户/负责人维度合计、`position` 不受过滤/分页影响。
+- CI 同款生产构建冒烟 `SKIP_ENV_VALIDATION=1 npm run build`：PASS（`.next/app-path-routes-manifest.json` 含 `ƒ /dashboard`、`/api/dashboard/summary`、`/api/dashboard/drilldown`）。
+- Playwright 连隔离库 `qt_biz_ci_test`（独立 dev server、测试与 server 进程环境均注入 `DATABASE_URL=/qt_biz_ci_test`，运行前确认 3000 端口无残留 server）：
+  - 最终代码下 `21-dashboard.spec.ts`（7 用例）+ `22-ai-business-report.spec.ts`（2 用例）在 `chromium` / `ipad-portrait` / `iphone-13` 各 **9/9 通过（合计 27/27）**：含真实接口钻取抽屉与卡片/行动/90+ 桶金额对账、无催收请求与无催收文案、月/季/年/自定义切换、首次 500 重试、跨期延迟钻取仍按屏幕旧区间请求、跨期 500 重试中保留错误且不混显「数据更新中」、canvas 非空像素校验、Top 双榜切换、全零行动「全部正常」、自定义日历弹层打开后无页面级横向溢出。
+  - 另通过 `15-aging-redesign.spec.ts` 三端 **15/15**、跨页锚点回归 `01-admin-full-flow.spec.ts -g 01.4`、`02-row-isolation.spec.ts -g 02.2`、`responsive.spec.ts -g "登录后页面加载"` 各 **1/1**。上述相关浏览器检查合计 **45 项通过、0 failed**。按任务边界未重跑全仓未改动的 `npm run test:e2e` 全量三端。
+- 真实浏览器视觉验收（独立 3100 端口 dev server 连隔离库，注入高保真多量级数据并截图目检）：桌面 `1440×900`、iPad `820×1180`、iPhone `390×844` 下 KPI 卡片互不重叠、数值宽度不越出卡片边界、主页面/明细抽屉/日历弹层均无横向溢出、`pageErrors` 为空；逐张目检桌面与手机首屏、应收结构卡、履约进度卡、Top 5 卡、明细抽屉与手机单面板日历。过程中实测抓出并修复手机双月 `RangePicker` 588px 横向溢出与 plots 2.6 `yAxis` 配置不映射导致刻度未格式化两处问题。
+- 数据安全只读核实：全程本地开发库 `/qt_biz` 仅执行只读查询，验证前后计数逐项一致（客户 152；合同 ACTIVE/CLOSED/DRAFT = 77/8/7；发票 DRAFT/ISSUED/PENDING_FINANCE/REJECTED = 1/6/26/1；回款 CONFIRMED/PLANNED = 2/2），**开发库零测试写入**。`git diff` 确认 `prisma/schema.prisma` 与 `prisma/migrations` 零差异。
+- 发布边界：按用户明确要求，本次执行到本地验证、文档、`npm version` 提交与 tag 为止；**未执行 `git push`、未执行 `scripts/prod/remote-deploy.sh` / `deploy.sh` 生产部署、未运行 `release:publish`**。后续确认上线时再执行 `git push` 与 `./scripts/prod/remote-deploy.sh`（服务器 `deploy.sh` 会自动跑 `release:publish`）。
+
 ## v0.30.3(2026-12-30)全模块表单可用性治理：强制改密闭环与高频录入断点修复
 
 基于全模块表单体验审计（`docs/superpowers/specs/2026-12-30-form-usability-exploration.md`），落地第一批 Wave 0 确定性断点热修与一批零迁移 Wave 1 高频录入提效，覆盖登录/密码/建号、客户、合同、开票、回款、员工档案、对账中心和后台治理表单，并抽取共享校验回填、上传守卫、SPA 返回栈与远程实体下拉基建。**DB schema 无变化**（不新增迁移，`prisma/schema.prisma` 未改动，不改写任何已提交迁移）。

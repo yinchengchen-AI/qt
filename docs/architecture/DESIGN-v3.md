@@ -457,18 +457,19 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 | 合同额 | `SUM(Contract.totalAmount where status ∈ {ACTIVE,CLOSED})` | 月/季/年/任意区间 |
 | 已开票额 | `SUM(Invoice.amount where status=ISSUED and actualIssueDate ∈ 区间)` | 同上 |
 | 已回款额 | `SUM(Payment.amount where status ∈ {CONFIRMED,RECONCILED} and receivedAt ∈ 区间)` | 同上 |
-| 未回款额 | `MAX(0, 已开票额 − 已回款额)` | 截止时点 |
-| 开票率 | 已开票额 / 合同额 | 按合同/客户 |
-| 回款率 | 已回款额 / 已开票额 | 按合同/客户 |
+| 未回款额（overview 流量差字段） | `MAX(0, 区间已开票额 − 区间已回款额)` | 区间差值（Dashboard 不将其当作应收余额展示） |
+| 开票率 / 回款率（overview 字段） | 区间开票额 / 区间新签额；区间回款额 / 区间开票额 | 跨对象流量比值（仅 overview 兼容保留，不作合同履约转化率解读） |
 | 业务人员业绩 | 同上 + `ownerUserId=自己` | 月/季/年 |
 | 客户分布 | `scale/customerType/status` 三组 groupBy,服务端 label 翻译 | 截止时点 |
-| 应收账款账龄 | `0-30 / 31-60 / 61-90 / 90+` 分桶 | 截止时点 |
+| 逾期应收账龄 | 已到期未收（基准日 ≤ asOf）按 `0-30 / 31-60 / 61-90 / 90+` 分桶；未到期、异常隔离、未收总额经 `position` 单列 | 截止时点 |
 
 **口径备注(round-2 锁定)**
 
-- **未回款额 clamp**:`paymentAmount` 包含 `invoiceId IS NULL` 的预付款,可能大于 `invoiceAmount`,`unpaidAmount` 实际计算为 `Math.max(0, invoiceAmount − paymentAmount)`,避免出现 `-¥X`。
+- **未回款额 clamp**:`getOverview` 的 `unpaidAmount` 仅为 `MAX(0, 区间开票 − 区间回款)` 兼容字段。Dashboard 不使用它充当未回款或应收，改用 `receivables`（来自 `position`）展示真实的已开票未核销余额。
 - **账龄 REFUNDED 处理**:schema 的 `refund` 动作把原 `Payment.status` 翻为 `REFUNDED`(amount 不变)。账龄 paidMap 只聚合 `status ∈ {CONFIRMED, RECONCILED}`——已退款的回款视为从未生效,**不**用符号抵消(否则会从负的净额里错误高估应收)。`getInvoiceAging` 同时返回 `total`(全部超期数)与 `rows`(`rows.length ≤ 100`,按 daysOverdue 降序),前端用 `total` 渲染「共 N 条」与「查看全部 N 条 →」的真实总数。
-- **daysOverdue 计算**:走 `Date.UTC` 归一日历日差(不是 `ms / 86_400_000`),避免 DST/时区边界差一天。`actualIssueDate` 在未来(时钟漂移/录错)统一归入 `90+` 段。
+- **daysOverdue 与未到期排除（v0.30.4 修正）**:`daysOverdue` 沿用 `Date.UTC` 归一日历日差与 `0..30 / 31..60 / 61..90 / >90` 桶边界。所有实时逾期入口（`getAgingBaseRows`、`getAgingByDimensionGrouped`）与 `getAnnualAgingAt` / `getInvoiceAgingForDate` / `AgingSnapshot` 一致：**基准日晚于 `asOf` 一律跳过**（`due` 基准即未到期），绝不因负天数落入 `90+`；`basis="due"` 下实时账龄、年度期末账龄、快照与客户/负责人维度桶同源一致。
+- **回款核销时点一致**:实时与按维度聚合的 `paidMap` 只累计 `status ∈ {CONFIRMED, RECONCILED}`、`deletedAt IS NULL` 且 **`receivedAt <= asOf`** 的回款，未来到账日期的回款不提前冲减当前应收。
+- **应收 `position` 三类互斥拆分（v0.30.4 新增）**：固定按到期基准 `dueDate ?? actualIssueDate`（不受 `basis`、分页、`buckets` 多选、`minAmount` 影响）。单票未收 `remain = amount - paid > 0.01` 且 `remain` 非正/基准日为空跳过；依次按 ① 命中 `DQ_AGING_EXCLUDED_CODES` 的 OPEN 问题 → `dataQualityExcluded`；② 非隔离且基准日 > `asOf` → `notDue`；③ 非隔离且基准日 ≤ `asOf` → `overdue`（四桶之和）归类。满足 `totalOpenAmount = overdueAmount + notDueAmount + dataQualityExcludedAmount`（`totalOpenCount` 同理），三者互斥且完备，不含未挂发票的预收款。`overdueRatio = overdueAmount / totalOpenAmount * 100`，`over90ShareOfOverdue = buckets["90+"] / overdueAmount * 100`（均保留 2 位小数的百分数数值）。
 - **客户分布 label**:`byScale / byType / byStatus` 在路由层用 `lib/shared/enum-maps.ts` 的 `CUSTOMER_SCALE_MAP / CUSTOMER_TYPE_MAP` 翻译成中文,前端 `valueEnum` 不必再维护;`key` 仍保留原始 code 供筛选/导出。
 - **业务人员业绩行级隔离**:受限角色 (SALES/EXPERT) short-circuit,只返回自己一行;其它角色查 `isSystem=false AND role.code != "ADMIN" AND status=ACTIVE` 的用户。
 - **Top 客户 metric**:`metric=contract` 时筛 `total > 0`,`metric=payment` 时筛 `paymentTotal > 0`,避免按所选维度无数据的客户出现在榜上。
@@ -477,9 +478,15 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 - **历史表保留 `DunningNote`**: Prisma 保留模型及 Invoice / User 关系，仅用于兼容既有数据库与历史数据；无运行时 service / API / UI 入口，也无权限消费者。不得通过新迁移删除该表或历史记录；需要查询时由 DBA 只读访问。
 
 ### 8.2 看板 / 导出
-- 管理员/财务：合同/开票/回款总览、账龄、客户 Top10、员工 Top10。
-- 业务人员 / 技术专家: 本人业绩 + 我的客户 / 合同 / 回款进度。
-- 行政人员：基础信息统计（金额字段隐藏）。
+- **业务总览工作台（`/dashboard`，v0.30.4 重构）**：严格区分区间流量与时点存量。
+  - 区间流量：新签合同额（`ACTIVE/CLOSED`、非 `isLegacyZeroAmount`、`signDate` 在区间内）、已开票净额（`ISSUED/RED_FLUSHED` 净额、含红冲负票张数）、已回款额（`CONFIRMED/RECONCILED`、`receivedAt` 在区间内）+ 上期同进度对比（月→上月同期天数收敛、季→上季同期、年→去年同期、自定义→紧邻前一等长不相交区间；上期 ≤0 时增长率返回 `null`）+ 主趋势图（月按日、季按锚定 7 天段、年按自然月，各桶求和严格等于流量 KPI）。区间边界固定东八区业务日历（`businessDayStart` / `businessDateParts`），不依赖服务器本地 `TZ`。
+  - 时点存量：当前未收发票余额（三类互斥拆分 + 四桶逾期结构）、生效中合同累计履约进度（`ACTIVE` 非 legacy 合同总额、累计 `INVOICE_ISSUED_AMOUNT_STATUSES` 净开票、按 `contractId` 累计回款含预收款）、风险与行动（逾期应收、逾期未完结、待财务审核、超期未有效开票按在线 `linkage.noInvoiceDays` 与净开票 ≤0.01、7 天到期；合同类行动按逾期→临期→未开票优先级互斥归类，排除已续签源合同）。
+  - Top 5 客户：`byContract`（按区间新签）与 `byPayment`（按区间回款）分别取真 Top 5（均筛金额 >0），前端即时切换不重排伪榜。
+  - 同源明细抽屉：卡片、行动项、四桶点击均打开同源钻取抽屉（`GET /api/dashboard/drilldown`），复用同一 where 构造与分类纯函数，服务端返回未分页 `totalCount` / `totalAmount` + 分页 `items`（行链接直达单据详情），保证抽屉合计等于卡片数字。
+  - 权限与范围：`SALES`/`EXPERT` 为 `PERSONAL`（`ownerEq` / `ownerViaContract` 行级范围），其余为 `COMPANY`；前端所有入口按 `session.user.permissions`（`hasPermissionInList`）判断目标资源 `READ`；`page.tsx` 为 Server Component 注入 session 用户，数据仍由客户端 SWR 拉取 summary。跨期切换中 `periodMismatch` 明确标注并降透明显示旧区间数据，此时钻取仍按屏幕 `data.period` 请求；AI 卡片默认收起并跟随屏幕已加载的 `period.key`。
+  - 废弃展示：移除 Dashboard 上的静态镇街客户分布（与区间无关且漏掉未填镇街客户造成总数不一致）、混入草稿/待审/计划单的状态金额合计饼图/列表（与上方 KPI 冲突）以及顶部常驻 AI 大卡。
+- 统计总览页（`/statistics/overview`）保留原 `getOverview` 汇总与月趋势；导出接口不变。
+- **行政人员（OPS）金额可见性（v0.30.4 文档对齐）**：现行代码权限矩阵与统计/列表 service 并未隐藏 OPS 金额（旧文“无金额”描述已过时），持 `STATISTICS:READ` 即可查看 Dashboard 与统计页金额；本次不额外发明局部遮蔽，同步修正文档描述。
 - 导出：`exceljs@4.4.0` 流式生成；权限跟随 `EXPORT`；文件名按 type 区分（总览/Top 客户/区域统计/员工业绩/合同列表/客户列表/回款列表/开票列表）+ 时间戳后缀（如 `区域统计_2026-06-28.xlsx`）；中文文件名通过 `server/services/export/excel.ts` `attachmentHeader()` 走 RFC 5987 双形式（`filename=ASCII_fallback; filename*=UTF-8''<percent-encoded>`），避免 Node `Headers` 拒绝非 ASCII 抛 500。
 - **导出行数兜底**:路由统一调用 `exportMaxRows()`(env `EXPORT_MAX_ROWS`,默认 5000,硬上限 10000)切到 `rows.slice(0, MAX_ROWS)`,防止员工/客户全量导出 OOM。
 - **总览「新增客户」字段**:响应里叫 `customers.newInRange`,在已选时间区间内 `createdAt ∈ [from, to]` 计数;无区间时退化为全量(并非"本月")——文案/字段名一致标注区间语义。
@@ -492,6 +499,7 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 - **输出约束(事实占位符)**:模型只返回 `.strict()` 的 `summary/keyFindings/recommendations` 字符串模板,任何数值、金额、比例或日期必须用 `{{fact:KEY}}` 引用事实目录;模板其余部分出现阿拉伯数字、未知 key 或未闭合括号即拒绝。服务端 `renderFactTemplate` 替换为权威格式化值,`keyFindings` 每条至少引用 1 个事实;替代原易误杀的数字白名单。
 - **展示与降级**:`AnalysisReport` 返回替换后的字符串,并新增可选 `evidenceFacts`(引用指标 label + valueText)与 `usageLogId`;卡片显示「引用指标」标签及 AI 结果反馈按钮。无 Key、开关关闭、预算超限、上游失败或两轮校验失败回退 `source=LOCAL` 规则摘要并带 `notice`,绝不伪装 AI。
 - **缓存**:默认 24h,键为 `sha256(feature + model + promptVersion + scope + canonical(payload))`;`force=1` 跳过读取但仍写缓存。
+- **非年度事实目录口径（v0.30.4）**：非年度（工作台/统计总览）`buildBusinessFactMap` 不再提供跨对象流量比值 `UNPAID_AMOUNT` / `INVOICE_RATE` / `PAYMENT_RATE`；`RECEIVABLE_TOTAL` 改为 `当前未收发票余额`（`position.totalOpenAmount`），新增 `OVERDUE_TOTAL`（当前逾期应收）、`OVERDUE_RATIO`（逾期占总未收比例）、`NOT_DUE_TOTAL`（当前未到期应收），90+ 与 DQ 事实统一取自 `position` 且标签写明占逾期应收/单列。规则降级摘要（`generateLocalSummary`）同步使用上述时点事实。年度分支（`data.annual`）保留原年度事实键。事实目录进入 payload 参与缓存哈希，口径变化自然失效旧缓存。`AiReportCard` 新增可选 `collapsible`（默认 `false`）与 `periodLabel`。
 
 ### 8.4 DeepSeek 场景模型与客户端底座
 
@@ -583,9 +591,10 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
   - 账龄基准 `basis`: `issue` 走 `Invoice.actualIssueDate`;`due` 走 `Invoice.dueDate`(回退到 `actualIssueDate`)。
     ISHCN 发票 SQL 回填 `dueDate = actualIssueDate + 30 天`,非 ISSUED 状态保持 NULL。
   - 桶多选 `buckets`: 逗号分隔; 不传或 4 桶都选 = 不过滤
-  - 响应 `{ buckets, total, rows, summary, byCustomer, byOwner, pagination, basisUsed }`:
-    - 旧字段 `buckets/total/rows` 保 dashboard 后向兼容(rows 截到 pageSize)
-    - `summary`: `{ totalReceivable, over90Amount, over90Ratio, largestInvoice, customerCount, ownerCount }`
+  - 响应 `{ buckets, total, rows, summary, position, byCustomer, byOwner, pagination, basisUsed }`:
+    - `buckets` 为逾期四桶（不含未来基准日）；`total`/`rows` 为过滤后逾期行数与当前页（`pageSize` 最大 200）
+    - `summary`: `{ totalReceivable, over90Amount, over90Ratio, largestInvoice, customerCount, ownerCount, dataQualityExcludedAmount, dataQualityExcludedInvoiceCount }`（基于过滤后逾期行；`dataQualityExcluded` 隔离统计只针对已到期行）
+    - `position`（v0.30.4 新增）：`ReceivablePosition`（固定到期基准的三类互斥拆分，字段见 §8.1），不受分页、`buckets` 多选、`minAmount` 过滤影响
     - `byCustomer/byOwner`: `{ key, name, totalReceivable, bucket0_30/31_60/61_90/90+, over90Ratio, invoiceCount }`, 按 totalReceivable 降序
     - `pagination`: `{ page, pageSize, total, totalPages }`(`total` 是 filtered 后行数)
 - `GET /api/statistics/aging/by-customer?basis=&limit=20&minAmount=`
@@ -606,6 +615,14 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
   - 需 `STATISTICS:EXPORT` 权限;单次最多 `exportMaxRows()` 行
   - `type=aging` 时额外接受账龄专属参数(basis / customerId / ownerUserId / contractId / buckets / minAmount),
     文件名 `账龄分析_<basis>_<YYYY-MM-DD>.xlsx`
+- `GET /api/dashboard/summary?range=month|quarter|year` 或 `from=<ISO>&to=<ISO>`（v0.30.4 重构内部 BFF）
+  - 需登录 + `STATISTICS:READ`；预设优先于 `from/to`，自定义时 `from > to` 返回 400 `VALIDATION_FAILED`。
+  - 响应 `DashboardSummary`：`{ meta: { generatedAt, scope: "COMPANY"|"PERSONAL", scopeLabel, rowRestricted, basis: "due" }, period: { key, preset, from, to, previousFrom, previousTo, comparisonLabel }, flow: { contract, invoice: FlowKpi & { negativeCount }, payment }, customers: { total, newInRange }, receivables, fulfillment, actions, trendGranularity, trend, topCustomers: { byContract, byPayment } }`。
+  - `FlowKpi = { amount, count, previousAmount, previousCount, growthRate, countGrowthRate }`（`*Rate`/`*Ratio`/`Progress` 均为百分数数值；`growthRate` 在上期 ≤0 时为 `null`）。`receivables` 为 `position` 去掉 `basisUsed` 并加 `asOf`。所有日期区间为 ISO 字符串；`trend` 各序列求和等于 `flow` 对应金额。
+- `GET /api/dashboard/drilldown`（v0.30.4 新增，同源明细抽屉数据源）
+  - 参数：`type ∈ { contract-sign, invoice-issued, payment-received, active-contract, receivable, invoice-pending-review, contract-overdue, contract-expiring, contract-uninvoiced }`；区间类可传 `range` 或 `from/to`；`type=receivable` 时可传 `bucket ∈ { all, overdue, not-due, dq, 0-30, 31-60, 61-90, 90+ }`（非应收类型传 `bucket` 返回 400）；`page >= 1`（默认 1），`pageSize` 1..50（默认 10）。
+  - 权限：需 `STATISTICS:READ` 及目标资源 `READ`（合同类 `CONTRACT`、发票/应收类 `INVOICE`、回款类 `PAYMENT`），数据范围同 summary 的 `ownerEq`/`ownerViaContract`。
+  - 响应 `{ type, bucket, title, basisText, scopeLabel, range, asOf, totalCount, totalAmount, amountLabel, page, pageSize, items }`。`totalCount`/`totalAmount` 为分页前全量合计（`amountLabel` 区分合同总额/开票净额/回款金额/未收余额/申请金额），与 summary 对应卡片完全相等；`items` 含 `id, href, code, title, customerName, contractNo, amount, faceAmount, date, status, statusDomain, daysOverdue, daysUntilDue, invoicedAmount, paidAmount`，`href` 直达对应单据详情。
 
 
 ### 9.8 消息/公告

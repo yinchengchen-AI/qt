@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.30.3-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.30.4-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.30.3**(2026-12-30)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.30.4**(2026-12-31)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-12-30 — 全模块表单可用性治理：强制改密闭环、录入断点修复与远程筛选提效 -->
+<!-- 最近更新于 2026-12-31 — 业务总览重构：区间流量与时点存量分离、应收三类互斥拆分、同源明细钻取与共享账龄未来基准日修复 -->
 
 ---
 
@@ -168,12 +168,13 @@ if (sumAmt > newAmount + TOL.toNumber()) {
 
 ### 统计分析
 
-- **总览** — 月/季/年切换,统计客户数、合同额、开票额、回款额
+- **业务总览工作台** — 区间流量（新签/开票净额/回款 + 同期对比 + 趋势）与时点存量（未收发票三类互斥拆分、生效合同履约、风险行动）分离；支持自定义区间、KPI/账龄/风险同源明细钻取抽屉与「按新签/按回款」双 Top 榜
+- **总览** — 统计分析总览,统计客户数、合同额、开票额、回款额与月趋势
 - **年度总结** — 公司 / 个人年度同比、月度趋势、团队 / 客户 / 区域 / 服务类型、续签与期末逾期应收,提供三类明细对账导出和白名单 AI 解读
 - **账龄分析** — 按账龄区间统计待回款金额
 - **业绩排行** — 按员工统计业绩,支持 xlsx 导出
 - **Top 排行** — Top 客户 / Top 合同按金额排序
-- **AI 经营解读** — 工作台与统计总览按需生成摘要 / 发现 / 建议,事实占位符防数字张冠李戴,展示引用指标并支持用户反馈;规则降级明确标识
+- **AI 经营解读** — 工作台（默认折叠）与统计总览按需生成摘要 / 发现 / 建议,事实占位符防数字张冠李戴,展示引用指标并支持用户反馈;非年度事实改用真实时点应收指标,规则降级明确标识
 - **合同 AI 预填与研判** — 基于合同 PDF 原件 OCR 做表单预填(带页码引文与逐项确认)及条款/履约一致性核查、沟通草稿;定时周报已停发,高频提醒改为冷却去重
 
 **代码示例** — 导出 xlsx:
@@ -228,7 +229,7 @@ res.send(buffer);
 qt-biz/
 ├─ app/                       Next.js App Router(页面 + Route Handlers)
 │  ├─ (app)/                  已登录布局(Sider + Header + Content)
-│  │  ├─ dashboard/           工作台(月/季/年 KPI + 待办预警)
+│  │  ├─ dashboard/           工作台(区间流量/时点存量分离 + 同源钻取 + 风险行动)
 │  │  ├─ customers/           客户管理(联系人 + 区域 + 证书)
 │  │  ├─ contracts/           合同管理(状态机 + 附件 + 审计)
 │  │  ├─ invoices/            开票管理(电子发票号 + 红冲)
@@ -401,6 +402,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.30.4(2026-12-31)业务总览重构与应收/账龄口径治理
+
+重建工作台「业务总览」：严格区分区间流量（新签合同、已开票净额、已回款及同期同进度对比、主趋势图）与时点存量（未收发票余额 = 逾期 + 未到期 + 异常隔离、生效合同累计履约、风险与行动中心），消除「区间开票减区间回款冒充未回款」「草稿/计划单混入同屏合计」「未到期误入 90+」「按镇街客户数漏计未填客户」等误导。支持自定义区间（手机端双单日期选择器）、KPI/行动/四桶/履约同源明细钻取抽屉（抽屉未分页合计与卡片严格一致）、按新签/按回款双 Top 榜，AI 经营解读默认折叠并跟随屏幕已展示区间；跨期加载/失败明确标注屏幕仍显示的旧区间。共享实时账龄同步补上基准日 ≤ asOf 与回款 `receivedAt <= asOf` 条件，新增 `position` 字段。修正文档「OPS 无金额」过时描述（按现行权限可见金额），非年度 AI 事实目录改用真实时点应收指标。**DB schema / migrations、auth、storage 无变化**。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### v0.30.3(2026-12-30)全模块表单可用性治理：强制改密闭环与高频录入断点修复
 
