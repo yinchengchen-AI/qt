@@ -49,12 +49,15 @@ export async function listContracts(
     includeLegacyZeroAmount?: boolean | string;
     // 是否需要 total: 默认 true; 导出等只消费 list 的场景传 false, 跳过白跑的 count (此时 total 固定为 0)
     countTotal?: boolean;
-    // 个人工作台 mine 过滤: 由路由层从 session 注入当前用户 id, 不接受客户端直接传 ownerUserId
+    // 负责人过滤: mine=true 时由路由层从 session 注入当前用户 id (客户端传他人 id 不生效);
+    // 否则为列表"负责人"筛选传入的可选过滤条件 (读开放现状, 只是过滤不是归属判定)
     ownerUserId?: string;
+    // 服务类型筛选: 等于匹配 (列表"服务类型"列同源字典 code)
+    serviceType?: string;
   }
 ) {
   requirePermission(user.roleCode, RESOURCE.CONTRACT, ACTION.READ);
-  const { page, pageSize, keyword, status, customerId, province, city, district, town, includeLegacyZeroAmount, countTotal = true, ownerUserId } = params;
+  const { page, pageSize, keyword, status, customerId, province, city, district, town, includeLegacyZeroAmount, countTotal = true, ownerUserId, serviceType } = params;
   const includeLegacy = includeLegacyZeroAmount === true || includeLegacyZeroAmount === "true" || includeLegacyZeroAmount === "1";
   const statusList = parseStatusList(status);
   const regionWhere = buildRegionWhere({ province, city, district, town });
@@ -65,8 +68,10 @@ export async function listContracts(
     deletedAt: null,
     ...(statusList ? { status: { in: statusList } } : {}),
     ...(customerId ? { customerId } : {}),
-    // 个人工作台: ownerUserId 由路由层从 session 注入 (mine=true), 服务端强制过滤
+    // 负责人过滤: mine 场景由路由层注入 session 用户 id (强制), 列表筛选场景为可选条件
     ...(ownerUserId ? { ownerUserId } : {}),
+    // 服务类型筛选 (读开放现状下的可选过滤条件, 不影响归属/软删/legacy 排除等其他分支)
+    ...(serviceType ? { serviceType } : {}),
     // 客户区域: 多对一关系过滤, equals+insensitive 与客户列表同口径
     ...(regionWhere ? { customer: regionWhere } : {}),
     ...(keyword

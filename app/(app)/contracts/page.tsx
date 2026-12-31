@@ -121,6 +121,8 @@ export default function ContractsPage() {
             status: params.status,
             customerId: params.customerId,
             includeLegacyZeroAmount: params.includeLegacyZeroAmount,
+            serviceType: params.serviceType,
+            ownerUserId: params.ownerUserId,
             ...regionParams
           };
           const apiParams: Record<string, unknown> = { ...params, ...regionParams };
@@ -135,6 +137,28 @@ export default function ContractsPage() {
             dataIndex: "customerId",
             hideInTable: true,
             formItemRender: () => <RemoteEntitySelect entity="customer" placeholder="全部客户（按名称/编号搜索）" />
+          },
+          {
+            title: "服务类型",
+            // 表格已有 dataIndex="serviceType" 展示列 (search:false), 搜索列用独立 key 避免 React key 冲突
+            key: "serviceTypeSearch",
+            dataIndex: "serviceType",
+            hideInTable: true,
+            valueType: "select",
+            fieldProps: {
+              options: serviceTypeDict.map((d) => ({ value: d.code, label: d.label })),
+              placeholder: "全部类型",
+              allowClear: true
+            }
+          },
+          {
+            // 负责人筛选: 与客户列表"负责人"同款远程搜索 (读开放现状下只是过滤条件)
+            title: "负责人",
+            // 表格已有 dataIndex="ownerUserId" 展示列 (search:false), 搜索列用独立 key 避免 React key 冲突
+            key: "ownerUserIdSearch",
+            dataIndex: "ownerUserId",
+            hideInTable: true,
+            formItemRender: () => <RemoteEntitySelect entity="user" placeholder="全部负责人" />
           },
           {
             title: "含历史占位合同",

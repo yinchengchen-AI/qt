@@ -1,6 +1,5 @@
 
 // 回款列表导出 XLSX
-import { z } from "zod";
 import { exportFileTimestamp } from "@/lib/shared/date-range";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { err } from "@/server/http/api";
@@ -8,16 +7,13 @@ import { requireSession } from "@/server/auth/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { listPayments } from "@/server/services/payment";
+import { paymentExportQuerySchema } from "@/lib/validators/payment";
 import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/server/services/export/excel";
 import { METHOD_MAP, PAYMENT_STATUS_MAP } from "@/lib/shared/enum-maps";
 import { formatDateTime } from "@/lib/shared/format";
 
-const query = z.object({
-  keyword: z.string().optional(),
-  status: z.string().optional(),
-  contractId: z.string().optional(),
-  invoiceId: z.string().optional(),
-});
+// 与列表共用一份筛选 schema (剥掉分页), 防止两处漂移后导出静默丢条件 (zod 默认 strip 未知键)
+const query = paymentExportQuerySchema;
 
 export async function GET(req: Request) {
   return runWithRequestContext(req, async () => {
@@ -31,8 +27,8 @@ export async function GET(req: Request) {
         pageSize: exportMaxRows(),
         ...params,
       });
-      // 展平关联发票号到行顶层, 供 exportToXlsx 按 key: "invoiceNo" 取值
-      const rows = list.map((r) => ({ ...r, invoiceNo: r.invoice?.invoiceNo ?? "" }));
+      // 展平关联发票号到行顶层 (正式号可空时回落申请单号), 供 exportToXlsx 按 key: "invoiceNo" 取值
+      const rows = list.map((r) => ({ ...r, invoiceNo: r.invoice?.invoiceNo || r.invoice?.applicationNo || "" }));
       const ts = exportFileTimestamp();
       const buf = await exportToXlsx(
         rows as unknown as Record<string, unknown>[],

@@ -114,4 +114,9 @@ export const contractListQuerySchema = z.object({
   includeLegacyZeroAmount: z.string().optional(),
   // 个人工作台: mine=true 时服务端从 session 注入 ownerUserId, 忽略客户端传入的任何他人 id
   mine: z.string().optional(),
+  // 服务类型筛选: 等于匹配 (字典 SERVICE_TYPE code)
+  serviceType: z.string().trim().min(1).optional(),
+  // 负责人筛选: 读开放现状下 ownerUserId 只是可选过滤条件 (写仍按归属守门);
+  // mine=true 时路由层以 session 用户覆盖该值, 客户端传他人 id 不生效
+  ownerUserId: z.string().trim().min(1).optional(),
 });

@@ -37,8 +37,8 @@ const TITLE_TYPE_OPTIONS = [
   { value: "PERSONAL", label: "个人" }
 ];
 
-// Customer 实际字段(name / 统一社会信用代码 / 地址 / 联系电话),
-// 选合同后把这些带进抬头字段;bankName / bankAccount 在客户主数据里没有,保持空
+// Customer 抬头相关字段: 开票资料 6 字段优先, 回退基础资料
+// (抬头=invoiceTitle||name, 税号=invoiceTaxNo||统一社会信用代码, 地址/电话同理)
 type Customer = {
   id: string;
   name: string;
@@ -47,6 +47,12 @@ type Customer = {
   contactName: string | null;
   contactTitle: string | null;
   contactPhone: string;
+  invoiceTitle: string | null;
+  invoiceTaxNo: string | null;
+  invoiceBankName: string | null;
+  invoiceBankAccount: string | null;
+  invoiceAddress: string | null;
+  invoicePhone: string | null;
 };
 
 export default function NewInvoicePage() {
@@ -101,10 +107,12 @@ export default function NewInvoicePage() {
           const customer = cj.data as Customer;
           setPickedCustomer(customer);
           form.setFieldsValue({
-            titleName: customer.name,
-            taxNo: customer.unifiedSocialCreditCode ?? undefined,
-            address: customer.address ?? undefined,
-            phone: customer.contactPhone ?? undefined
+            titleName: customer.invoiceTitle || customer.name,
+            taxNo: customer.invoiceTaxNo || customer.unifiedSocialCreditCode || undefined,
+            bankName: customer.invoiceBankName ?? undefined,
+            bankAccount: customer.invoiceBankAccount ?? undefined,
+            address: customer.invoiceAddress || customer.address || undefined,
+            phone: customer.invoicePhone || customer.contactPhone || undefined
           });
         } catch {
           /* ignore */
@@ -132,7 +140,7 @@ export default function NewInvoicePage() {
       <PageHeader
         back={goBack}
         title="新建开票"
-        subtitle="为生效中的合同创建开票草稿；已完结合同可由管理员/财务补开；保存后可在详情页提交财务审核"
+        subtitle="为生效中的合同创建开票草稿；申请单号由系统自动生成，正式发票号由财务在开票环节填写；已完结合同可由管理员/财务补开"
       />
       <FormCard
         headerHint={
@@ -262,13 +270,15 @@ export default function NewInvoicePage() {
                     if (j.code !== 0 || seq !== customerFetchSeqRef.current) return;
                     const customer = j.data as Customer;
                     setPickedCustomer(customer);
-                    // 写抬头字段:客户全称/统一社会信用代码/地址/电话
-                    // bankName / bankAccount 在客户主数据里没有,不动
+                    // 写抬头字段: 客户开票资料优先, 回退基础资料
+                    // (抬头=invoiceTitle||客户全称, 税号=invoiceTaxNo||统一社会信用代码)
                     form.setFieldsValue({
-                      titleName: customer.name,
-                      taxNo: customer.unifiedSocialCreditCode ?? undefined,
-                      address: customer.address ?? undefined,
-                      phone: customer.contactPhone ?? undefined
+                      titleName: customer.invoiceTitle || customer.name,
+                      taxNo: customer.invoiceTaxNo || customer.unifiedSocialCreditCode || undefined,
+                      bankName: customer.invoiceBankName ?? undefined,
+                      bankAccount: customer.invoiceBankAccount ?? undefined,
+                      address: customer.invoiceAddress || customer.address || undefined,
+                      phone: customer.invoicePhone || customer.contactPhone || undefined
                     });
                   } catch {
                     /* ignore */
@@ -332,18 +342,6 @@ export default function NewInvoicePage() {
           ) : null}
 
           <FormSection title="发票信息">
-            <FormGrid columns={1}>
-              <ProFormText
-                name="invoiceNo"
-                label="发票号"
-                placeholder="如：01100210031112345678（电子发票为 20 位数字）"
-                rules={[
-                  { required: true, message: "请输入发票号（电子发票为 20 位数字）" },
-                  { min: 1, max: 50 }
-                ]}
-                fieldProps={{ size: "large" }}
-              />
-            </FormGrid>
             <FormGrid columns={2}>
               <ProFormSelect
                 name="invoiceType"

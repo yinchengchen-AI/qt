@@ -113,6 +113,7 @@ END $$;
 | 67 | `202612311300_finance_safety_foundation` | MessageType 增加 PAYMENT_RETURNED；Payment 增加 `origin` 并回填存量系统预建计划，建 `(origin, status)` 索引 | `MessageType` enum、`Payment` |
 | 68 | `202612311301_attachment_upload_integrity` | Attachment 增加 `uploadCompletedAt`（存量回填兼容，新 presign 行由上传代理 PUT 成功后才写入） | `Attachment` |
 | 69 | `202612311302_invoice_app_and_customer_invoice_profile` | Invoice 增加全表唯一 `applicationNo` 申请单号（存量回填 `COALESCE(NULLIF(BTRIM(invoiceNo),''),'APP-'||id)`），`invoiceNo` 正式号改可空并降级为仅约束非空值的部分唯一索引（软删行仍占号）；Customer 新增 6 个可空开票资料字段 | `Invoice`、`Customer` |
+| 70 | `202612311303_normalize_blank_invoice_no` | 历史空串/纯空格 `invoiceNo` 归一为 NULL（避免占住 #69 部分唯一索引槽位；幂等短锁事务） | `Invoice` |
 
 ## 4. 三个特别需要记住的历史点
 

@@ -19,6 +19,7 @@ import { assertTrustedLegacyAttachments, resolveAttachmentSnapshots } from "@/se
 import { manualPlannedPaymentWhere } from "@/lib/payment/policy";
 import { audit } from "@/server/audit";
 import { isInvoiceNumberUniqueConflict } from "@/server/services/invoice/unique-conflict";
+import { parseFlexibleBoundary } from "@/server/services/statistics/period";
 
 const INVOICE_AUDIT_FIELDS = [
   "invoiceType", "titleType", "titleName", "amount", "taxRate", "taxAmount",
@@ -55,16 +56,34 @@ function nullableText(v: string | null | undefined): string | null | undefined {
 
 export async function listInvoices(
   user: SessionUser,
-  params: { page: number; pageSize: number; keyword?: string; status?: string; contractId?: string; customerId?: string }
+  params: {
+    page: number;
+    pageSize: number;
+    keyword?: string;
+    status?: string;
+    contractId?: string;
+    customerId?: string;
+    // 发票类型筛选 (2A 列表筛选对齐)
+    invoiceType?: string;
+    // 实际开票日范围: 东八区起止日 (to 含结束日全天); 非法字符串由 parseFlexibleBoundary 抛 400
+    actualIssueDateFrom?: string;
+    actualIssueDateTo?: string;
+  }
 ) {
   requirePermission(user.roleCode, RESOURCE.INVOICE, ACTION.READ);
-  const { page, pageSize, keyword, status, contractId, customerId } = params;
+  const { page, pageSize, keyword, status, contractId, customerId, invoiceType, actualIssueDateFrom, actualIssueDateTo } = params;
   const statusList = parseStatusList(status);
+  const issueFrom = actualIssueDateFrom ? parseFlexibleBoundary(actualIssueDateFrom, false) : undefined;
+  const issueTo = actualIssueDateTo ? parseFlexibleBoundary(actualIssueDateTo, true) : undefined;
   const where: Prisma.InvoiceWhereInput = {
     deletedAt: null,
     ...(statusList ? { status: { in: statusList } } : {}),
     ...(contractId ? { contractId } : {}),
     ...(customerId ? { customerId } : {}),
+    ...(invoiceType ? { invoiceType } : {}),
+    ...(issueFrom || issueTo
+      ? { actualIssueDate: { ...(issueFrom ? { gte: issueFrom } : {}), ...(issueTo ? { lte: issueTo } : {}) } }
+      : {}),
     ...(keyword ? {
       OR: [
         { invoiceNo: { contains: keyword, mode: "insensitive" } },

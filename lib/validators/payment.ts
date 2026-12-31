@@ -42,4 +42,19 @@ export const paymentListQuerySchema = z.object({
   status: z.string().optional(),
   contractId: z.string().optional(),
   invoiceId: z.string().optional(),
+  // 收款方式筛选 (与 paymentCreateSchema 同一枚举)
+  method: methodEnum.optional(),
+  customerId: z.string().optional(),
+  // 到账日范围 (东八区起止日; service 用 parseFlexibleBoundary 解析, to 含全天)
+  receivedAtFrom: z.string().optional(),
+  receivedAtTo: z.string().optional(),
+  // 显示系统预建计划: 显式 "false" 时隐藏 origin=SYSTEM_INVOICE_PLAN 的 PLANNED/CANCELLED 预建行;
+  // 只认 "true"/"false" 字符串 (杜绝 z.coerce.boolean 把 "false" 转 true 的坑);
+  // 不传时 service 保持旧口径全量返回
+  includeSystemPlans: z.enum(["true", "false"]).optional(),
 });
+
+// 回款导出入参: 与列表同一 schema 剥掉分页 (导出用 exportMaxRows 兜底),
+// 防止列表加筛选后导出静默丢条件 (zod 默认 strip 未知键)。
+// 保持 ZodObject 本体不加 superRefine, 否则 .omit 不可用; 跨字段检查放 service。
+export const paymentExportQuerySchema = paymentListQuerySchema.omit({ page: true, pageSize: true });

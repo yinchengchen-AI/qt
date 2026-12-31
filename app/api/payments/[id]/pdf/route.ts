@@ -53,7 +53,7 @@ export async function GET(
           },
           { label: "银行流水号", value: pfText(p.bankRefNo) },
           { label: "收款行", value: pfText(p.bankName) },
-          { label: "关联发票号", value: pfText(p.invoice?.invoiceNo) },
+          { label: "关联发票号", value: pfText(p.invoice ? p.invoice.invoiceNo || p.invoice.applicationNo : null) },
           { label: "状态", value: PAYMENT_STATUS_MAP[p.status] ?? p.status },
           {
             label: "登记人",

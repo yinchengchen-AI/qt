@@ -9,12 +9,15 @@ import {
   ProFormTextArea
 } from "@ant-design/pro-components";
 import { App as AntdApp, Form } from "antd";
+import { useSession } from "next-auth/react";
 import { useDict, useDictLabelMap } from "@/lib/client/dict-client";
 import { withInactiveCurrentOption } from "@/lib/shared/dict-options";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { FormSection, FormGrid, FormCard, SubmitBar } from "@/components/form";
 import { LocationCascader } from "@/components/form/LocationCascader";
+import { RemoteEntitySelect } from "@/components/form/remote-entity-select";
+import { useUserName } from "@/lib/client/user-lookup";
 import { ZHEJIANG_DIVISIONS } from "@/lib/shared/china-divisions";
 import { isValidCreditCode } from "@/lib/customer/credit-code";
 import { applyApiFormError } from "@/lib/client/form-error";
@@ -38,6 +41,13 @@ export type CustomerFormValues = {
   town?: string | null;
   address?: string | null;
   ownerUserId?: string;
+  // 开票资料 (专票资料门的服务端校验字段; 草稿可缺, 空串提交后归一为 null)
+  invoiceTitle?: string | null;
+  invoiceTaxNo?: string | null;
+  invoiceBankName?: string | null;
+  invoiceBankAccount?: string | null;
+  invoiceAddress?: string | null;
+  invoicePhone?: string | null;
 };
 
 type Props = {
@@ -60,6 +70,11 @@ type Props = {
 export function CustomerForm(props: Props) {
   const { mode, title, subtitle, submitText, back, initialValues, onSubmit, children } = props;
   const { message } = AntdApp.useApp();
+  const { data: session } = useSession();
+  // 负责人改派仅 ADMIN; 非 ADMIN 不显示编辑控件且提交时剥离 ownerUserId
+  const isAdmin = (session?.user as { roleCode?: string } | undefined)?.roleCode === "ADMIN";
+  // 当前负责人名称 (hooks 规则: 无条件调用; 无初始负责人时回落空串, RemoteEntitySelect 不渲染 fallback 项)
+  const ownerFallbackLabel = useUserName(initialValues?.ownerUserId ?? null, "");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const formRef = useRef<any>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -107,6 +122,9 @@ export function CustomerForm(props: Props) {
             district: labels[2] || undefined,
             town: labels[3] || undefined
           };
+          // 非 ADMIN 不显示负责人控件, 提交也必须剥离 ownerUserId
+          // (避免把 initialValues 里的只读值原样回传触发服务端 403)
+          if (!isAdmin) delete payload.ownerUserId;
           setSubmitting(true);
           try {
             const res = await onSubmit(payload);
@@ -166,6 +184,22 @@ export function CustomerForm(props: Props) {
                 }}
               />
             </FormGrid>
+            {isAdmin && (
+              <FormGrid columns={2}>
+                <Form.Item
+                  name="ownerUserId"
+                  label="负责人"
+                  tooltip="仅管理员可改派客户负责人；不选则默认当前登录人"
+                >
+                  <RemoteEntitySelect
+                    entity="user"
+                    fallbackLabel={ownerFallbackLabel || undefined}
+                    placeholder={mode === "create" ? "默认当前登录人（可改派）" : "搜索员工改派负责人"}
+                    size="large"
+                  />
+                </Form.Item>
+              </FormGrid>
+            )}
           </FormSection>
 
           <FormSection title="类型与规模" description={mode === "create" ? "类型、行业与规模用于客户分层和检索" : undefined}>
@@ -252,6 +286,65 @@ export function CustomerForm(props: Props) {
               ]}
               fieldProps={{ size: "large", maxLength: 20 }}
             />
+          </FormSection>
+
+          <FormSection title="开票资料" description="开具增值税专用发票前需补齐；草稿可缺，清空后按未填写保存">
+            <FormGrid columns={2}>
+              <ProFormText
+                name="invoiceTitle"
+                label="发票抬头"
+                placeholder="默认为客户全称（选填）"
+                rules={[{ max: 100 }]}
+                fieldProps={{ size: "large", maxLength: 100 }}
+              />
+              <ProFormText
+                name="invoiceTaxNo"
+                label="纳税人识别号"
+                placeholder="通常与统一社会信用代码一致（选填）"
+                rules={[{ max: 30 }]}
+                fieldProps={{
+                  size: "large",
+                  maxLength: 30,
+                  onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+                    formRef.current?.setFieldValue?.("invoiceTaxNo", e.currentTarget.value.trim());
+                  }
+                }}
+              />
+              <ProFormText
+                name="invoiceBankName"
+                label="开户银行"
+                placeholder="如：工商银行杭州武林支行（选填）"
+                rules={[{ max: 50 }]}
+                fieldProps={{ size: "large", maxLength: 50 }}
+              />
+              <ProFormText
+                name="invoiceBankAccount"
+                label="银行账号"
+                placeholder="对公账户（选填）"
+                rules={[{ max: 50 }]}
+                fieldProps={{ size: "large", maxLength: 50 }}
+              />
+              <ProFormText
+                name="invoiceAddress"
+                label="注册地址"
+                placeholder="营业执照注册地址（选填）"
+                rules={[{ max: 200 }]}
+                fieldProps={{ size: "large", maxLength: 200 }}
+              />
+              <ProFormText
+                name="invoicePhone"
+                label="开票电话"
+                placeholder="如：0571-88886666（选填）"
+                rules={[{ max: 20 }]}
+                fieldProps={{
+                  size: "large",
+                  maxLength: 20,
+                  onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+                    formRef.current?.setFieldValue?.("invoicePhone", e.currentTarget.value.trim());
+                  }
+                }}
+              />
+            </FormGrid>
           </FormSection>
         </FormCard>
 

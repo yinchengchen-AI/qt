@@ -64,10 +64,11 @@ export async function GET(
       ]);
 
       const doc: PrintDoc = {
-        title: `发票 - ${inv.invoiceNo ?? "未开"}`,
+        title: `发票 - ${inv.invoiceNo || inv.applicationNo}`,
         subtitle: `客户: ${inv.customerName} · 合同: ${contract?.contractNo ?? inv.contractId}`,
         mainRows: [
-          { label: "发票号", value: inv.invoiceNo ?? "未开" },
+          { label: "申请单号", value: inv.applicationNo },
+          { label: "正式发票号", value: inv.invoiceNo || "待开具" },
           { label: "客户", value: inv.customerName },
           { label: "合同号", value: contract?.contractNo ?? inv.contractId },
           {

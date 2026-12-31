@@ -87,7 +87,7 @@ test.describe("场景 5: admin 发票 + 回款完整 UI 链路", () => {
     // 等待客户信息回填
     await page.waitForTimeout(500);
 
-    await page.getByLabel("发票号").fill(`011002100311${stamp.toString().slice(-8).padStart(8, "0")}`);
+    // 新建页不再手工填正式发票号 (申请单号由系统生成, 正式号在财务开票环节填写)
     await page.getByLabel("含税金额").fill("1000");
     await page.getByLabel("税号").fill("91330100MA2XXXXX00");
 
@@ -98,6 +98,10 @@ test.describe("场景 5: admin 发票 + 回款完整 UI 链路", () => {
     const url = page.url();
     invoiceId = url.split("/").pop() ?? "";
     expect(invoiceId).toBeTruthy();
+
+    // 详情页展示系统生成的申请单号 (QT-INV-YYYY-####)
+    await expect(page.getByText("申请单号")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/QT-INV-\d{4}-\d{4}/).first()).toBeVisible({ timeout: 5000 });
   });
 
   test("5.3 发票详情提交并开票", async ({ page }) => {

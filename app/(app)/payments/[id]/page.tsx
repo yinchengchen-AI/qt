@@ -196,7 +196,7 @@ export default function PaymentDetailPage() {
           <PageHeader level="section" title="关联发票" />
           <ProCard>
             <ProDescriptions column={DESC_COL} dataSource={payment.invoice} columns={[
-              { title: "发票号", dataIndex: "invoiceNo" },
+              { title: "发票号", dataIndex: "invoiceNo", render: (v, r) => v || r.applicationNo || "—" },
               { title: "金额", dataIndex: "amount", render: (v) => <CurrencyCell value={v as string} /> }
             ]} />
           </ProCard>

@@ -18,6 +18,7 @@ import { CurrencyCell, DateTimeCell } from "@/components/ui/table-cells";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { RemoteEntitySelect } from "@/components/form/remote-entity-select";
 import { useKeywordUrlSync } from "@/lib/client/use-keyword-url-sync";
+import { splitDateRangeValue, boolFlagParam, stripKeys } from "@/lib/shared/list-params";
 
 type Row = {
   id: string;
@@ -93,13 +94,31 @@ export default function PaymentsPage() {
         cardBordered={false}
         sticky={isMobile}
         request={async (params) => {
+          // valueType:"dateRange" 给 [start,end] 数组, 拆成 receivedAtFrom/To 两个标量;
+          // "显示系统预建计划"开关统一序列化为显式 "true"/"false" (默认关 → 隐藏预建行)
+          const receivedRange = splitDateRangeValue(params.receivedAtRange);
+          const includeSystemPlans = boolFlagParam(params.includeSystemPlans);
+          const apiParams = stripKeys(
+            {
+              ...params,
+              receivedAtFrom: receivedRange.from,
+              receivedAtTo: receivedRange.to,
+              includeSystemPlans
+            },
+            ["receivedAtRange"]
+          );
           searchRef.current = {
             keyword: params.keyword,
             status: params.status,
             contractId: params.contractId,
-            invoiceId: params.invoiceId
+            invoiceId: params.invoiceId,
+            method: params.method,
+            customerId: params.customerId,
+            receivedAtFrom: receivedRange.from,
+            receivedAtTo: receivedRange.to,
+            includeSystemPlans
           };
-          return makeListRequest<Row>("/api/payments")(params);
+          return makeListRequest<Row>("/api/payments")(apiParams);
         }}
         columns={[
           // 搜索专属列:仅在 ProTable 搜索表单里出现,数据来自 params.keyword
@@ -115,6 +134,46 @@ export default function PaymentsPage() {
             dataIndex: "invoiceId",
             hideInTable: true,
             formItemRender: () => <RemoteEntitySelect entity="invoice" placeholder="全部已开发票（按发票号搜索）" />
+          },
+          {
+            title: "客户",
+            dataIndex: "customerId",
+            hideInTable: true,
+            formItemRender: () => <RemoteEntitySelect entity="customer" placeholder="全部客户（按名称/编号搜索）" />
+          },
+          {
+            title: "收款方式",
+            // 表格已有 dataIndex="method" 的展示列 (search:false), 搜索列用独立 key 避免 React key 冲突
+            key: "methodSearch",
+            dataIndex: "method",
+            hideInTable: true,
+            valueType: "select",
+            fieldProps: {
+              options: methodDict.map((d) => ({ value: d.code, label: d.label })),
+              placeholder: "全部方式",
+              allowClear: true
+            }
+          },
+          {
+            // 到账日范围: valueType:dateRange 返回 [start,end], request 回调拆成 receivedAtFrom/To
+            title: "到账日",
+            dataIndex: "receivedAtRange",
+            hideInTable: true,
+            valueType: "dateRange",
+            fieldProps: { placeholder: ["开始日期", "结束日期"] }
+          },
+          {
+            // 系统预建计划 (开票自动创建的 -PLANNED 行) 默认隐藏, 打开才显示;
+            // 关闭时列表请求与导出都显式传 includeSystemPlans=false
+            title: "显示系统预建计划",
+            dataIndex: "includeSystemPlans",
+            hideInTable: true,
+            valueType: "switch",
+            initialValue: false,
+            fieldProps: {
+              checkedChildren: "显示",
+              unCheckedChildren: "隐藏"
+            }
           },
           {
             title: "回款号",

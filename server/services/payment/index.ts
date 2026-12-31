@@ -16,19 +16,49 @@ import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
 import { syncAutoPlannedPaymentsForInvoice } from "./planned-sync";
 import { manualPlannedPaymentWhere, PAYMENT_ORIGIN } from "@/lib/payment/policy";
+import { parseFlexibleBoundary } from "@/server/services/statistics/period";
 
 export async function listPayments(
   user: SessionUser,
-  params: { page: number; pageSize: number; keyword?: string; status?: string; contractId?: string; invoiceId?: string }
+  params: {
+    page: number;
+    pageSize: number;
+    keyword?: string;
+    status?: string;
+    contractId?: string;
+    invoiceId?: string;
+    // 收款方式 / 客户筛选 (2A 列表筛选对齐)
+    method?: string;
+    customerId?: string;
+    // 到账日范围: 东八区起止日 (to 含结束日全天); 非法字符串由 parseFlexibleBoundary 抛 400
+    receivedAtFrom?: string;
+    receivedAtTo?: string;
+    // 显示系统预建计划: 仅显式 "false"/false 时隐藏 origin=SYSTEM_INVOICE_PLAN 的
+    // PLANNED/CANCELLED 预建行; 不传保持旧口径全量 (payment-browse-permissions 兼容基线);
+    // 已 CONFIRMED/RECONCILED 的系统来源回款是真实收款, 任何情况下都保留
+    includeSystemPlans?: string | boolean;
+  }
 ) {
   requirePermission(user.roleCode, RESOURCE.PAYMENT, ACTION.READ);
-  const { page, pageSize, keyword, status, contractId, invoiceId } = params;
+  const { page, pageSize, keyword, status, contractId, invoiceId, method, customerId, receivedAtFrom, receivedAtTo, includeSystemPlans } = params;
   const statusList = parseStatusList(status);
+  const hideSystemPlans = includeSystemPlans === "false" || includeSystemPlans === false;
+  const receivedAtFromDate = receivedAtFrom ? parseFlexibleBoundary(receivedAtFrom, false) : undefined;
+  const receivedAtToDate = receivedAtTo ? parseFlexibleBoundary(receivedAtTo, true) : undefined;
   const where: Prisma.PaymentWhereInput = {
     deletedAt: null,
     ...(statusList ? { status: { in: statusList } } : {}),
     ...(contractId ? { contractId } : {}),
     ...(invoiceId ? { invoiceId } : {}),
+    ...(method ? { method } : {}),
+    ...(customerId ? { customerId } : {}),
+    ...(receivedAtFromDate || receivedAtToDate
+      ? { receivedAt: { ...(receivedAtFromDate ? { gte: receivedAtFromDate } : {}), ...(receivedAtToDate ? { lte: receivedAtToDate } : {}) } }
+      : {}),
+    // NOT 与上方 keyword OR 平级合并, 不覆盖任何已有分支
+    ...(hideSystemPlans
+      ? { NOT: { origin: PAYMENT_ORIGIN.SYSTEM_INVOICE_PLAN, status: { in: ["PLANNED", "CANCELLED"] } } }
+      : {}),
     ...(keyword
       ? {
           // 关键字命中:回款号 / 银行流水号 / 客户名称;
@@ -58,8 +88,8 @@ export async function listPayments(
         reconciledAt: true, createdAt: true, updatedAt: true, createdById: true,
         updatedById: true, deletedAt: true,
         contract: { select: { contractNo: true, title: true, customerName: true, serviceType: true, totalAmount: true } },
-        // 导出 Excel"关联发票号"列用; 列表页 UI 不消费该字段
-        invoice: { select: { invoiceNo: true } }
+        // 导出 Excel"关联发票号"列用 (正式号可空时回落申请单号); 列表页 UI 不消费该字段
+        invoice: { select: { invoiceNo: true, applicationNo: true } }
       }
     }),
     prisma.payment.count({ where })
@@ -72,7 +102,7 @@ export async function getPayment(user: SessionUser, id: string) {
   const p = await prisma.payment.findFirst({
     where: { id, deletedAt: null },
     include: {
-      invoice: { select: { id: true, invoiceNo: true, amount: true } },
+      invoice: { select: { id: true, invoiceNo: true, applicationNo: true, amount: true } },
       bankTransactions: {
         where: { deletedAt: null },
         orderBy: { createdAt: "desc" },

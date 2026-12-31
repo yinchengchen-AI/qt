@@ -166,7 +166,6 @@ export default function EditInvoicePage() {
           form={form}
           layout="vertical"
           initialValues={{
-            invoiceNo: data.invoiceNo ?? undefined,
             invoiceType: data.invoiceType,
             amount: data.amount ? Number(data.amount) : undefined,
             taxRate: data.taxRate != null ? Number(data.taxRate) : 0.06,
@@ -257,9 +256,20 @@ export default function EditInvoicePage() {
           <FormSection title="发票信息">
             <FormGrid columns={1}>
               <div>
-                <Text type="secondary" style={{ fontSize: 12 }}>发票号</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>申请单号</Text>
                 <div style={{ marginTop: 4 }}>
-                  <Text copyable strong>{data.invoiceNo || data.applicationNo}</Text>
+                  <Text copyable strong>{data.applicationNo}</Text>
+                  <Tag color="blue" style={{ marginLeft: 8 }}>只读</Tag>
+                </div>
+              </div>
+              <div>
+                <Text type="secondary" style={{ fontSize: 12 }}>正式发票号</Text>
+                <div style={{ marginTop: 4 }}>
+                  {data.invoiceNo ? (
+                    <Text copyable strong>{data.invoiceNo}</Text>
+                  ) : (
+                    <Text type="secondary">待开具，出票时填写</Text>
+                  )}
                   <Tag color="blue" style={{ marginLeft: 8 }}>只读</Tag>
                 </div>
                 <Text type="secondary" style={{ fontSize: 12 }}>正式发票号在财务「确认开票」时填写或更正；编辑保存不会改动该号码。</Text>

@@ -100,4 +100,9 @@ export const invoiceListQuerySchema = z.object({
   status: z.string().optional(),
   contractId: z.string().optional(),
   customerId: z.string().optional(),
+  // 发票类型筛选 (与 invoiceCreateSchema 同一枚举)
+  invoiceType: z.enum(["VAT_SPECIAL", "VAT_GENERAL", "VAT_ELECTRONIC", "ELEC_NORMAL"]).optional(),
+  // 实际开票日范围 (东八区起止日; service 用 parseFlexibleBoundary 解析, to 含全天)
+  actualIssueDateFrom: z.string().optional(),
+  actualIssueDateTo: z.string().optional(),
 });

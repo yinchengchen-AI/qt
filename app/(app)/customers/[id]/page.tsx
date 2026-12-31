@@ -22,6 +22,7 @@ import { openPrintWindow } from "@/lib/client/print-client";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { serviceTypeLabel } from "@/lib/shared/enum-maps";
 import { EntityDeleteButton } from '@/components/business/entity-delete-button';
+import { useUserName } from "@/lib/client/user-lookup";
 
 type Customer = {
   id: string; code: string; name: string; shortName: string | null;
@@ -30,6 +31,8 @@ type Customer = {
   contactName: string | null; contactTitle: string | null; contactPhone: string;
   province: string; city: string; district: string | null; town: string | null; address: string | null;
   ownerUserId: string;
+  invoiceTitle: string | null; invoiceTaxNo: string | null; invoiceBankName: string | null;
+  invoiceBankAccount: string | null; invoiceAddress: string | null; invoicePhone: string | null;
   createdAt: string;
 };
 
@@ -59,6 +62,8 @@ export default function CustomerDetailPage() {
   const { data, error, isLoading, mutate } = useSWR<Customer>(`/api/customers/${id}`);
   const { data: overview, error: overviewError, isLoading: overviewLoading, mutate: mutateOverview } = useSWR<Overview>(`/api/customers/${id}/overview`);
   const [activeTab, setActiveTab] = useState("info");
+  // hooks 规则: 无条件调用; 数据未加载时传 null, 渲染时再回落 "—"
+  const ownerName = useUserName(data?.ownerUserId ?? null);
 
   if (error) {
     return (
@@ -148,11 +153,18 @@ export default function CustomerDetailPage() {
             { title: "联系人", dataIndex: "contactName", render: (v) => v || "—" },
             { title: "职务", dataIndex: "contactTitle", render: (v) => v || "—" },
             { title: "联系电话", dataIndex: "contactPhone" },
+            { title: "负责人", dataIndex: "ownerUserId", render: () => ownerName },
             { title: "所在省", dataIndex: "province" },
             { title: "所在市", dataIndex: "city" },
             { title: "所在区", dataIndex: "district", render: (v) => v || "—" },
             { title: "所在镇街", dataIndex: "town", render: (v) => v || "—" },
             { title: "详细地址", dataIndex: "address", render: (v) => v || "—", valueType: "textarea" },
+            { title: "发票抬头", dataIndex: "invoiceTitle", render: (v) => v || "—" },
+            { title: "纳税人识别号", dataIndex: "invoiceTaxNo", render: (v) => v || "—" },
+            { title: "开户银行", dataIndex: "invoiceBankName", render: (v) => v || "—" },
+            { title: "银行账号", dataIndex: "invoiceBankAccount", render: (v) => v || "—" },
+            { title: "注册地址", dataIndex: "invoiceAddress", render: (v) => v || "—" },
+            { title: "开票电话", dataIndex: "invoicePhone", render: (v) => v || "—" },
             { title: "创建时间", dataIndex: "createdAt", valueType: "dateTime", render: (_, r) => <DateTimeCell value={r.createdAt as string} /> }
           ]} />
         </ProCard>

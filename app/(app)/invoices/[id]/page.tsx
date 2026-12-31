@@ -40,6 +40,7 @@ export default function InvoiceDetailPage() {
   const [modalOpen, setModalOpen] = useState<ModalType>(null);
   const [reason, setReason] = useState("");
   const [invoiceNo, setInvoiceNo] = useState("");
+  const [redInvoiceNo, setRedInvoiceNo] = useState("");
   const [actualIssueDate, setActualIssueDate] = useState<dayjs.Dayjs>(dayjs());
   const [acting, setActing] = useState(false);
 
@@ -49,6 +50,7 @@ export default function InvoiceDetailPage() {
     setModalOpen(type);
     setReason("");
     setInvoiceNo(invoice?.invoiceNo ?? "");
+    setRedInvoiceNo("");
     setActualIssueDate(dayjs());
   };
   const closeModal = () => { if (!acting) setModalOpen(null); };
@@ -112,7 +114,7 @@ export default function InvoiceDetailPage() {
     const no = invoiceNo.trim();
     const electronic = invoice.invoiceType === "VAT_ELECTRONIC" || invoice.invoiceType === "ELEC_NORMAL";
     if (!no || (electronic && !/^\d{20}$/.test(no)) || no.length > 50) {
-      message.warning(electronic ? "电子发票号必须为 20 位数字" : "请填写有效的发票号");
+      message.warning(electronic ? "电子发票号必须为 20 位数字" : "请填写有效的正式发票号");
       return;
     }
     await runAction("issue", { invoiceNo: no, actualIssueDate: actualIssueDate.toISOString() });
@@ -122,7 +124,12 @@ export default function InvoiceDetailPage() {
       message.warning("请填写原因");
       return;
     }
-    await runAction(action, { reason: reason.trim() });
+    // 红冲可选红字发票号: 非空才传 (trim), 留空由系统按 RED-<申请单号>-<时间戳> 生成
+    const redNo = redInvoiceNo.trim();
+    await runAction(action, {
+      reason: reason.trim(),
+      ...(action === "red-flush" && redNo ? { redInvoiceNo: redNo } : {})
+    });
   };
 
   const paymentColumns = [
@@ -142,7 +149,7 @@ export default function InvoiceDetailPage() {
     <Page>
       <PageHeader
         back={goBack}
-        title={`${invoice.customerName} · ${invoice.invoiceNo || "未编号"}`}
+        title={`${invoice.customerName} · ${invoice.invoiceNo || invoice.applicationNo}`}
         subtitle={`发票类型：${INVOICE_TYPE_MAP[invoice.invoiceType] ?? invoice.invoiceType}`}
         meta={<StatusTag status={status} domain="invoice" />}
         actions={
@@ -211,7 +218,8 @@ export default function InvoiceDetailPage() {
 
       <ProCard>
         <ProDescriptions<InvoiceEntity> column={DESC_COL} dataSource={invoice} columns={[
-          { title: "发票号", dataIndex: "invoiceNo", render: (v, r) => v || r.applicationNo || "待开具" },
+          { title: "申请单号", dataIndex: "applicationNo" },
+          { title: "正式发票号", dataIndex: "invoiceNo", render: (v) => v || "待开具" },
           { title: "客户", dataIndex: "customerName" },
           { title: "合同编号", dataIndex: "contractNo", render: (v, r) => <Link href={`/contracts/${r.contractId}`}>{String(v || r.contractId)}</Link> },
           { title: "发票类型", dataIndex: "invoiceType", render: (v) => INVOICE_TYPE_MAP[v as string] ?? v },
@@ -302,8 +310,8 @@ export default function InvoiceDetailPage() {
       >
         <div style={{ marginBottom: 6 }}>
           {invoice.invoiceType === "VAT_ELECTRONIC" || invoice.invoiceType === "ELEC_NORMAL"
-            ? "请填写 20 位数字电子发票号（可更正草稿阶段填写的号码）："
-            : "请确认正式发票号（可更正草稿阶段填写的号码）："}
+            ? "请填写正式发票号（电子发票为 20 位数字）："
+            : "请填写正式发票号："}
         </div>
         <Input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} placeholder="如：01100210031112345678" maxLength={50} />
         <div style={{ marginTop: 12, marginBottom: 6 }}>实际开票时间（24 小时作废窗口按此精确时间计算）：</div>
@@ -330,6 +338,14 @@ export default function InvoiceDetailPage() {
           showIcon
           style={{ marginBottom: 12 }}
           message="红冲将生成等额负数抵减发票并取消未确认计划；不会自动把已收款改为退款，如需退款请到对应回款单操作。"
+        />
+        <div style={{ marginBottom: 6 }}>红字发票号（选填，留空由系统自动生成）：</div>
+        <Input
+          value={redInvoiceNo}
+          onChange={(e) => setRedInvoiceNo(e.target.value)}
+          placeholder="留空自动生成 RED-<申请单号>-<时间戳>"
+          maxLength={50}
+          style={{ marginBottom: 12 }}
         />
         <Input.TextArea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="请填写红冲原因（必填）" maxLength={500} />
       </Modal>
