@@ -1,5 +1,7 @@
 # 系统菜单重构 Batch 5（审计日志与留存治理） Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 修复登录失败审计误标成功问题，扩展操作日志场景/请求链路过滤；新增安全审计和留存治理（保留年限 3～10 年在线可调、MinIO 先归档校验后删库、`ArchiveBatch` 记录与代理下载审计），并将旧服务器清理脚本改为 curl 调应用接口。

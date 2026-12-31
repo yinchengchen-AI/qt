@@ -1,4 +1,4 @@
-// 浏览器端上传工具 - 走 presigned PUT 直传 MinIO
+// 浏览器端上传工具 - 通过 Next.js 同源代理上传到 MinIO（非浏览器直连 MinIO）
 // 用法:
 //   const res = await uploadFileToMinIO(file, { contractId });
 //   const res = await uploadFileToMinIO(file, { invoiceId });
@@ -55,7 +55,7 @@ export async function uploadFileToMinIO(file: File, opts: UploadOpts = {}): Prom
   }
   const { attachmentId, url } = presign.data;
 
-  // 2. PUT 到 MinIO(走 fetch,无 CORS 预检干扰)
+  // 2. PUT 到同源 Next.js 上传代理(由服务端鉴权后写 MinIO)
   // 注意:url 走的是 Next.js 同源代理 /api/files/upload/{id},不是 MinIO 直连,
   // 所以需要 credentials: "include" 把 next-auth 的 session cookie 带上,
   // 否则服务端 requireSession() 会 401。

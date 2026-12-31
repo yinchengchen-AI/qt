@@ -1,5 +1,7 @@
 # 系统菜单重构 Batch 6（系统概览、AI 用量与任务、收束发版） Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 完成系统概览（健康探针、备份状态、cron 心跳告警、定时任务手动执行与运行记录页面）与 AI 用量重构（日聚合幂等清理、跨年成本趋势与分摊、预算告警与可切硬拦截、模型单价/开关/限额在线策略、AiTask 队列监控重试唤醒），完成 E2E 与回归测试、`v0.30.0` 发版与生产部署闭环。
@@ -1329,5 +1331,4 @@ CI 兜底核查：若本机有 `gh` 且已登录，执行 `gh run list --branch 
    （若下一整点还没到，上一条 cron 记录可能尚未产生：手动触发的 `MANUAL` 记录应已存在，隔一个整点后再查确认出现 `triggerType='CRON'` 的新记录；生产 DB 用户名以服务器实际 `.env` 为准，不用假设值硬查——可改用 `cd /opt/qt && set -a && . ./.env && set +a && npx prisma db execute` 不适用 SELECT，改用 `node -e` 通过项目 `prisma` 客户端只读查询 `prisma.jobRun.findMany({ where: { triggerType: "CRON" }, orderBy: { startedAt: "desc" }, take: 5 })` 最稳妥，不依赖 psql 用户名！）
 
 全部核对通过后，整理汇报：新菜单 5 模块功能变化、修复的历史隐藏问题清单、版本号 `v0.30.0`、已跑验证命令与结果、线上部署与验证结果。
-
 

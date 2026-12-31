@@ -1,5 +1,7 @@
 # qt-biz 全项目代码审查与修复计划
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 对 qt-biz 全项目进行代码审查，修复发现的类型安全、金额计算、行级隔离和 lint 违规问题，并确保 typecheck / lint / tests / build 全部通过。

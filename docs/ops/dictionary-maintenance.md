@@ -1,118 +1,144 @@
-# 数据字典与参数维护说明(v0.30.0 起)
+# 数据字典与在线参数维护说明
 
-> 现行文档对应左侧【系统 → 字典与参数】（`/admin/dictionaries`）的两个 Tab：`数据字典` 与 `业务参数`。进入该页面菜单需 `SYSTEM_CONFIG.READ`。
->
-> 字典相关有三个不同层次的定义文件，职责不要混淆：
-> - **管理端分组与可写性权威**：`lib/dictionary/registry.ts` 的 `DICT_CATEGORY_SPECS`（17 个 UI 类目 = 5 可维护 + 10 系统只读 + 2 历史归档，`isDictEditable()` 决定能否写）。
-> - **API 类目白名单**：`lib/dictionary/categories.ts` 的 `ALLOWED_DICTIONARY_CATEGORIES`（16 类 = 5 个可维护类目 + 9 个枚举/状态机类目 + 2 个历史归档；不含 `REGION`）。
-> - **种子初始条目来源**：`scripts/shared/dict-defs.ts` 的 `DICT_DEFS`（17 个种子 category = 上述 16 类 + 预留的 `PERSONNEL_CERT_TYPE`，不含由区域同步脚本管理的 `REGION`）。`prisma/seed.ts` 与 `scripts/shared/seed-dicts.ts` 都从这里 import；它只定义**种子初始值**，不再单独决定页面能维护哪些类目。
+> 最近核对：2026-12-31（代码基线 v0.31.1）。字典条目存 `Dictionary` 表；在线参数覆盖存 `SystemConfig` 表（白名单 23 项）。本文写清仓库里三套字典清单的差异，避免维护改错文件。
 
-## 一、三组类目与维护边界
+## 1. 真源文件与三套清单关系
 
-| 管理端分组 | 类目数 | 用途与消费方 | 维护方式 |
-|---|---|---|---|
-| **可维护字典**（`editable`） | **5**：客户行业 `CUSTOMER_INDUSTRY`、客户来源 `CUSTOMER_SOURCE`、服务类型 `SERVICE_TYPE`、最高学历 `EDUCATION_LEVEL`、员工合同类型 `CONTRACT_TYPE` | 分别绑定 `Customer.industry`、`Customer.sourceChannel`、`Contract.serviceType`、`EmployeeProfile.education`、`EmployeeProfile.contractType`；供业务表单下拉、筛选、列表与详情 label 展示 | 在【字典与参数 → 数据字典】新增、改 label/sort、启停、批量启停、导入/导出；后端 `isDictEditable` 强校验 |
-| **系统内置枚举**（`system`） | **10**：上述 16 类白名单中的 9 个枚举/状态机类目（客户类型、客户规模、合同付款方式、发票类型、收款方式、审批动作、合同状态、开票状态、回款状态）+ `REGION` 行政区域树 | code 受 TS 枚举、后端 Zod 或状态机约束；`REGION` 由省市区同步脚本/迁移统一管理 | **页面与 service 双重只读**（写接口拒写），仅可查看、检索与导出 |
-| **历史归档**（`archived`） | **2**：跟进方式 `FOLLOW_METHOD`、跟进结果 `FOLLOW_RESULT` | 原客户跟进（`FollowUp`）功能已于 2026-06 下线，仅为历史字典数据保留查阅 | **只读且标记 `deprecated`**：不支持新增、编辑、启停或导入 |
+| 位置 | 符号 | 作用 |
+|---|---|---|
+| `lib/dictionary/registry.ts` | `DICT_CATEGORY_SPECS` | **管理页分组与可写边界权威来源**：17 个页面类目（5 可维护 + 10 系统只读 + 2 历史归档）、label、`shape`（table/tree）、`binding` 绑定字段、`isDictEditable(category)` |
+| `lib/dictionary/categories.ts` | `ALLOWED_DICTIONARY_CATEGORIES` / `dictCategoryEnum` | **16 项 API 白名单**（等于上面 17 项减去 `REGION`，包含 2 个归档 `FOLLOW_*`），用于 `dictCreateSchema` 和 `listAll` 显式 `category` 参数校验 |
+| `scripts/shared/dict-defs.ts` | `DICT_DEFS` | **种子初始数据**：107 条、17 个种子类目 = 16 项 API 白名单全部种子 + 预留未注册的 `PERSONNEL_CERT_TYPE`（7 条）；**不含 `REGION`** |
+| `lib/dictionary/domain.ts` | `DICT_META` / `DICT_DOMAINS` / `categoriesInDomain` | 旧业务域分组与元数据；加载时只对 `DICT_META` 已存在的键从 specs 同步 `label/readonly/description`（保留 `meta.shape`），**不会自动补新 spec 键或删除旧键** |
+| `lib/shared/system-config-schema.ts` | `CONFIG_SPECS` | **23 项在线参数白名单**（`system` 10、`operationLog` 1、`ai` 12），定义类型、默认值、`envKey` 回退、Zod 校验、写权限和单位 |
+| `server/services/system/config.ts` | `getConfig` / `ensureConfigFresh` / `writeConfigOverrides` / `resetConfigOverrides` | 在线参数三级回退、15s 进程缓存、保存/恢复默认事务与审计 |
 
-**为什么只开放这 5 类可维护**：它们直接作为字符串 code 存入对应业务字段，页面改 label 或停用能一致反映到下拉与历史 labelMap。其余 9 个枚举/状态机类目的 code 被后端校验与状态流转硬约束，`REGION` 由行政树同步管理，跟进方式/结果对应的业务功能已下线；把它们开放编辑会让后台改动与真实业务规则脱节（见 §六）。
+三个集合的关系一句话记牢：
 
-## 二、类目数量关系与权限
-
-数量关系一句话记住：**管理页显示 17 类（5 + 10 + 2）；API 管理白名单 16 类（17 类去掉 `REGION`）；种子 `DICT_DEFS` 覆盖另外 17 个 category（16 类白名单加 `PERSONNEL_CERT_TYPE`）**。
-
-- `PERSONNEL_CERT_TYPE` 不在 UI 17 类中，也不在 `ALLOWED_DICTIONARY_CATEGORIES` 中：分页/关键字/含停用的管理查询和写入会被拒绝；不带分页/筛选参数的旧式 `GET /api/dictionaries?category=PERSONNEL_CERT_TYPE` 兼容分支仍可直读启用项。
-- **菜单权限 vs 字典 API 兼容权限**：左侧【系统 → 字典与参数】菜单要求 `SYSTEM_CONFIG.READ`。字典 service 的 `requireDictManage` 对非 `EXPORT` 操作允许 `SYSTEM_CONFIG` 对应 action **或**旧 `DICTIONARY` 对应 action 任一命中；因此内置非 ADMIN 角色（默认只有 `DICTIONARY.READ`）仍能调用 `useDict` 读取启用下拉，但看不到「字典与参数」菜单。导出（`/api/dictionaries/export`）只认 `SYSTEM_CONFIG.EXPORT`；下载导入模板要求 `CREATE`。
-- 全局 label 映射 `GET /api/dictionaries?view=labelMap&category=...` 登录即可读，覆盖启用与停用项，供历史数据中文回显。
-
-## 三、权威来源与真实消费口径
-
-- **管理页侧栏、分组标题、只读原因与绑定统计字段**：`lib/dictionary/registry.ts` 的 `DICT_CATEGORY_SPECS`；`lib/dictionary/domain.ts` 的 `DICT_META` 在模块加载时会按它同步已存在条目的 `readonly`、label 与 description。
-- **允许进入管理分页/新增接口的 category 集合**：`lib/dictionary/categories.ts` 的 `ALLOWED_DICTIONARY_CATEGORIES`（16 类）。写入还需再过 `isDictEditable(category)`（只放行 5 类）。
-- **初始种子条目**：`scripts/shared/dict-defs.ts` 的 `DICT_DEFS`（去掉了已下线的 `CUSTOMER_STATUS` 与从未进白名单的 `PROJECT_STATUS`）。`REGION` 不在 `DICT_DEFS` 中，由区域同步/迁移脚本维护。
-- **下拉与展示**：业务下拉用 `useDict(category)` 只拉 `isActive=true` 项；列表/详情/表单中文 label 用 `useDictLabelMap(category)` 拉全量（含停用）`code → label` 映射。`SERVICE_TYPE` 中 `LEGACY-` 前缀条目仍可通过 `groupDictByLegacy` 分组展示；固定状态徽章/PDF 若直接引用 `lib/shared/enum-maps.ts` 的状态枚举 map，则按该 map 显示。
-
-## 四、修改字典条目流程
-
-### 1. 改 label / 排序 / 启停（仅 5 类可维护字典）
-
-进入【系统 → 字典与参数 → 数据字典】，左侧选「可维护字典」下的类目后操作，**不需要改代码或重启服务**：
-- `label` 最长 80 字符，`sort` 为 0～9999 整数（列表默认按 `sort asc, code asc` 排列）。写操作要求 `SYSTEM_CONFIG.UPDATE`（或旧 `DICTIONARY.UPDATE`），新增要求 `CREATE`。
-- 启停可单行切换或用「批量启停」（`POST /api/dictionaries/batch-status`，一次仅处理同一可维护类目）。
-- 页面在写操作完成后调用 `refreshDict(category)`：同标签页的启用下拉 `useDict` 与中文映射 `useDictLabelMap` 都会刷新。慢请求返回有乱序保护，不会用旧响应覆盖已切换的新视图；重排时对相同 `sort` 值也能稳定提交并保持顺序。
-
-### 2. 新增条目与编码规则（仅 5 类）
-
-选对应可维护类目点「新增字典项」，填 code + label + sort（可维护 5 类均为平铺表，`parentCode` 不用于它们）。**CODE 建后不可改**（`dictUpdateSchema` 只接受 `label`/`sort`/`isActive`；改业务编码需要新建编码再停用旧编码）。
-
-> **code 规则**：`/^[A-Z][A-Z0-9_.]*$/` 且最长 40 字符（允许点号，如 `SERVICE.01`），同一 `(category, code)` 数据库唯一。不要用全小写、中划线或数字起始的 code。
-
-### 3. 加新类目(罕见)
-
-新增一个管理页可见类目不能只改 `DICT_DEFS`，需同步评估并修改：
-1. `lib/dictionary/registry.ts` 的 `DICT_CATEGORY_SPECS`（分组、label、只读性、形态、说明；若为可维护类还需声明 `binding` 模型与字段，才能统计引用数/查明细）。
-2. `lib/dictionary/categories.ts` 的 `ALLOWED_DICTIONARY_CATEGORIES` 与 `DICTIONARY_CATEGORY_LABEL`（若允许进入管理 API）。
-3. `lib/dictionary/domain.ts` 的 `DICT_META`、`CATEGORY_DOMAIN_MAP`（以及新域对应的 `DICT_DOMAINS`）；模块加载时的注册表对齐循环只更新 `DICT_META` 中已存在的键，新类目必须显式补 `DICT_META` 条目。
-4. 若需要初始种子数据，在 `scripts/shared/dict-defs.ts` 的 `DICT_DEFS` 添加条目；若希望业务表单使用，还要在对应业务表单接入 `useDict` / `useDictLabelMap`，并补权限与集成测试。
-
-### 4. 引用保护、停用与导入导出
-
-- **引用计数与明细**：5 类可维护字典列表显示「业务引用」数（统计未软删 `Customer`/`Contract`；员工档案统计未软删 `EmployeeProfile` 且关联 `User` 未软删），点击可分页查看引用记录标题、副标题并跳转对应详情。
-- **停用即保护，绝不硬删**：`DELETE /api/dictionaries/[id]` 在 service 中执行软停用 `isActive=false`。有引用项仍可在确认后停用——页面弹窗明示当前引用条数与影响；停用后新业务下拉不再返回该项，但历史数据因全量 labelMap 仍显示中文名。编辑已有该值时，表单 Select 会追加一个禁用的「中文名（已停用）」选项保留当前值，避免保存无关字段时误清空或回显裸 code。**不要**绕过应用直接用 SQL 物理删 `Dictionary` 行。
-- **Excel 导入**：下载模板（含「导入数据」「填写说明」两个 sheet）后上传 `.xlsx`（≤2MB、数据行 1～2000 行，列 `编码/名称/排序`）。先走 `/api/dictionaries/import/preview` 预检再 commit：
-  - `createOnly`（仅新增）：文件内部重复编码或库内已存在编码均报错，新编码默认 `isActive=true`。
-  - `upsertLabel`（新增并更新名称）：新编码新增并默认启用；已有编码更新 `label` 及显式填写的 `sort`（未填 sort 保留原排序），**不改变原 `isActive`**。
-  - 任一行校验失败整批拒绝、不部分入库；成功提交写 `DICT_IMPORT` 审计。
-- **Excel 导出**：`GET /api/dictionaries/export?category=...` 导出该类目全部条目（含停用），列含编码、名称、排序、启用状态、业务引用数（只读类目显示 `—`）与最近更新时间；需 `SYSTEM_CONFIG.EXPORT`。
-
-## 五、生产部署顺序
-
-### 日常升级（现有生产库）
-
-直接走标准部署（见 [deploy-current.md](deploy-current.md)）。日常 `deploy.sh` 按顺序执行 `sync-cron.sh`（前置同步阶段）、`prisma migrate deploy`、`release:publish`、`seed-roles.ts --preserve-permissions`，然后重启 `qt-app.service`；**不会执行全量 `npm run seed` 或 `seed-dicts`**：
-- **角色权限、字典与在线参数跨部署保留**：`seed-roles.ts --preserve-permissions` 对已存在的 5 个内置角色只执行 `update: { isSystem: true }`，**绝不覆盖** DB 中的 `permissions`、`name`、`description`；只有缺失的内置角色才按代码默认矩阵 `create` 补建，`system` 占位用户照旧 upsert。数据库迁移负责把默认权限新增/角色兼容映射**一次性幂等合并**到 `Role.permissions`，之后日常部署不再用代码矩阵重置权限。因此：① 迁移合入的权限映射保留；② 管理员在【角色权限】页给内置角色（含给非 ADMIN 角色授 `AI_USAGE`/`SYSTEM_*` 等）额外做的自定义授权在后续日常部署后仍然有效；③ 在线改过的字典 `label`/`sort`/启停状态与 `SystemConfig` 参数覆盖也原样保留。
-- **手动重置命令要分清**：只有运维**手动执行不带参数的 `npm run seed-roles`**（直接 `tsx` 调用时不传 `--preserve-permissions`）才会把 5 个内置角色的 `permissions`/`name`/`description` 重置回静态 `ROLE_PERMISSIONS`；显式执行全量 `npm run seed` 也会经 `prisma/seed.ts` 把内置角色重置回代码矩阵。运维日常补跑部署种子步骤时务必带 `--preserve-permissions`（`deploy.sh` 告警中给出的补跑命令已带该参数）。
-- `scripts/shared/seed-dicts.ts` 的 upsert 是 `update: { label, sort }`（保留已有行 `isActive` 不变）：**手工重跑 `npm run seed-dicts` 会把 `DICT_DEFS` 收录条目的 label 和 sort 覆盖回种子初始值**！若确需重跑，先用字典导出功能备份，并知悉自定义新增但不在 `DICT_DEFS` 中的编码不会被删。
-
-### 全新装机初始化（空库一次性）
-
-全新库请先按 `AGENTS.md` / [db-bootstrap.md](db-bootstrap.md) 准备 `qt_app` 角色并通过统一入口 `bash scripts/shared/migrate-deploy.sh` 应用迁移（含已知 fresh DB 雷区补偿与新表 `qt_app` GRANT），再执行：
-
-```bash
-# 一次性写入 5 内置角色 + system actor + 5 部门 + DICT_DEFS 初始字典
-npm run seed
-
-# 创建首个管理员
-npm run create-admin -- --employeeNo admin --name "系统管理员" --email admin@example.com --password '<强密码>'
+```text
+管理页 DICT_CATEGORY_SPECS（17） = 可维护 5 + 系统只读 10（含 REGION）+ 归档 2
+API 白名单 ALLOWED（16）          = 上述 17 项去掉 REGION（含归档 2）
+种子 DICT_DEFS 类目（17）         = API 白名单 16 + 预留 PERSONNEL_CERT_TYPE（无 REGION）
 ```
 
-系统初始账号（开发/测试环境）另用 `npm run seed:dev-users`。初始化完成后字典与参数的日常维护都转到页面进行。
+由此推出几个容易踩坑的事实：
 
-## 六、为什么系统枚举不做“逐步开放编辑”(现行设计约束)
+- **`REGION` 怎么在页面显示**：`DictManageTab` 对 `REGION` 固定请求 `/api/dictionaries?category=REGION&tree=true`。不带分页/`includeInactive`/关键词参数的 `?category=` 请求命中 `app/api/dictionaries/route.ts` 的 **legacy 快捷分支**：只要求 `requireDictManage(user, READ)`，直接按 category 查 `isActive=true`（`tree=true` 时 `buildDictTree`），**不经过 `listAll` 里的 `assertAllowedCategory`**。
+- **`PERSONNEL_CERT_TYPE` 为什么页面看不到却能 legacy 查到**：`dict-defs.ts` 文件头注释写明它“不在白名单，预留给人员证书模块，仅经 legacy `?category=` 分支可读”。它不在 specs、不在 `DICT_META`、不在 16 项白名单；`getDictSummary` 只遍历 specs 所以左侧目录和计数不含它。legacy 快捷分支不校验白名单故 `?category=PERSONNEL_CERT_TYPE` 能读到那 7 条；分页 `listAll({category:'PERSONNEL_CERT_TYPE'})` 则被 `assertAllowedCategory` 400 拒绝。
+- **业务表单省市区不用 `REGION` 表**：客户表单 `LocationCascader` 用静态生成的 `lib/shared/china-divisions.ts` 中的 `ZHEJIANG_DIVISIONS`（`npm run divisions` 从 `china-area-data` 生成，含杭州区划与镇街覆盖），不查 `Dictionary.REGION`。表里的 `REGION` 是早期 FineUI 迁移写入的 26 个 `R...` 旧区域遗留。全新库只跑 `npm run seed` 不生成 `REGION` 行，所以管理页 `REGION` 树为空属预期，不影响客户表单所在地选择。
 
-`CONTRACT_STATUS_MAP`、`INVOICE_STATUS_MAP`、`PAYMENT_STATUS_MAP` 等枚举/状态机映射由代码状态机和 Zod 校验共同约束（`CUSTOMER_STATUS_MAP` 已随 v0.5.0 下线，`PROJECT_STATUS_MAP` 更早已移除）。后台改字典 label 不会改变状态机允许的迁移路径，开放编辑只会制造“字典改了、业务不变”的假配置；同理，`REGION` 必须保持全国行政编码一致，跟进类字典对应的业务模块已下线。
+## 2. 管理页 17 个类目边界
 
-因此 v0.30.0 的正式架构决定是**固定 5 类可维护业务字典 + 10 类系统只读 + 2 类历史归档**，而不是把“把 16 类全部字典化”继续列为待办。未来若业务确实要把某个新字段做成字典驱动，应按 §四.3 新增独立可维护类目并直接以 code 落业务字段，而不是开放既有状态机枚举。
+入口：【系统 → 字典与参数 → 数据字典】（`/admin/dictionaries?tab=dict`），**页面本身要求 `SYSTEM_CONFIG.READ`**（默认只有 ADMIN 能进）。左侧按 `spec.group` 分三组。
 
-## 七、缓存机制与已知限制
+### 2.1 可维护字典（5 类，`group='editable'`, `readonly=false`）
 
-- **启用下拉缓存**：`lib/client/dict-client.ts` 的 `useDict(category)` 同时维护模块级 `Map` 与 SWR key `["dict", category]`，数据来自 `/api/dictionaries?category=<cat>`（只返回 `isActive=true`，按 `sort` 排序）；SWR 配置 `revalidateOnMount: !cache.has(category)`，因此模块 `Map` 命中时再次 mount 或 SPA 内切换路由都不会重新请求。
-- **全量 labelMap 缓存**：`useDictLabelMap(category)` 使用 SWR key `["dict-label-map", category]`，请求 `/api/dictionaries?view=labelMap&category=...`，`revalidateOnFocus=false`，覆盖含停用项的中文名。
-- **同标签页刷新**：字典管理页新增/编辑/启停/批量操作完成后调用 `refreshDict(category)`，清模块 `Map` 缓存、重新拉启用列表，无重验证地更新 `["dict", category]`，并触发 `["dict-label-map", category]` 重新拉取；当前标签页内下拉和历史 label 即刻一致。
-- **跨标签页不主动广播**：没有 BroadcastChannel 推送，且其它标签页的模块级 `Map` 同样已命中缓存；其它已打开的标签页需**刷新整个页面**（或关闭后重开标签页）才能拉到最新字典下拉与 label——SPA 内路由切换不会清该缓存、不会触发重新拉取（与本节“同标签页刷新”由 `refreshDict` 主动清缓存的路径不同）。直接 SQL 改库同样不会触发前端缓存刷新，应避免手工改库。
+| category | 页面标签 | 业务绑定（引用计数来源） | 消费位置 |
+|---|---|---|---|
+| `CUSTOMER_INDUSTRY` | 客户行业 | `Customer.industry` | 客户新增/编辑下拉与列表筛选 |
+| `CUSTOMER_SOURCE` | 客户来源 | `Customer.sourceChannel` | 客户表单与筛选 |
+| `SERVICE_TYPE` | 服务类型 | `Contract.serviceType` | 合同表单、筛选与统计；含 `LEGACY-*` 历史编码（分组展示） |
+| `EDUCATION_LEVEL` | 最高学历 | `EmployeeProfile.education` | 员工档案最高学历与学历子表下拉 |
+| `CONTRACT_TYPE` | 员工合同类型（员工档案） | `EmployeeProfile.contractType` | 员工档案劳动合同性质下拉；**不是业务销售合同类型** |
 
-## 八、在线参数白名单（23 项，免重启）
+### 2.2 系统只读（10 类，`group='system'`, `readonly=true`）
 
-在线参数与数据字典同属系统配置在线治理能力，但存储在 `SystemConfig` 表、分散在下列三处页面维护，并由 `lib/shared/system-config-schema.ts` 的 `CONFIG_SPECS` 严格白名单控制（共 23 项，不在白名单内的 key 写入直接 400）：
+- 9 个平铺类目：`CUSTOMER_TYPE`、`CUSTOMER_SCALE`、`CONTRACT_PAYMENT_METHOD`、`INVOICE_TYPE`、`PAYMENT_RECEIVE_METHOD`、`REVIEW_ACTION`、`CONTRACT_STATUS`、`INVOICE_STATUS`、`PAYMENT_STATUS`；加 1 个树形类目 `REGION`（`shape='tree'`）。
+- 全部只读查看；即使角色矩阵授了 `SYSTEM_CONFIG.UPDATE` 或旧 `DICTIONARY.UPDATE`，`assertWritableCategory` 仍返回 403。
+- **为什么不开放状态枚举编辑**：状态值由 `lib/types/enums.ts`、Zod、状态机 service 与标签映射共同约束。改数据库字典 label 不会改变状态机允许的 code，开放编辑只会造成“字典改了、业务没变”的假配置。
 
-| 所在页面位置 | scope | 项数 | 查看 / 修改权限 | 参数范围 |
+### 2.3 历史归档（2 类，`group='archived'`, `readonly=true`, `deprecated=true`）
+
+`FOLLOW_METHOD`、`FOLLOW_RESULT` 是 2026-06 下线的客户跟进遗留字典，仅供历史数据与审计追溯查看，后端拒写，新功能不要再接入。
+
+## 3. 日常维护操作规则
+
+### 3.1 权限规则
+
+1. **页面门禁**：`/admin/dictionaries` 要求 `SYSTEM_CONFIG.READ`。只有旧 `DICTIONARY.READ` 的角色可以正常在业务表单拉下拉，但进不了管理页。
+2. **Service `requireDictManage(action)`**：非 `EXPORT` 操作接受 `SYSTEM_CONFIG.<action>` 或旧 `DICTIONARY.<action>` 任一；`EXPORT` **只认 `SYSTEM_CONFIG.EXPORT`**。
+3. **类目写权限**：所有写操作还过 `assertWritableCategory`（`isDictEditable`），只允许 5 个可维护类目。`DELETE /api/dictionaries/[id]` 执行软停用 `isActive=false`，不物理删除。
+
+### 3.2 新增、编辑、排序、启停与引用保护
+
+- `code`：正则 `^[A-Z][A-Z0-9_.]*$`，最长 40 字符，同 `(category, code)` 唯一，重复新增抛 409；**建后不可改**（`dictUpdateSchema` 只收 `label/sort/isActive`）。5 个可维护类目均为平铺表（create schema 虽允许可选 `parentCode` 并校验同 category 父项存在，业务维护不需要填）。
+- `label`：trim 非空、最长 80 字；`sort`：0～9999 整数（默认 0），列表按 `sort asc, code asc` 排序。
+- **停用即保护、绝不硬删**：停用后新业务下拉 `useDict` 不再返回，但历史记录用 `useDictLabelMap`（含停用项）仍显示中文名；编辑含旧值的历史记录时表单通过 `lib/shared/dict-options.ts` 注入禁用的“中文名（已停用）”保留选项，避免保存其他字段误清空。
+- **后端强校验的不对称边界**：合同 `serviceType` 在 `createContract/updateContract` 里有 `assertServiceTypeInDict`：必须存在，未启用时只允许编辑保留原值（`code === previousCode`），新建或改选停用项报 400。客户 `industry/sourceChannel` 与档案 `education/contractType` 的 Zod 主要是字符串长度限制，**没有同等 service 字典启用校验**，主要靠下拉与停用保留选项约束。开发者不要默认 5 类都有 service code 白名单拦截。
+- **引用计数与明细**：5 个可维护类目显示 `usageCount`，可点击查看引用记录并跳转详情（排除软删客户/合同；员工档案额外排除关联软删 `User`）。其余类目引用计数显示 `—`。
+
+### 3.3 Excel 导入与导出
+
+- 导入入口需 `requireDictManage(CREATE)`（`upsertLabel` 若包含已存在编码的更新项，commit 时还会逐项要求 `UPDATE` 权限）。文件限制：`.xlsx` ≤**2MB**，有效数据 **1～2000 行**，列为 `编码 / 名称 / 排序`（模板 sheet 还有“填写说明”）。**编码和名称都为空的行直接跳过**（即使残留排序或格式也不生成幽灵行）。
+- 流程：下载模板 → 填数据 → 上传调 `/api/dictionaries/import/preview` 预检 → 确认后调 `/api/dictionaries/import/commit` 提交。**任一行校验失败整批拒绝，绝不部分入库**，全部成功在一个事务里写入并写 `DICT_IMPORT` 审计。
+- 两种模式：
+  - `createOnly`（仅新增）：文件内部重复 code 或库内已存在 code 均报错；新增项默认 `isActive=true`。
+  - `upsertLabel`（新增并更新名称）：新编码新增并默认启用；已有编码更新 `label` 以及**显式填写了的 `sort`**（未填 sort 保留原排序），**绝不改变原 `isActive` 状态**，也不改 `code`。
+- 导出 `GET /api/dictionaries/export?category=...`：导出该类目全部条目（含停用），列含编码、名称、排序、状态、业务引用数（只读类目不适用）和更新时间；文件名 `数据字典_<类目名>_<日期>.xlsx`，权限只认 `SYSTEM_CONFIG.EXPORT`。
+
+## 4. 新增或调整字典类目的开发清单
+
+日常业务“改 label/启停已有可维护条目”不用改代码。只有当业务真的新增一种由 `code` 落业务字段的字典类目时才动代码，按下面清单检查：
+
+1. `lib/dictionary/registry.ts`：在 `DICT_CATEGORY_SPECS` 加 `DictCategorySpec`；若可维护，声明 `binding: { model: 'customer'|'contract'|'employeeProfile', field: ... }`（类型 `DictBinding` 目前限定这三模型五字段联合类型，绑定新字段时需同步扩展 `DictBinding` 类型与 `countUsagesByCode` 查询分支！）。
+2. `lib/dictionary/categories.ts`：若非特殊树类目需要进入 16 项 API 白名单与创建校验，同步 `ALLOWED_DICTIONARY_CATEGORIES` 与 `DICTIONARY_CATEGORY_LABEL`（若决定支持 REGION 式特殊入口，明确是否加白名单及对应树/分页路由分支）。
+3. `lib/dictionary/domain.ts`：在 `DICT_META` 和 `CATEGORY_DOMAIN_MAP` 显式加键与所属域（因为加载同步循环只更新 `DICT_META` 已存在的键，漏加 `DICT_META` 会导致 `DICT_META[cat]` undefined）。
+4. `lib/dictionary/tree.ts` / `useDict` 调用点：树形类目确认 `parentCode` 建树与循环父级保护，平铺类目确认表单用 `useDict` 和 `useDictLabelMap` 接入。
+5. 种子数据：需要初始条目时在 `scripts/shared/dict-defs.ts` 添加（评估是否放进 `ALLOWED` 与页面 spec，三者不一致要有明确理由并写测试）。状态/固定枚举**不要**因为想改标签就做成可维护字典。
+6. 补测试：页面分组、`requireDictManage` 权限与旧 `DICTIONARY` 兼容、非可维护类目拒写、停用 labelMap 保留、引用计数软删过滤、导入整批回滚与权限测试。
+
+## 5. 缓存机制与跨标签页限制
+
+- `lib/client/dict-client.ts` 的 `useDict(category)`：内部维护模块级 `Map<string, DictItem[]>`，同时用 SWR key `["dict", category]`（`fallbackData` 取 Map，`revalidateOnMount: !cache.has(category)`）。首次拉 `/api/dictionaries?category=...`（legacy 分支返回启用 `{code,label}`）成功后写 Map 和 React state。Map 一旦命中，SPA 内再次挂载或切路由**不会重新请求**。
+- `useDictLabelMap(category)`：SWR key `["dict-label-map", category]`，请求 `/api/dictionaries?view=labelMap&category=...`（route 先 `requireSession()`，`getDictLabelMap` 查询含停用行返回 `{code: label}`），`revalidateOnFocus=false`，同标签页内切窗口焦点不重拉。
+- **本标签页主动刷新**：管理页写操作完成后调 `refreshDict(category)`：清 Map → 重新 fetch 启用列表写回 Map → `mutate(["dict", category], data, { revalidate:false })` 更新所有挂载的 `useDict` → `mutate(["dict-label-map", category])` 重拉全量中文映射。慢请求/切换类目时组件内有 selectedCategory 等保护避免串显（见 `DictManageTab`）。
+- **跨标签页不自动同步**：没有 BroadcastChannel，其他标签页各自的模块 Map 和 SWR 缓存仍然命中旧值，且 `revalidateOnFocus=false`。改完字典后让其他标签页用户**整页刷新（F5）**；直接 SQL 改 `Dictionary` 也不会触发 `refreshDict` 或审计，禁止绕过应用改字典。
+
+## 6. 三个手工脚本各自会改什么（防误跑）
+
+| 命令 | 实际行为 | 风险提醒 |
+|---|---|---|
+| `npm run seed`（`prisma/seed.ts`） | upsert 5 内置角色并把 `permissions/name/description` 重置为代码默认矩阵；upsert `system` 占位 user；对 `DICT_DEFS` 做 `upsert`（`update: { label, sort }`，保留已有 `isActive`）并 upsert 5 个种子部门（3 顶级 + 技术部 2 子部门） | **仅限全新空库初始化一次**。生产日常部署绝不跑；不要在已有自定义权限/字典改名的库上跑 |
+| `npm run seed-dicts`（`scripts/shared/seed-dicts.ts`） | 对 `DICT_DEFS` 逐条 `upsert`：`create` 全字段，`update: { label, sort }`（**保留已有 `isActive` 不变**），不删除额外编码 | 会把种子内条目的中文名与排序**重置回初始值**（你在页面上改过的 label 会丢）。确需重跑先用字典导出备份 |
+| `npm run sync-dict`（`scripts/shared/sync-dict-from-enum.ts`） | 名字叫“枚举同步器”，但当前 `TARGETS` 白名单**只有 `CONTRACT_STATUS` 一类**（文件头注释提其他业务枚举是过时注释）。规则：enum 有 DB 缺则 insert，已有则更新 `label/sort` 并强制 `isActive=true`，enum 没有但 DB active 则软停用 `isActive=false` | 支持 `--dry-run`、`--only=CONTRACT_STATUS`。它不是全量字典同步器；不要凭文件名以为它会同步 16 个类目 |
+| `npm run divisions`（`scripts/shared/generate-divisions.cjs`） | 从 `china-area-data` 重新生成静态 `lib/shared/china-divisions.ts`（含杭州区划覆盖逻辑），**不写数据库** | 产出文件已纳入 git，只有区划源数据调整时运行并提交生成的 ts 文件 |
+
+### 日常部署为什么不会冲掉线上字典和权限
+
+`scripts/prod/deploy.sh` 只依次跑：迁移 `prisma migrate deploy`（迁移里可能有针对特定版本的幂等一次性权限/结构变更）→ `release:publish` → `seed-roles.ts --preserve-permissions` → 重启应用。
+
+- `seed-roles --preserve-permissions` 对已存在的 5 个内置角色 update 只写 `{ isSystem: true }`，不动 `permissions/name/description`；只补建缺失角色（按代码 `ROLE_PERMISSIONS`）并照旧 upsert `system` 占位用户。
+- 部署**不执行** `npm run seed` 或 `seed-dicts`，所以页面改过的字典 `label/sort/isActive` 与 `SystemConfig` 在线覆盖跨部署保留。
+- 手动补跑部署角色步骤必须带参：`npx tsx scripts/shared/seed-roles.ts --preserve-permissions`（npm 调用写法 `npm run seed-roles -- --preserve-permissions`）。不带参会全量重置内置角色权限/名称/描述。
+
+## 7. 在线参数白名单（23 项，免重启）
+
+在线参数与字典共用“系统在线配置”治理思路，但存 `SystemConfig(key, value JSON)`，由 `CONFIG_SPECS` 严格白名单控制（不在 23 项内的 key 写入直接 400）。
+
+### 7.1 参数分布与所在页面
+
+| 所在页面 | scope | 项数 | 查看 / 修改权限 | 包含的参数 key（默认值） |
 |---|---|---|---|---|
-| 【系统 → 字典与参数 → 业务参数】 | `system` | **10** | `SYSTEM_CONFIG.READ` / `SYSTEM_CONFIG.UPDATE` | 合同到期提醒档位（默认 30/7/1 天）、发票逾期提醒天数（30）、证书临期提醒档位（30/15/7）、生效后未开票天数（30）、开票后回款缺口天数（30）、提醒冷却天数（14，范围 1～90）；消息已读自动归档天数（90，回退 `MESSAGE_ARCHIVE_AFTER_DAYS`）、软删消息自动清除天数（30，回退 `MESSAGE_RECYCLE_PURGE_DAYS`）；账号连续失败锁定阈值（5 次）与首次锁定时长（15 分钟）。达到阈值后下一次锁定仍取首次时长，达到 `阈值 + 1` 次失败后的锁定取 `max(60 分钟, 4 × 首次锁定时长)` |
-| 【系统 → 审计日志 → 留存治理】 | `operationLog` | **1** | `OPERATION_LOG.READ` / `OPERATION_LOG.UPDATE` | `operationLog.retentionYears` 操作日志保留年限（默认 5 年，整数 3～10 年） |
-| 【系统 → AI 用量与任务 → AI 策略】 | `ai` | **12** | `AI_USAGE.READ` / `AI_USAGE.UPDATE` | 3 个开关 `ai.enabled`/`ai.prefillEnabled`/`ai.reviewEnabled`（分别回退 `DEEPSEEK_ENABLED`/`DEEPSEEK_PREFILL_ENABLED`/`DEEPSEEK_REVIEW_ENABLED`）；2 个小时限额 `ai.prefillHourlyLimit`(30)/`ai.reviewHourlyLimit`(20)；模型 Token 单价 `ai.modelPricesUsdPer1M` 与 OCR 每页单价 `ai.ocrPriceUsdPerPage`(默认 `0.000225` USD，即 $0.225/千页)；日成本上限 `ai.dailyCostLimitUsd`(默认 5，回退 `AI_DAILY_COST_LIMIT_USD`)；月预算 `ai.monthlyBudgetUsd`(默认空=不限)、`ai.budgetMode`(默认 `WARN`，可切 `BLOCK`)、预警比例 `ai.budgetWarnPercent`(默认 80，50～100)；用量明细留存天数 `ai.usageDetailRetentionDays`(默认 180，30～730) |
+| 【系统 → 字典与参数 → 业务参数】（`/admin/dictionaries?tab=params`） | `system` | **10** | `SYSTEM_CONFIG.READ` / `SYSTEM_CONFIG.UPDATE` | `contract.expireRemindDays`（`[30,7,1]` 天）、`invoice.overdueRemindDays`（30 天）、`certificate.expireRemindDays`（`[30,15,7]` 天）、`linkage.noInvoiceDays`（30 天）、`linkage.invoicePaymentGapDays`（30 天）、`reminder.cooldownDays`（14 天，1～90）、`message.archiveAfterReadDays`（90 天，回退 `MESSAGE_ARCHIVE_AFTER_DAYS`）、`message.purgeDeletedAfterDays`（30 天，回退 `MESSAGE_RECYCLE_PURGE_DAYS`）、`security.userMaxFails`（5 次，3～20）、`security.userLockMinutes`（15 分钟，5～1440） |
+| 【系统 → 审计日志 → 留存治理】 | `operationLog` | **1** | `OPERATION_LOG.READ` / `OPERATION_LOG.UPDATE` | `operationLog.retentionYears`（5 年，整数 3～10） |
+| 【系统 → AI 用量与任务 → AI 策略】 | `ai` | **12** | `AI_USAGE.READ` / `AI_USAGE.UPDATE` | 开关：`ai.enabled`（回退 `DEEPSEEK_ENABLED`）、`ai.prefillEnabled`（回退 `DEEPSEEK_PREFILL_ENABLED`）、`ai.reviewEnabled`（回退 `DEEPSEEK_REVIEW_ENABLED`），默认均 `true`；小时限额：`ai.prefillHourlyLimit`（30）、`ai.reviewHourlyLimit`（20）（1～1000 次/小时）；单价：`ai.modelPricesUsdPer1M`（按模型的 cacheHit/cacheMiss/completion 价格表）、`ai.ocrPriceUsdPerPage`（`"0.000225"` USD/页）；预算：`ai.dailyCostLimitUsd`（`"5"`，回退 `AI_DAILY_COST_LIMIT_USD`）、`ai.monthlyBudgetUsd`（`null` 不限）、`ai.budgetMode`（`"WARN"` / `"BLOCK"`，默认 WARN）、`ai.budgetWarnPercent`（80，50～100）；留存：`ai.usageDetailRetentionDays`（180 天，30～730） |
 
-统一读取与写入规则：
-- **三级回退**：生效值按 **DB 覆盖 > env（仅该 spec 声明了 `envKey` 时）> 代码默认值** 解析；DB 或 env 值不符合该项 Zod schema 时打警告并继续落下一级，不让坏配置击穿业务。「恢复默认」删除对应 DB 覆盖行后重新按 env/默认解析。
-- **免重启生效**：Node 进程内缓存 TTL 为 **15 秒**（`CACHE_TTL_MS = 15_000`），读取接口/消费点按需 `ensureConfigFresh()`；保存（`PUT /api/system/config`）与恢复默认（`POST /api/system/config/reset`）在事务提交后立即重载本进程缓存。因此本进程立即生效，其它 Node 进程最迟在 15s TTL 到期后的下一次读取生效。缓存加载带请求序号，旧慢查询不会覆盖新写入后的缓存。
-- **事务、权限与审计**：保存与重置都在写库前完成全部键存在性、每项写权限、Zod 值校验与合并后的跨字段校验（`budgetMode=BLOCK` 时 `monthlyBudgetUsd` 必须为 >0 数值），随后在同一 DB 事务内 upsert/delete `SystemConfig` 并调用 `audit()` 写 `SYSTEM_CONFIG_UPDATE` / `SYSTEM_CONFIG_RESET`（entity 为 `SystemConfig`，entityId 为参数 key）；任一项失败全部回滚。
-- **密钥与未在线化配置**：`DEEPSEEK_API_KEY`、`CRON_SECRET` 只存 `.env`；模型名（`DEEPSEEK_MODEL`/`DEEPSEEK_EXTRACT_MODEL`/`DEEPSEEK_REVIEW_MODEL`）与经营解读开关 `DEEPSEEK_BUSINESS_REPORT_ENABLED` 仍从 env 读取，不在 23 项在线白名单内。AI 月度 `WARN` 预算预警只写页面横幅与 `OperationLog`（`AI_BUDGET_WARNING`），不发站内信、不改 `MessageType`；`BLOCK` 与 `operationLog` 归档规则详见用户手册 §12.8 与 §12.5。
+### 7.2 生效、校验与审计规则
+
+- **三级回退**：`resolveEffective(spec)` 候选顺序为 **DB 覆盖 → 该 spec 声明了 `envKey` 且 env 非空的 env 值（按类型 parse）→ `defaultValue`**。每层用 `spec.schema.safeParse` 校验，失败打 warn 落到下一级，不会让坏值击穿业务。“恢复默认”删除该 key 的 `SystemConfig` 行后回到 env/默认。
+- **档位类型 `daysList`**：接受 1～5 个 1～365 整数，Zod transform 自动**去重并按从大到小排序**（如 `[7,30,7]` 规范成 `[30,7]`）。
+- **跨字段校验**：保存和重置前基于“当前生效值 + 本次修改”计算合并结果；`ai.budgetMode === "BLOCK"` 时 `ai.monthlyBudgetUsd` 必须是 >0 且 ≤1,000,000 的数值字符串，否则整批拒绝。月 BLOCK 只拦真实上游调用，缓存命中免费放行；日成本上限 `ai.dailyCostLimitUsd` 是独立护栏。
+- **登录锁定参数联动**：`security.userMaxFails` 与 `security.userLockMinutes` 在 `server/auth/login-rate-limit.ts` 的 `recordUserFail` 消费（消费前 `ensureConfigFresh`）。达到 `userMaxFails` 第 N 次失败锁 `userLockMinutes`；继续累加到阈值后一档（`nextCount > userMaxFails`）锁 `max(60 分钟, 4 × userLockMinutes)`。距上次失败超过 30 分钟计数先衰减归零。
+- **缓存与多进程**：`CACHE_TTL_MS = 15_000`。读取端 `ensureConfigFresh()` 命中 TTL 直接返回；过期时复用 `inflight` Promise 合并并发加载，`latestIssuedSeq/lastAppliedSeq` 序号防止慢查询覆盖新写入。DB 读失败时保留现有 cache（无 cache 则空覆盖表）回退 env/默认。保存/重置在事务提交后 `await loadOverridesIntoCache()` 立即刷新本进程，多进程部署最迟 15s 收敛（当前生产单实例即立即生效）。
+- **事务与审计**：写入前在事务外一次性校验 key 已注册、逐项 `spec.writePermission`、单值 Zod 和跨字段规则；然后在同一 DB 事务内 upsert 或 `deleteMany` 删覆盖行并写 `SYSTEM_CONFIG_UPDATE` / `SYSTEM_CONFIG_RESET`（`entity='SystemConfig'`，`entityId=<参数 key>`，`diff` 记录 value/category/label），任一失败整批回滚。
+
+### 7.3 哪些配置不在 23 项里
+
+以下仍只从 `.env` / 进程环境读取，改后需重启 `qt-app.service`：
+
+- 密钥与连接：`DATABASE_URL`、`MIGRATION_DATABASE_URL`、`NEXTAUTH_SECRET`、`APP_ENC_KEY_HEX`、`CRON_SECRET`、`MINIO_*`。
+- AI 密钥、端点与模型名：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`（默认 `deepseek-flash`）、`DEEPSEEK_EXTRACT_MODEL`（默认 `deepseek-flash`）、`DEEPSEEK_REVIEW_MODEL`（默认 `deepseek-v4-pro`）。
+- 经营解读专属开关：`DEEPSEEK_BUSINESS_REPORT_ENABLED`（`isAiOutboundEnabled('BUSINESS_REPORT')` 先查在线 `ai.enabled` 再读这个 env，默认非 `"false"` 即开；不在 `CONFIG_SPECS` 内，因此页面 AI 策略里改不到它）。
+- 导出上限 `EXPORT_MAX_ROWS`、Cookie 协议 `FORCE_HTTPS`、日志完整载荷开关 `AUDIT_FULL_PAYLOAD`、备份目录 `BACKUP_DIR` 与 webhook `FEISHU_WEBHOOK_URL`（cron 脚本读取）。
+
+详细页面操作说明见 [用户手册 §12.2](../user/USER_MANUAL.md)；预算与归档的安全边界见 [系统架构与业务设计](../architecture/DESIGN-v3.md)。

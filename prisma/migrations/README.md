@@ -1,83 +1,128 @@
-# Prisma Migrations — 编年史
+# Prisma Migrations 说明与完整索引
 
-> 本目录下的 `2026MMDD_*` 文件是已经应用到生产 DB 的迁移，**不可重命名、不可改 SQL、不可删**（详见 [AGENTS.md](../../AGENTS.md) 与 [docs/ops/db-bootstrap.md](../../docs/ops/db-bootstrap.md) 第 3 节）。改动只能通过新增迁移完成。
->
-> 本 README 只做人类可读的索引，不替代 SQL；遇到疑问以 `migration.sql` 为准。
+> 本目录下的 `migration.sql` 是生产与测试数据库 schema 演进的历史合同。**已合并到 main 的迁移目录不可删除、重命名或修改 SQL**（详见 [AGENTS.md](../../AGENTS.md) 与 [数据库引导与迁移恢复](../../docs/ops/db-bootstrap.md)）。改动只能通过新增迁移目录完成。
+> 本 README 是人类可读索引与规则速查，不替代 SQL 原文；表中的“SQL 涉及对象”由脚本从各 `migration.sql` 去掉注释后机械抽取（含 DML 标 `(DML)`），动态 `EXECUTE` SQL 或 JSON 权限合并细节请直接打开原 SQL 核对。
 
-## 索引
+## 1. 不可变与演进规则
 
-| #  | 迁移 | 主题 | 影响表 | 摘要 |
-|----|------|------|--------|------|
-| 1  | `20260614_init` | 基线 | Role / User / Customer / Contract / Invoice / Payment / Message / Announcement / OperationLog / Dictionary / Department / Sequence / Attachment / WorkflowTemplate+Stage+Task+TaskInstance / Project / ProjectProgressLog / InvoiceAuditLog / ContactPerson / FollowUp / PaymentAllocation | 14 个早期迁移 squash 后的 init。建 23 张业务表 + 全部 FK + RLS（Customer/Contract/Project/Invoice/Payment 五表启用） |
-| 2  | `20260615_company_assets` | 资产 | CompanyAsset(后下线) / Attachment | 建企业资产库 v1：CompanyAsset + Attachment.assetId + RLS。**已被 20260628 移除** |
-| 3  | `20260615_dictionary_parent_code` | 字典 | Dictionary | Dictionary.parentCode 字段 + 唯一索引，支持树形字典（REGION 三级、SERVICE_TYPE 平铺） |
-| 4  | `20260615_drop_project_milestones` | 项目清理 | Project | Project.milestones 字段移除（v0.3.1 物理清理） |
-| 5  | `20260616_contract_signer` | 合同 | Contract | Contract.signerId + FK + 索引；回填 createdById 后置 NOT NULL |
-| 6  | `20260621_admin_role_seed` | RBAC | Role | 预置 ADMIN 角色，确保 `20260621_user_is_system` 的 DO 块能找到 Role |
-| 7  | `20260621_contract_no_partial_unique` | 合同 | Contract | partial unique index `Contract_contractNo_active_key`（按 deletedAt 过滤），修 P2002 并发撞号 |
-| 8  | `20260621_customer_district` | 客户 | Customer | Customer.district nullable 字段；老数据由 `scripts/migrate/customer-district-backfill.ts` 异步回填 |
-| 9  | `20260621_user_is_system` | 用户 | User | User.isSystem 标记 + 复合索引；引入 system actor 写入 OperationLog/ContractReviewLog |
-| 10 | `20260622_contract_remark` | 合同 | Contract | Contract.remark（自由文本备注，与 reviewComment 审批意见区分） |
-| 11 | `20260622_drop_project_budget_and_payment_allocation` | 项目/回款 | Project / PaymentAllocation | 移除 Project.budgetAmount；DROP PaymentAllocation 表 |
-| 12 | `20260622_operation_log_audit_fields` | 审计 | OperationLog | 补 UA / requestId / method / path / status 字段 + 索引 |
-| 13 | `20260622_project_progress_log_soft_delete` | 项目清理 | ProjectProgressLog | ProjectProgressLog.deletedAt 软删除字段 + 复合索引 |
-| 14 | `20260623_add_contract_deliverables` | 合同 | Contract | Contract.deliverables JSONB（业务留痕用）。**结构在 20260625 被替换为 Attachment.isDeliverable** |
-| 15 | `20260623_drop_project_and_workflow` | 项目/工作流 | Project / WorkflowTemplate+Stage+Task+TaskInstance | 5 张表硬下线 CASCADE |
-| 16 | `20260624_add_employee_profile` | 员工档案 | EmployeeProfile | 建 EmployeeProfile（与 User 一对一） |
-| 17 | `20260624_attachment_deliverable_id` | 合同附件 | Attachment | Attachment.deliverableId（指向 Contract.deliverables 内的某条）。**在 20260625 被下线** |
-| 18 | `20260624_attachment_is_primary` | 资产附件 | Attachment | Attachment.isPrimary（主附件标记）。**随 CompanyAsset 在 20260628 一同移除** |
-| 19 | `20260625_attachment_is_deliverable` | 合同附件 | Attachment / Contract | Attachment.isDeliverable（合同交付物附件标记）；下线 deliverableId + Contract.deliverables JSON，结构迁到 Attachment |
-| 20 | `20260626_contract_status_simplify` | 合同 | Contract | Contract.status 7 态 → 3 态（ACTIVE / CLOSED / PAUSED）；老数据写入 `_Contract_status_simplify_bak` |
-| 21 | `20260626_invoice_attachments_json` | 发票 | Invoice | Invoice.attachments JSONB 镜像字段（与 Contract 行为对齐） |
-| 22 | `20260627_add_message_announcement_user_fks` | 通知 | Message / Announcement | 补 FK（receiverUserId / publishUserId） |
-| 23 | `20260627_limit_message_announcement_text` | 通知 | Message / Announcement | 限制 title VARCHAR(200) / content VARCHAR(10000) 对齐前端 Zod |
-| 24 | `20260627_message_type_enum_bootstrap` | 通知 | MessageType（enum） | 预创建 12 个值的 MessageType enum（superset），解开后续迁移的时序死锁 |
-| 25 | `20260628_customer_auto_fields` | 客户 | Customer / MessageType | Customer.autoAppliedAt / lastAutoAppliedAt + 2 个 enum 值（CUSTOMER_STATUS_AUTO_APPLIED / AUTO_REVERTED） |
-| 26 | `20260628_drop_company_assets` | 资产 | CompanyAsset / Attachment | DROP CompanyAsset CASCADE + 移除 Attachment.assetId / isPrimary + 取消 RLS |
-| 27 | `20260629_attachment_employee_profile_id` | 员工附件 | Attachment | Attachment.employeeProfileId 反向 FK + 复合索引 |
-| 28 | `20260629_drop_customer_status` | 客户 | Customer | DROP Customer.status / lastAutoAppliedAt / lastAutoRule（v0.5.0 BREAKING） |
-| 29 | `20260630_message_type_enum_index` | 通知 | Message / MessageType | Message.type text → enum + 复合索引（type/receiverUserId/createdAt）。**fresh DB 上 CREATE TYPE 撞已有 enum 必失败**（详见文件内 CI 处理说明） |
-| 30 | `20260701_employee_profile_restructure` | 员工档案 | EmployeeProfile + 5 子表 / Attachment | 拆 5 张子表（Education/WorkExperience/Certificate/Skill/EmergencyContact） + 地区/地址/avatar 字段 + Attachment.category + 加 MessageType.CERTIFICATE_EXPIRING |
-| 31 | `20260702_message_type_add_overdue_events` | 通知 | MessageType | 加 2 个 enum 值（CONTRACT_AUTO_OVERDUE_TERMINATED / CONTRACT_EXPIRED_UNPAID） |
-| 32 | `20260703_aging_redesign` | 发票/账龄 | Invoice / DunningNote | Invoice.dueDate + 索引；新建 DunningNote 表（催收状态/承诺日期/渠道/备注） |
-| 33 | `20260704_grant_dunning_note_qt_app` | 权限 | DunningNote | 补 GRANT：qt_app 缺 DunningNote 表权限（v0.7.0 真实事故 `42501 permission denied for table DunningNote`） |
-| 34 | `20260705_app_release` | 发布 | AppRelease / AppReleaseRead | 建两张表 + DO 块保护下 GRANT qt_app |
-| 35 | `20260705_contract_is_legacy_zero_amount` | 合同 | Contract | Contract.isLegacyZeroAmount 标记 FineUI 时代 0.01 占位合同；业务查询默认过滤；GRANT qt_app |
-| 36 | `20260706_app_release_git_source` | 发布 | AppRelease | AppRelease.source（git 源类型：MANUAL / GIT_AUTO） + 索引 |
-| 37 | `20260707_report_center` | 报表 | ReportDefinition / ReportSnapshot | 建报表中心两张表 + DO 块保护下 GRANT qt_app。**两表在 20260710 被下线** |
-| 38 | `20260708_report_center_status_default` | 报表 | ReportSnapshot | ReportSnapshot.status 默认值调整为 READY（同步生成后无需 PENDING） |
-| 39 | `20260710_drop_report_center` | 报表 | ReportDefinition / ReportSnapshot | 报表中心下线：DROP 两表 |
-| 40 | `20260711_login_security_hardening` | 认证 | User / PasswordResetToken | User 加 lockedUntil + 失败计数 + 索引；新建 PasswordResetToken 表 + GRANT qt_app |
-| 41 | `20260801151832_user_session_version` | 认证 | User | User.sessionVersion（单点登录：新登录踢旧设备） |
-| 42 | `20260814_aging_snapshot` | 发票/账龄 | AgingSnapshot | 应收账龄日快照预计算表（cron 每日幂等 upsert） |
-| 43 | `20260820_bank_reconciliation` | 对账 | BankTransaction / ReconciliationRule / ReconciliationDiscrepancy | 对账中心 3 张表 + GRANT qt_app。**ReconciliationRule 在 20260821 被下线** |
-| 44 | `20260821_drop_reconciliation_rule` | 对账 | ReconciliationRule | 规则配置下线：DSL 从未接线（引擎不读、无 UI），DROP 整表 |
+- **禁改历史文件**：已合并迁移改一个字节都会改变 checksum，导致其他环境 `prisma migrate deploy` 校验失败或报 drift。删字段/删表/补权限/补索引用新迁移（`ALTER TABLE ... DROP COLUMN` / `DROP TABLE` / 幂等 `GRANT` / `CREATE INDEX`）。
+- **新目录排序必须在最后**：目录名按字符串字典序执行。当前最后一个目录是 `202612311210_message_archive_grant_qt_app`；新迁移使用更大的时间戳前缀（如 `YYYYMMDDHHMM_<name>` 并保证与同批次已有目录字典序递增），不要把新迁移命名成插到历史中间的日期——下表序号也才会保持追加稳定。
+- **表级 GRANT 给 `qt_app`（强制）**：`qt_app` 的 `BYPASSRLS` 只旁路 RLS，不旁路表级权限。`DunningNote`（#32 建表、#33 补授权）和 `MessageArchive`（#44 建表、#66 补授权）都出过生产/任务 `42501 permission denied` 事故。所有 `CREATE TABLE` 迁移末尾必须加幂等授权，推荐带角色存在保护（兼容无 `qt_app` 的临时 dev 实例）：
 
-## 主题快速跳转
+```sql
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qt_app') THEN
+    GRANT ALL ON TABLE "NewTable" TO qt_app;
+  END IF;
+END $$;
+```
 
-- **基线**：1
-- **客户模块**：3 / 8 / 25 / 28
-- **合同模块**：5 / 7 / 10 / 14 / 19 / 20 / 35
-- **发票 / 回款 / 账龄**：21 / 32 / 33 / 42
-- **通知 / 消息 / 公告**：22 / 23 / 24 / 29 / 31
-- **员工档案**：16 / 27 / 30
-- **用户 / 认证**：6 / 9 / 40 / 41
-- **附件**：2 / 17 / 18 / 19 / 26 / 27
-- **发布管理**：34 / 36
-- **报表中心（已下线）**：37 / 38 / 39
-- **对账中心**：43 / 44
-- **项目 / 工作流（已下线）**：4 / 11 / 13 / 15
-- **审计**：12
+  若使用了 PostgreSQL 自增 `SEQUENCE`（本项目多为应用 cuid 主键，通常无独立序列），还需给序列相应 `USAGE`/`SELECT` 权限。漏授权回填用新迁移，不改旧文件。
 
-## 已知坑位（迁移内已注释，提醒未来读者）
+- **PG 原生 enum 变更**：`MessageType` 在 Prisma schema 中是原生 `enum`（同时映射到 PG `"MessageType"` enum），迁移用 `ALTER TYPE "MessageType" ADD VALUE IF NOT EXISTS '...';`；改完同步 `lib/types/enums.ts#MESSAGE_TYPE`、`server/events/bus.ts` 类型映射与前端标签。其他列在 schema 中常声明为 `String` 但数据库底层可能是原生 enum 或带 CHECK——改列类型/约束前查看原始建表与后续 ALTER SQL，不要只看 `schema.prisma` 的 `String` 推断。
+- **owner 权限**：`ALTER TABLE` / `ALTER TYPE` 等 DDL 需要对象 owner。生产运行连接 `DATABASE_URL` 若是 `qt_app`（非 owner），跑迁移必须用 `MIGRATION_DATABASE_URL`（owner `qitai`）覆盖给命令环境 `DATABASE_URL`，否则报 `42501 must be owner of ...`。
+- **部分唯一索引与手写 DDL**：Prisma schema 表达不了的部分索引、RLS policy、PG enum 顺序与复杂约束以 SQL 为准（例如合同 `contractNo`、客户非空 `unifiedSocialCreditCode` 都是 `WHERE deletedAt IS NULL` 的部分唯一索引）。schema 里不要把它们误加回全表 `@unique`。
+- **历史迁移不全是纯 DDL**：早期多个迁移含数据回填、`UPDATE`、权限 JSONB 合并，#43 甚至物理删除了重复的历史 `Message` 行以建立唯一索引。不要脱离 Prisma 迁移跟踪在业务库手工重放历史 SQL。
+- **迁移 PR 内合并节奏**：同一未合并 PR 中的多个 WIP 迁移可在合入 main 前 squash 成一条语义清晰的新迁移；**合入 main 后绝不回头合并或改写**。
 
-- **`20260630_message_type_enum_index`**（#29）：fresh DB 上 `CREATE TYPE "MessageType"` 必撞 `20260627_message_type_enum_bootstrap`（#24）预建的 enum。文件内注释给出 CI 处理路径：`prisma migrate resolve --applied 20260630_message_type_enum_index`，需手动补 `ALTER TABLE "Message" ALTER COLUMN "type" TYPE "MessageType" USING "type"::"MessageType"`。
-- **`20260704_grant_dunning_note_qt_app`**（#33）与 **`20260711_login_security_hardening`**（#40）：直接 `GRANT ... TO qt_app;`，**无 DO 块保护**。dev 环境（无 qt_app 角色）跑迁移会因 `42704 role "qt_app" does not exist` 挂掉。dev 临时解决：`CREATE ROLE qt_app BYPASSRLS NOLOGIN;`；后续迁移请沿用 #34 / #37 的 DO 块模式。
-- **`20260626_contract_status_simplify`**（#20）：老 Contract.status 物理值写入 `_Contract_status_simplify_bak`（30 行表，生产环境保留作审计，可定期 DROP）。
+## 2. 全新数据库引导（必读）
 
-## 新增迁移的约定（重述 AGENTS.md）
+全新空库直接跑裸 `npm run prisma:deploy`（`prisma migrate deploy`）必失败。原因与统一解法：
 
-1. **新表必须在迁移末尾 `GRANT ALL ON TABLE "<X>" TO qt_app;`**（用 #34 / #37 的 `DO $$ ... IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qt_app') THEN ... END $$;` 模板，保护 dev 环境）。
-2. **删字段/删表通过新增迁移做**（`ALTER TABLE ... DROP COLUMN` / `DROP TABLE ... CASCADE`），不要回滚历史迁移。
-3. **同一发布周期的若干 ALTER 应该在 PR 合并前 squash 成一条语义命名的迁移**（如 `v0_11_0_consolidated`），**不要回头合并已发布的历史迁移**。
-4. **新环境拉代码后跑 `npm run prisma:deploy`**（不要用 `prisma migrate dev`，会建 shadow DB 与历史迁移不兼容）。
+1. **先建 `qt_app` 角色**：`20260704`（#33）与 `20260711`（#40）含无 `pg_roles` 保护的 `GRANT ... TO qt_app`，缺角色报 `42704`。CI/纯授权占位用 `DO` 块幂等建 `CREATE ROLE qt_app BYPASSRLS NOLOGIN`；若角色同时充当生产 `DATABASE_URL` 登录账号则必须改为 `LOGIN` 并设密码。
+2. **统一用包装脚本**：`bash scripts/shared/migrate-deploy.sh`（CI、`dev:setup` 都用它；内部调用 `pnpm exec prisma`，机器需有 pnpm）。它只对两个精确匹配的已知雷区自动处理，其他失败原样报错退出，绝不瞎 `resolve`：
+
+   - **`20260630_message_type_enum_index`（下表 #29）**：裸 `CREATE TYPE "MessageType"` 撞 #24 预建的 12 值 enum（`42710`）→ `resolve --applied` + 补 `Message.type` 列类型转换与复合索引 DDL，再续跑。
+   - **`20260817_reconciliation_fixes`（下表 #47）**：按字典序早于 `20260820_bank_reconciliation` 建表，改 `BankTransaction` 时报 `42P01 relation does not exist` → 先补 4 个幂等 enum 值再 resolve，等 `20260820` 建表后脚本末尾统一幂等补 `paymentPrevStatus` 列。
+   - 包装脚本用 `DATABASE_URL`，生产全新库首跑要显式 `DATABASE_URL="$MIGRATION_DATABASE_URL" bash scripts/shared/migrate-deploy.sh`（机器装 pnpm），详细命令见 [deploy-current.md §7](../../docs/ops/deploy-current.md) 与 [db-bootstrap.md](../../docs/ops/db-bootstrap.md)。
+
+3. **为什么 `scripts/prod/deploy.sh` 的日常迁移步骤不替代它**：`deploy.sh` 内联迁移只内联兜底 `20260630`（且 fallback 的 `psql` 用 `.env` 的 `DATABASE_URL`），不兜底 `20260817`。现有生产库早已越过这两个迁移所以日常无碍；全新库必须先走包装脚本引导。
+
+## 3. 迁移完整索引（当前 66 个目录）
+
+序号 `#` 是当前字典序位置（新增迁移排在最后时不改变旧序号）。`prisma/migrations/` 根下的 `migration_lock.toml` 指定 provider 为 `postgresql`，同样不要改。
+
+| # | 迁移目录 | 主题与当前状态说明 | SQL 涉及对象（自动抽取） |
+|---:|---|---|---|
+| 1 | `20260614_init` | 基线：早期 23 张业务表、FK、原生枚举与 5 张表 RLS policy（部分表/策略后被下线） | `Role`、`User`、`Customer`、`ContactPerson`、`FollowUp`、`Contract` 等 24 项 |
+| 2 | `20260615_company_assets` | 企业资产库 v1：CompanyAsset、Attachment 资产字段与 RLS（后被 #26 移除） | `CompanyAsset`、`Attachment` |
+| 3 | `20260615_dictionary_parent_code` | Dictionary.parentCode 字段与索引/唯一约束，支持树形字典并回填旧 REGION 父子关系 | `Dictionary` |
+| 4 | `20260615_drop_project_milestones` | 移除 Project.milestones 字段 | `Project` |
+| 5 | `20260616_contract_signer` | Contract.signerId 签订人字段、FK 与索引 | `Contract` |
+| 6 | `20260621_admin_role_seed` | 预置/确保 ADMIN 角色存在（供后续 isSystem 迁移） | `Role` (DML) |
+| 7 | `20260621_contract_no_partial_unique` | 合同编号未软删行部分唯一索引 `Contract_contractNo_active_key` | `Contract` |
+| 8 | `20260621_customer_district` | Customer.district 区级字段（可空） | `Customer` |
+| 9 | `20260621_user_is_system` | User.isSystem 标记，引入后台 system 占位 actor | `User` |
+| 10 | `20260622_contract_remark` | Contract.remark 备注字段 | `Contract` |
+| 11 | `20260622_drop_project_budget_and_payment_allocation` | 移除 Project.budgetAmount 并 DROP PaymentAllocation 表 | `Project`、`PaymentAllocation` |
+| 12 | `20260622_operation_log_audit_fields` | OperationLog 补 UA/requestId/method/path/status 等审计字段与索引 | `OperationLog` |
+| 13 | `20260622_project_progress_log_soft_delete` | ProjectProgressLog.deletedAt 软删字段与索引（表后随项目模块 DROP） | `ProjectProgressLog` |
+| 14 | `20260623_add_contract_deliverables` | Contract.deliverables JSONB 过渡字段（后被 #19 结构替代） | `Contract` |
+| 15 | `20260623_drop_project_and_workflow` | 硬下线 Project 与工作流共 5 张表及相关约束/RLS | `WorkflowTaskInstance`、`WorkflowTask`、`WorkflowStage`、`WorkflowTemplate`、`Project`、`Dictionary` (DML) |
+| 16 | `20260624_add_employee_profile` | 建 EmployeeProfile 员工一对一档案表（含 qt_app GRANT） | `EmployeeProfile` |
+| 17 | `20260624_attachment_deliverable_id` | Attachment.deliverableId 过渡字段（后被 #19 移除） | `Attachment` |
+| 18 | `20260624_attachment_is_primary` | Attachment.isPrimary 字段（后随资产模块 #26 移除） | `Attachment` |
+| 19 | `20260625_attachment_is_deliverable` | Attachment.isDeliverable 替代 deliverableId 与 Contract.deliverables 结构 | `Attachment`、`Contract` |
+| 20 | `20260626_contract_status_simplify` | Contract.status 早期状态值简化，原值备份到 `_Contract_status_simplify_bak` | `_Contract_status_simplify_bak`、`Contract` (DML) |
+| 21 | `20260626_invoice_attachments_json` | Invoice.attachments JSONB 附件快照字段 | `Invoice` |
+| 22 | `20260627_add_message_announcement_user_fks` | Message / Announcement 补接收人、发布人用户 FK | `Message`、`Announcement` |
+| 23 | `20260627_limit_message_announcement_text` | 限制消息/公告 title 200、content 10000 长度 | `Message`、`Announcement` |
+| 24 | `20260627_message_type_enum_bootstrap` | 预建 12 值 `MessageType` PG enum（superset）解时序死锁（导致 #29 fresh 重放撞类型） | `MessageType` enum |
+| 25 | `20260628_customer_auto_fields` | Customer 自动状态辅助字段与 2 个客户状态 MessageType 值（客户状态后下线） | `MessageType` enum、`Customer` |
+| 26 | `20260628_drop_company_assets` | DROP CompanyAsset，移除附件资产字段并清理资产 RLS policy | `Attachment`、`CompanyAsset`、`Dictionary` (DML) |
+| 27 | `20260629_attachment_employee_profile_id` | Attachment.employeeProfileId 员工档案 FK 与索引 | `Attachment`、`EmployeeProfile` |
+| 28 | `20260629_drop_customer_status` | DROP Customer.status 与客户状态机字段（历史 BREAKING 下线） | `Customer` |
+| 29 | `20260630_message_type_enum_index` | Message.type 转 `MessageType` 类型并建复合索引（**fresh DB 雷区 #1**，由包装脚本处理） | `MessageType` enum、`Message` |
+| 30 | `20260701_employee_profile_restructure` | 员工档案重构为 5 张子表、地区/头像/地址与 Attachment.category，新增证书提醒 enum | `MessageType` enum、`EmployeeProfile`、`EmployeeEducation`、`EmployeeWorkExperience`、`EmployeeCertificate`、`EmployeeSkill` 等 8 项 |
+| 31 | `20260702_message_type_add_overdue_events` | MessageType 加过期强关/到期未结清枚举值（自动强关后停发，值保留兼容） | `MessageType` enum |
+| 32 | `20260703_aging_redesign` | Invoice.dueDate 与索引，建 DunningNote 催收表（当时漏给 qt_app GRANT） | `Invoice`、`DunningNote` |
+| 33 | `20260704_grant_dunning_note_qt_app` | 补 DunningNote 给 qt_app 的 GRANT（无角色存在保护，fresh DB 需先建角色） | `DunningNote` |
+| 34 | `20260705_app_release` | 建 AppRelease / AppReleaseRead 两张发布记录表（含带保护的 qt_app GRANT） | `AppRelease`、`AppReleaseRead`、`Role` (DML) |
+| 35 | `20260705_contract_is_legacy_zero_amount` | Contract.isLegacyZeroAmount 历史占位合同标记与索引（默认统计排除） | `Contract` |
+| 36 | `20260706_app_release_git_source` | AppRelease.source（git 来源）及 gitFrom/gitTo/gitCommitCount 等字段 | `AppRelease` |
+| 37 | `20260707_report_center` | 建报表中心 ReportDefinition / ReportSnapshot（后在 #39 删除） | `ReportDefinition`、`ReportSnapshot` |
+| 38 | `20260708_report_center_status_default` | 调整 ReportSnapshot.status 默认值（表后在 #39 删除） | `ReportSnapshot` |
+| 39 | `20260710_drop_report_center` | DROP 报表中心两张表 | `ReportSnapshot`、`ReportDefinition` |
+| 40 | `20260711_login_security_hardening` | User 登录锁定/失败计数字段与 PasswordResetToken 表（含无保护 GRANT，fresh DB 需先有角色） | `User`、`PasswordResetToken` |
+| 41 | `20260724_message_type_invoice_result` | MessageType 加发票已开具/已驳回枚举值（INVOICE_ISSUED / INVOICE_REJECTED） | `MessageType` enum |
+| 42 | `20260724_message_type_paid_invoice_pending` | MessageType 加已回款待补开票提醒枚举值（CONTRACT_PAID_INVOICE_PENDING） | `MessageType` enum |
+| 43 | `20260801132108_message_entity_key_dedupe` | Message 补 entityKey 并回填、物理清理重复历史消息后建 (entityKey, receiverUserId) 唯一索引 | `Message` |
+| 44 | `20260801132739_message_archive` | 建 MessageArchive 只追加归档表（漏 qt_app GRANT，由 #66 回填） | `MessageArchive` |
+| 45 | `20260801151832_user_session_version` | User.sessionVersion 单点登录会话版本字段 | `User` |
+| 46 | `20260814_aging_snapshot` | 建 AgingSnapshot 应收账龄日快照表（含 qt_app GRANT） | `AgingSnapshot` |
+| 47 | `20260817_reconciliation_fixes` | MessageType 补 4 个对账枚举值 + BankTransaction.paymentPrevStatus（**fresh DB 雷区 #2**：排在 #48 建表前） | `MessageType` enum、`BankTransaction` |
+| 48 | `20260820_bank_reconciliation` | 建 BankTransaction / ReconciliationRule / ReconciliationDiscrepancy 对账表与 GRANT（Rule 后于 #49 删除） | `BankTransaction`、`ReconciliationRule`、`ReconciliationDiscrepancy` |
+| 49 | `20260821_drop_reconciliation_rule` | DROP 从未接线的 ReconciliationRule 表 | `ReconciliationRule` |
+| 50 | `20260822_contract_renewed_from` | Contract.renewedFromId 续签自关联 FK 与索引 | `Contract` |
+| 51 | `20260822_message_type_renewal_linkage` | MessageType 加续签提醒与联动补盲枚举值（CONTRACT_RENEWAL_REMIND / LINKAGE_*） | `MessageType` enum |
+| 52 | `20260822_message_type_risk_level_up` | MessageType 加风险升档通知枚举值（RISK_LEVEL_UP） | `MessageType` enum |
+| 53 | `20260822_operation_log_action_index` | OperationLog(action) 查询索引优化 | `OperationLog` |
+| 54 | `20260822_risk_score_snapshot` | 建 RiskScoreSnapshot 合同风险日快照表（含 qt_app GRANT） | `RiskScoreSnapshot` |
+| 55 | `20260902_invoice_data_quality` | 建 InvoiceDataQualityIssue 发票数据质量标记表（含 qt_app GRANT） | `AgingSnapshot`、`InvoiceDataQualityIssue` |
+| 56 | `20260903_message_preference` | 建 MessagePreference 用户消息类型订阅偏好表（含 qt_app GRANT） | `MessagePreference` |
+| 57 | `20260904_message_recycle` | Message.deletedAt 消息软删/回收站字段与索引（30 天清除口径由任务读取配置执行） | `Message` |
+| 58 | `20261021_ai_usage_cache` | 建 AiUsageLog 用量日志表与 AiResponseCache 缓存表（含 qt_app GRANT） | `AiUsageLog`、`AiResponseCache` |
+| 59 | `20261021_announcement_read` | 建 AnnouncementRead 公告已读回执表（含 qt_app GRANT） | `AnnouncementRead` |
+| 60 | `20261021_message_type_business_weekly_report` | MessageType 加 BUSINESS_WEEKLY_REPORT（经营周报后停用，枚举保留兼容） | `MessageType` enum |
+| 61 | `20261216_certificate_expiry_notice` | 建 CertificateExpiryNotice 证书阈值去重表（含 qt_app GRANT） | `CertificateExpiryNotice` |
+| 62 | `20261216_operation_log_export_permission` | 向 DB 中 `isSystem` 的 ADMIN 角色 permissions 幂等补 OPERATION_LOG.EXPORT（不动其他角色） | `Role` (DML) |
+| 63 | `202612280001_ai_usage_profiles_feedback` | AiUsageLog 补场景模型/缓存命中/推理/页数/反馈字段，AiResponseCache 补 model | `AiUsageLog`、`AiResponseCache` |
+| 64 | `202612280002_contract_ocr_ai_task` | 建 ContractOcrResult（OCR 缓存）与 AiTask 异步 AI 任务表（含 qt_app GRANT） | `ContractOcrResult`、`AiTask` |
+| 65 | `202612290001_system_menu_redesign` | 系统治理重构：建 SystemConfig / JobRun / AiUsageDailyStat / ArchiveBatch，信用代码改部分唯一，一次性幂等合并新菜单角色权限 | `SystemConfig`、`JobRun`、`AiUsageDailyStat`、`ArchiveBatch`、`Customer`、`OperationLog` 等 7 项 |
+| 66 | `202612311210_message_archive_grant_qt_app` | 短锁事务幂等回填 MessageArchive 给 qt_app 的 GRANT（当前最后一条迁移，测试锁定） | `MessageArchive` |
+
+## 4. 三个特别需要记住的历史点
+
+- **`_Contract_status_simplify_bak`**：#20 状态简化时把旧 `Contract.status` 备份进过一张备份表；历史上代码/SQL 已不依赖它，但它是否在具体库仍存在、是否清理属于运维数据保留决策——未经授权不要 `DROP` 任何 `_bak` 表，也不要在代码里依赖它。
+- **`20260630` 的已知失败与 `resolve`**：#29 原 SQL 在 fresh DB 上的预期失败由 `scripts/shared/migrate-deploy.sh` 显式识别并补完剩余 DDL；**其他迁移即使报“已存在/缺表”也先查真实原因，不要照抄 `resolve --applied`**。
+- **下次新增迁移必改的测试耦合**：`tests/unit/server/message-archive-grant-migration.test.ts` 第一个用例明确断言 `migrationDirs[migrationDirs.length - 1]` 等于 `202612311210_message_archive_grant_qt_app`（#66）。因此**下次只要新增排序在 #66 后面的迁移目录，Vitest 就会在这里失败**。新增下一条迁移的 PR 必须同步把这句“全局最后一个”断言改为合理的相对顺序约束（例如仍断言 `targetDirs[0] > "202612290001_system_menu_redesign"`，保留 `targetDirs` 长度 1、GRANT 合同和 #44 SHA-256 断言）；**绝不要为了过测试把新迁移命名插到 #66 前面**。
+
+## 5. 常用只读检查命令
+
+```bash
+npx prisma migrate status
+ls -1 prisma/migrations | sort
+git log --oneline -- prisma/migrations/<某个迁移目录>
+```
+
+恢复本地缺失的已应用迁移文件、处理 checksum 不一致或本地重建绑定目录数据库的完整步骤见 [../../docs/ops/db-bootstrap.md](../../docs/ops/db-bootstrap.md)。

@@ -1,864 +1,505 @@
-# 杭州企泰安全科技有限公司 业务管理系统 — 完整设计文档（v3，最新版本矩阵审查版）
+# qt-biz 系统架构与业务设计
 
-> 最近同步：2026-07-28（前端移动端适配，当前实现版本更新为 v0.12.0）
-> 当前实现版本：v0.12.0（2026-07-28）
-> 
-> 注意：本文档 v3 基线仍有效，但 §0.5 仅记录到 v0.5.x；v0.6.0 ~ v0.10.1 的详细变更请参见 README.md「最近更新」与「历史里程碑」章节。
+> 文件名沿用历史入口 `DESIGN-v3.md`，内容已重写为 **v0.31.1 当前实现基线**（2026-12-31）。本文不是早期评审稿，也不记录逐版本变更流水账；版本历史见 [CHANGELOG.md](../../CHANGELOG.md)。
+>
+> 当本文与代码冲突时，以当前代码、`prisma/schema.prisma`、不可变迁移 SQL 和测试为准，并同步修正本文。历史设计稿与实施计划见 [../superpowers/README.md](../superpowers/README.md)，事故复盘见 [../history/README.md](../history/README.md)。
 
-## 0. 修订说明（相对 v2）
+## 1. 系统定位与边界
 
-- **版本矩阵钉到当前 latest**，所有包名与具体版本号写入方案。
-- **antd 6 + pro-components 3.x beta** 的破坏性变更与 SSR 注意事项显式列出，避免实现期踩坑。
-- **Next 16 + React 19** 下的 Server Action / Route Handler / Cookie / fetch 默认值差异点补充。
-- **Prisma 7** 新增的 ESM-only、`prisma-client` generator、ESM 导入方式变化补充。
-- **Zod 4** 语法变化点补充。
-- **next-auth v4** 在 Next 16 + RSC 下的边界场景补充（v4 与 RSC 协作需要 `auth()` 包装，详见 §8）。
+qt-biz 是杭州企泰安全科技的单机自托管内部业务系统，核心业务链为：
 
-## 0.5 v0.5.x 增量修订说明（2026-06-29）
+```text
+客户 Customer
+  └──< 合同 Contract（续签自关联 renewedFromId）
+          ├──< 发票 Invoice ──< 回款 Payment（invoiceId 可空）
+          │                          └── BankTransaction.paymentId 可空关联
+          ├──< 回款 Payment（合同级回款可不指定发票）
+          └──< Attachment（交付物/通用附件，同时维护 JSON 快照）
+```
 
-> 本节记录 v0.5.0 / v0.5.1 / v0.5.1+ 相对本文档 v3 初稿的差异。**§1-§13 主章节内容仍为设计基线**，但有若干字段、状态机、模块、跨模块校验在实现期下线或收紧，详见下表与各章节引用。
+### 当前产品模块
 
-### 0.5.1 模块下线清单
+- 工作台（`/dashboard`）与全局搜索（顶栏/内容区搜索条）。
+- 业务：客户管理、合同工作台、合同管理。
+- 财务：开票管理、回款管理、对账中心（银行流水导入与匹配）。
+- 统计分析：总览、年度总结、账龄分析、业绩排行、异常数据。
+- 通知中心：消息与公告统一入口 `/messages`；更新日志通过右上角头像菜单进入 `/releases`。
+- 员工管理与系统治理：员工、角色权限、部门、系统概览、字典与参数、审计日志、回收与归档、AI 用量与任务。
 
-| 原模块 | 设计 v3 章节 | 下线版本 | 状态 |
-|---|---|---|---|
-| 项目管理（Project / WorkflowTemplate / WorkflowTask 等 5 张表） | §4 / §5.6 / §6 / §11 | v0.3.0 (2026-06-23) | **已下线**（DROP + 410 Gone + 5 个 dict 类别移除） |
-| 工作流引擎（WorkflowStage / WorkflowTaskInstance） | §5.6 / §7 | v0.3.0 | **已下线**（与项目模块同步） |
-| 企业资产库（CompanyAsset） | §4 / §5 | v0.3.0 (2026-06-24) | **已下线**（DROP + 9 目录移除 + ASSET 权限矩阵回收） |
-| 通知三通道（email / wechatWork） | §7 | v0.3.0 | **已下线**（统一走站内信） |
-| 客户状态机（5 态 + 4 自动规则） | §5.5 / §6 R-02/R-03/R-13 / §11 | v0.5.0 (2026-06-29) | **已下线**（BREAKING） |
+### 已下线或仅保留历史结构的内容
 
-### 0.5.2 字段与索引移除
+| 项目 | 当前状态 |
+|---|---|
+| Project、WorkflowTemplate/Stage/Task/TaskInstance、里程碑 | 表已 DROP（迁移 `20260623`），无项目页面/API；不要在新代码中引用 |
+| CompanyAsset、Attachment.assetId/isPrimary | 表和字段已 DROP（`20260628`） |
+| PaymentAllocation | 表已 DROP（`20260622`）；`Payment.invoiceId` 是单发票外键、可空，一笔回款**不能**拆挂多张发票 |
+| 报表中心 ReportDefinition / ReportSnapshot | 建表后在 `20260710` DROP，不是现行模块 |
+| ReconciliationRule | DSL 规则从未接线，`20260821` DROP；对账评分逻辑在 `server/services/reconciliation/index.ts` |
+| 客户状态字段/客户状态机 | `Customer.status` 等在 `20260629` DROP；客户表单没有状态流转 |
+| FollowUp 客户跟进 | 表保留供历史查询，读写 UI 已隐藏；`/api/customers/[id]/follow-ups` 的 GET/POST 固定返回 **410** |
+| ContactPerson 联系人子表 | 表与关系仍在 schema，但当前应用无 CRUD service；页面读写 `Customer.contactName/contactTitle/contactPhone` 主联系人字段 |
+| DunningNote 催收记录 | 表和早期授权迁移保留，但当前 `app/server/lib` 无读写代码；账龄页提供明细、分组和导出，不提供催收记录 CRUD |
+| 邮件 / 企业微信外部通知 | 已下线；业务提醒只写站内 `Message`（cron 健康脚本可单独向可选飞书 webhook 告警） |
+| 经营周报定时推送 | 已停用：`/api/jobs/weekly-report` 和 job code `weekly-business-report` 返回 **410**；`BUSINESS_WEEKLY_REPORT` 枚举值仅为兼容历史数据保留 |
 
-| 表 | 移除字段 / 索引 | 版本 | 备注 |
-|---|---|---|---|
-| `Customer` | `status / lastAutoAppliedAt / lastAutoRule` 3 列 + `@@index([status])` | v0.5.0 | 迁移 `20260629_drop_customer_status`，idempotent |
-| `Customer` | `enum CustomerStatus`（5 态） | v0.5.0 | Prisma enum 整体移除 |
-| `Attachment` | `assetId / isPrimary` | v0.3.0 | 与资产库同步下线 |
-| `Attachment` | `category` | v0.3.1 | **新增**字段（非移除），员工档案 5 类附件分类 |
-| `Message` | `type` 由 `text` 收紧为 `enum MessageType` | v0.3.1 | + `type+receiverUserId+createdAt` 复合索引 |
-| `User` | `isSystem Boolean @default(false)` | v0.2.0 | **新增**字段，system 占位用户 |
+## 2. 技术栈与运行时约束
 
-### 0.5.3 跨模块校验规则变动
+版本以 `package.json` 为准（禁止从旧文档复制“latest”版本）：
 
-| 规则 | 原内容 | 现状态 |
-|---|---|---|
-| R-02 | 客户非 CLOSED 不能重复签合同 | v0.5.0 删除（客户无 status） |
-| R-03 | 客户 status 联动合同生成 | v0.5.0 删除 |
-| R-13 | 客户 status 联动回款 | v0.5.0 删除 |
-| R-16 | 跨模块状态机抽象 | 仍生效，指向 `server/services/status-machine.ts`（合同 3 态 / 发票 5 态 / 回款 4 态 / 消息 7 态 通用） |
-| R-04 | 合同 → ACTIVE 必须 1 个附件 | 仍生效 |
-| R-08 | 开票累计 ≤ 合同总额 | 仍生效；DRAFT 计入 |
+| 层 | 当前依赖 |
+|---|---|
+| 框架/运行时 | Next.js `16.2.12`（App Router）、React / React DOM `19.2.7`、Node `>=20.9.0`（CI Node 22） |
+| 语言/质量 | TypeScript `6.0.3`（strict、`noUncheckedIndexedAccess`）、ESLint `9.39.5` |
+| UI | antd `6.4.3`、`@ant-design/pro-components` `3.1.12-0`、`@ant-design/icons` `^5.6.1`、`@ant-design/cssinjs` `2.1.2`、`@ant-design/charts` `2.6.7` |
+| 数据与状态 | Prisma / `@prisma/client` `7.9.1`、`@prisma/adapter-pg` `^7.8.0`、PostgreSQL 16、SWR `2.4.1`、zustand `5.0.14` |
+| 校验/认证 | zod `4.4.3`、NextAuth `4.24.15`（Credentials + JWT）、`@auth/prisma-adapter` `2.11.3`（已安装但当前未接数据库 session）、bcrypt `6.0.0` |
+| 存储/导出 | MinIO（S3 兼容）、`@aws-sdk/client-s3` v3、exceljs `4.4.0` |
+| 测试 | Vitest `4.1.11`、Playwright `1.60.0` |
 
-### 0.5.4 错误码回收
+关键配置事实：
 
-| 错误码 | 触发场景 | 状态 |
-|---|---|---|
-| `CUSTOMER_STATUS_TRANSITION_INVALID` | 客户状态非法迁移 | v0.5.0 回收 |
-| `CUSTOMER_AUTO_*` | 客户自动规则触发 | v0.5.0 回收（4 个） |
-| `ASSET_*` | 资产相关 | v0.3.0 回收 |
+- `prisma/schema.prisma` 的 generator 是 **`prisma-client-js`**；多数业务枚举建模为 `String`，只有 `MessageType` 是 Prisma 原生 `enum`。PostgreSQL 中部分列仍是原生 enum（由迁移维护），schema 注释说明了 enum + `@@index` 校验规避原因。
+- PrismaClient 通过 `PrismaPg` adapter 连接 `process.env.DATABASE_URL`（`server/db/prisma.ts`）；迁移连接由 `prisma.config.ts` 读 `DATABASE_URL`，因此生产迁移用环境变量覆盖为 `MIGRATION_DATABASE_URL`（owner 账号），不能把 `ALTER TYPE` 等 owner-only DDL 交给运行时账号。
+- 主要业务接口是 **Route Handlers**（`app/api/**/route.ts`），不是以 Server Actions 为主。`next.config.mjs` 的 `serverActions.bodySizeLimit` 是 2mb，原生附件上传走独立代理路由。
+- `next.config.mjs` 设置 `output: 'standalone'`（保留自包含产物能力）和 `typescript.ignoreBuildErrors: true`；生产 systemd 实际直接运行 `node_modules/next/dist/bin/next start`，所以**必须独立跑 `npm run typecheck`**。
+- 全局响应头包含 X-Frame-Options `DENY`、nosniff、Referrer-Policy、Permissions-Policy 与 CSP。CSP 当前允许内联样式/脚本以兼容 antd cssinjs 与 Next；`frame-src` 允许 `'self' blob:` 供 PDF 预览。
+- `proxy.ts` 对登录 callback/signin 与 `/api/jobs/run-all` 做 Edge 内存桶限速；应用层还在 `app/api/auth/[...nextauth]/route.ts` 做登录失败 IP 计数。进程内限速只适合当前单实例部署。
 
-### 0.5.5 新增枚举值
+## 3. 代码分层与请求生命周期
 
-| 枚举 | 新增值 | 版本 |
-|---|---|---|
-| `MessageType` | `CERTIFICATE_EXPIRING` | v0.3.1 |
-| `StatisticsRange` | `month / quarter / year` | v0.5.1+ |
+```text
+app/(app)/** page.tsx（RSC 壳或薄客户端页）
+  → _components/*（交互、表单、SWR / use-list-request / use-action-call）
+    → fetch /api/**（同源 cookie）
+      → runWithRequestContext（AsyncLocalStorage 注入 IP/UA/requestId/method/path）
+      → requireSession() / requirePermission() / Zod schema
+      → server/services/<domain>/（业务规则、ACL、事务、审计、事件）
+      → PrismaClient / tx → PostgreSQL 16
+      → ok(data) / err(error) 或 xlsx / HTML 打印页 / 流式文件
+```
 
-### 0.5.6 详情页引用
+- **Service 是业务规则边界**：Route Handler 不直接堆业务校验；跨模型金额、状态、权限与审计放在 service 内同事务完成。纯校验与格式化优先放 `lib/` 便于单测。
+- **客户端取数**：列表优先 `use-list-request.ts`，动作优先 `use-action-call.ts`，统一 HTTP 解析可用 `fetch-api.ts`；消息中心使用专用 `lib/client/message-api.ts` 与 SWR hooks。不要同时给 ProTable 混传互斥的 `dataSource` 与 `request` 状态源。
+- **统一 JSON 响应**（`server/http/api.ts`）：
+  - 成功：`{ "code": 0, "data": ... }`，HTTP 2xx。
+  - `ApiError`：`{ code: <httpStatus>, errorCode, message, details? }`，HTTP 状态与 `code` 一致。
+  - Zod 校验失败：HTTP 400，`errorCode = VALIDATION_FAILED`，`details` 只含 `{ path, message }`，不回显原始敏感输入。
+  - Prisma `P2002` 唯一冲突：默认映射 HTTP 422 `VALIDATION_FAILED`（部分 service 自己预检并抛 409 或具体业务码）。
+  - 未捕获异常：HTTP 500 `INTERNAL_ERROR`，服务端 `console.error` 留堆栈，响应不泄露内部堆栈。
+  - Excel、打印 HTML、附件流和审计归档 gzip 不走 JSON envelope。
+- **状态与软删并发**：`server/services/status-machine.ts` 的 `runTransitionInTx` 在调用方事务内做前置条件、审计、可选 `ContractReviewLog` 和 `bus.emit`，更新带 `WHERE status IN (allowedSourceStatuses)`，状态不符默认抛 `ENTITY_IMMUTABLE` 403（自动路径可 `silentSkip`）。独立 `runTransition` 额外用 `Serializable` + P2034 最多 3 次重试；嵌在外层事务里时只能调 `runTransitionInTx`。
+- **统一软删**：`server/services/soft-delete.ts` 用 `Serializable`（超时 10s、P2034 重试 3 次）完成重查、删除预检、写统一 `deletedAt`、可选子表级联和 `${ENTITY}_SOFT_DELETE` 审计。
 
-如需查阅下线模块的设计原稿，路径已归档至 `docs/superpowers/specs/_archive/`：
+## 4. 认证、权限与数据可见性
 
-- `2026-06-23-drop-project-and-workflow.md`（项目/工作流）
-- `2026-06-23-drop-company-assets.md`（企业资产库）
-- `2026-06-28-customer-status-automation.md`（客户状态机 v0.4 设计稿，v0.5.0 触发后归档）
-- `2026-06-29-customer-status-deprecation.md`（v0.5.0 下线 deprecation 文档，**当前**）
+### 4.1 登录、会话与账号安全
 
----
+- **身份**：工号统一 `trim().toLowerCase()`，密码 bcrypt 哈希。新建员工由系统生成 10 位随机初始密码并置 `mustChangePassword=true`，明文只在创建响应中一次性返回给操作管理员转交。
+- **JWT 寿命与单点登录**：默认记住我 cookie 上限 7 天；不勾“7 天内自动登录/记住我”时自定义 `jwt.encode` 写 8 小时 `exp`。每次成功登录使 `User.sessionVersion + 1`，JWT callback 发现版本不一致即失效——**在新设备登录会踢掉旧设备会话**。
+- **权限/状态刷新**：用户身份缓存与角色权限缓存 TTL 均为 2 秒；`roleVersion` 随角色权限修改递增，`updateRole` 主动失效缓存并更新当前进程权限缓存。
+- **强制改密**：`requireSession()` 发现 `mustChangePassword=true` 时拒绝普通业务接口（403）；登录页将其导向 `/change-password`。改密成功同时清失败锁定、`sessionVersion + 1`。
+- **密码规则**：至少 8 个字符，UTF-8 编码后不超过 72 字节（bcrypt 72 字节上限）。
+- **登录锁定**：双层防护——IP 内存桶 5 分钟窗口最多 20 次失败（另有 `proxy.ts` 对 callback/signin 的 5 次/分钟速率桶），账号 DB 失败计数 30 分钟衰减。账号阈值与首次锁定时长由在线参数 `security.userMaxFails`（默认 5）和 `security.userLockMinutes`（默认 15）控制；超过阈值一档（`maxFails + 1`）锁定时长取 `max(60 分钟, 4 × 首次锁定时长)`。
+- **忘记密码的真实流程**：当前登录页弹窗只生成“密码重置申请说明”供用户复制发给管理员，**不发送邮件，也不把 token 返回给前端**。管理员在员工列表执行重置后，用户用临时密码登录并强制改密。底层 `PasswordResetToken`（SHA-256 哈希、30 分钟有效、一次性消费）和 `/api/auth/password-reset/confirm` 仍保留，供持有有效 token 的受控集成/测试使用；`/api/auth/password-reset/request` 防枚举统一返回 `{ok:true}` 且不返回原始 token。
+- **Cookie 安全**：生产仅在 `FORCE_HTTPS=true` 时使用 Secure Cookie；HTTPS 反代必须开启。安全审查原稿见 `docs/history/security/`，其中文件路径与当时结论需按历史背景阅读。
 
-## 1. 技术栈与版本矩阵（钉版本）
+### 4.2 权限真源、角色与默认矩阵
 
----
+- **5 个固定角色 code**：`ADMIN`、`SALES`、`FINANCE`、`OPS`、`EXPERT`。`Role` 表虽然有 `createRole` API，但 service 固定抛 403“自定义角色已停用”；系统角色不可删除。修改现有角色权限、名称、描述走角色页与 `ROLE.UPDATE`；`ADMIN` 角色必须保留 `ROLE.READ` 与 `ROLE.UPDATE`，否则拒绝保存。
+- **运行时真源是 DB `Role.permissions`**：`requirePermission` / `hasPermission` 先查 2 秒 TTL 的进程内 `runtimePermissions`（由 session callback / `loadRolePermissions` 从 DB 刷新），未命中才回退 `lib/shared/permissions.ts` 的 `ROLE_PERMISSIONS`。
+- **跨部署持久化**：日常部署运行 `seed-roles.ts --preserve-permissions`，不覆盖已有角色的 `permissions/name/description`；代码默认权限的新增通过新迁移一次性幂等合入。只有手动无参 `seed-roles` 或全量 `seed` 会重置内置角色权限。
+- **菜单不是安全边界**：侧边栏按 `session.user.permissions` 过滤（`components/layout/menu-config.tsx`），页面与 service 仍各自校验权限；直接把非 ADMIN 角色授 `SYSTEM_*` 或写权限时，要同时核对下表的 service 角色硬门。
 
-## 1. 技术栈与版本矩阵（钉版本）
+下面缩写：`R/C/U/D/E` 分别代表 `READ/CREATE/UPDATE/DELETE/EXPORT`。这是 `ROLE_PERMISSIONS` 的**初始默认值**，生产 DB 可在此基础上调整：
 
-> 所有版本基于 npm registry `latest` 标签核实（截至 2026-06）。
-
-| 层 | 包 | 版本 | 备注 |
-|---|---|---|---|
-| 框架 | `next` | **16.2.7** | App Router；RSC + Server Actions；React 19 |
-| 语言 | `typescript` | **6.0.3** | `strict: true`、`noUncheckedIndexedAccess: true` |
-| 运行时 | `react` / `react-dom` | **19.2.7** | 与 Next 16 配套 |
-| 数据库 | PostgreSQL | **16.x** | `pgcrypto`、RLS、`generate_series`、窗口函数 |
-| ORM | `prisma` / `@prisma/client` | **7.8.0** | Prisma 7 默认 ESM；使用新的 `prisma-client` generator（输出到 `node_modules/.prisma/client`） |
-| 校验 | `zod` | **4.4.3** | 用 `z.object(...).meta(...)`；错误用 `z.treeifyError` |
-| 认证 | `next-auth` | **4.24.14** | `latest` 仍为 v4；JWT 策略 + Credentials Provider |
-| 适配器 | `@auth/prisma-adapter` | **2.11.2** | – |
-| UI 库 | `antd` | **6.4.3** | `latest`；React 19 OK；`@ant-design/cssinjs@2.1.2` 内置 |
-| 中后台 | `@ant-design/pro-components` | **3.1.12-0（beta）** | antd 6 配套；锁定此 beta 直至官方 `latest` |
-| 样式 SSR | `@ant-design/nextjs-registry` | **1.3.0** | RSC 下注入 antd cssinjs 样式 |
-| 图标 | `@ant-design/icons` | **6.2.5** | – |
-| 图表 | `@ant-design/charts` | **2.6.7** | ProCard 看板 |
-| 工具 | `dayjs` | **1.11.21** | Ant 默认时间库 |
-| 状态 | `zustand` | **5.0.14** | 客户端轻量状态 |
-| 数据请求 | `swr` | **2.4.1** | RSC 之外的客户端数据获取 |
-| 导入导出 | `exceljs` | **4.4.0** | xlsx 流式生成 |
-| 邮件 | — | — | P3 邮件通道（已下线，事件通知统一走站内信） |
-| 加密 | `bcrypt` | **6.0.0** | 密码哈希 |
-| 国际化 | `next-intl` | **4.13.0** | zh-CN；预留 en-US |
-| 环境变量 | `@t3-oss/env-nextjs` | **0.13.11** | 强类型 env |
-| Prisma→Zod | `zod-prisma-types` | **3.3.11** | 生成器（可选；评审通过后用） |
-| 测试 | `vitest` | **4.1.8** | 单测 + 集成 |
-| E2E | `@playwright/test` | **1.60.0** | – |
-| 包管理 | `pnpm` | – | workspace 预留 |
-
-> **实现期必做的版本约束**：在 `package.json` 用 `pnpm.overrides` 锁住 `rc-util`、`@ant-design/cssinjs`、`@ant-design/icons` 三个 antd 子依赖的版本，避免 transitive 升级破坏 antd 6 + pro 3 的兼容性。
-
----
-
-## 2. antd 6 + pro-components 3.x beta 关键差异（实现前必读）
-
-> 这些点必须在 P0 脚手架里落地，否则后续所有页面踩坑。
-
-1. **样式 SSR 必须用 `@ant-design/nextjs-registry`**
-   - `app/layout.tsx` 顶层包 `<AntdRegistry>{children}</AntdRegistry>`，否则 RSC 下首屏闪烁。
-2. **ConfigProvider 主题 token 结构变化**
-   - antd 6 引入 `cssVar: true` 模式（推荐启用，配合 `@ant-design/cssinjs` v2 的 CSS 变量）；`token` API 兼容 5.x，但部分算法名变化（`theme.darkAlgorithm` → `theme.darkColorWeakAlgorithm`，旧名仍兼容但会有 deprecation warning）。
-   - 推荐：`theme={{ cssVar: true, hashed: false, token: { colorPrimary: '#1677ff', borderRadius: 6 } }}`。
-3. **pro-components 3.x 内部 API 调整**
-   - `ProTable` 的 `request` 入参 `{ current, pageSize, ...filters, sorter }`（与 2.x 一致）；但 `valueType` 新增 `'digitRange'`、`'dateWeek'`；旧的 `'money'` 仍可用，但金额列建议直接 `'digit'` + `render` 自行格式化。
-   - `ProForm` 在 antd 6 + React 19 下要求 `formProps={{ layout: 'vertical' | 'horizontal' | 'inline' }}` 显式指定；不再从外层 ConfigProvider 全局推断。
-4. **React 19 兼容性**
-   - antd 6 已支持 `ref` 作为普通 prop（不再需要 `forwardRef`），pro 3 已适配；老自定义组件需去除 `forwardRef`。
-   - `useForm` 的 `form` 实例在 RSC 中**不可**直接传递；表单组件必须 `'use client'`。
-5. **SSR + 国际化**
-   - `ConfigProvider` 必须包裹在 `<AntdRegistry>` 内、外层 `NextIntlClientProvider` 内（如果启用 i18n），顺序：`AntdRegistry > ConfigProvider(locale=zhCN) > NextIntlClientProvider > ProLayout`。
-6. **next-auth v4 + Next 16 边界**
-   - v4 仍是 `latest`，peer 支持 `next: ^12.2.5 || ^13 || ^14 || ^15 || ^16`；可正常工作。
-   - v4 的 `getServerSession()` 在 RSC 中可用，但需用 `authOptions` 显式传入；与 v5 的 `auth()` 写法不同。
-   - 强烈建议**会话信息**通过 `getServerSession` 读，**登录登出**走 Route Handler；`useSession` 仅在 Client 组件顶部使用。
-7. **Prisma 7 注意事项**
-   - Prisma 7 默认 ESM only，`@prisma/client` 改为 `import { PrismaClient } from '@prisma/client'`（CJS 需 `import('@prisma/client')` 动态导入；Node 24 OK）。
-   - 使用 `output` 字段把生成的 client 放到 `node_modules/.prisma/client`（默认），构建时无需 `prisma generate`（postinstall 自动）。
-   - `$transaction` 隔离级别枚举：`Prisma.TransactionIsolationLevel.Serializable` 仍存在。
-8. **Zod 4 语法变化**
-   - `z.string().email()` 仍兼容；`z.string().datetime()` 在 4.x 中拆分到 `z.iso.datetime()`。
-   - `safeParse` 行为不变；`z.treeifyError(err)` 替代 3.x 的 `errorMap` 树状格式化。
-   - 推断类型：`type X = z.infer<typeof schema>` 不变。
-
----
-
-## 3. 系统角色与权限矩阵
-
-### 3.1 5 个内置角色
-
-| 角色 | `code` | 主要职责 |
-|---|---|---|
-| 管理员 | `ADMIN` | 全部模块读写 + 用户/角色/员工管理 + 系统概览/字典与参数/审计/回收与归档/AI 治理 |
-| 业务人员 | `SALES` | 客户/合同/项目推进;只看自己负责的合同 |
-| 财务人员 | `FINANCE` | 开票/回款/对账/统计全权；客户/合同只读 |
-| 行政人员 | `OPS` | 部门/公告维护与发布;客户/合同/开票/回款**只读+导出** |
-| 技术专家 | `EXPERT` | 类似 SALES 跟进本人客户/合同（行级隔离）；发票/回款只读+导出，对账只读 |
-
-### 3.2 资源 × 操作 × 角色 矩阵
-
-资源（共 18 个）：`USER` `ROLE` `DICTIONARY` `DEPARTMENT` `CUSTOMER` `CONTRACT` `INVOICE` `PAYMENT` `STATISTICS` `MESSAGE` `ANNOUNCEMENT` `APP_RELEASE` `OPERATION_LOG` `RECONCILIATION` `SYSTEM_OPS` `SYSTEM_CONFIG` `SYSTEM_DATA` `AI_USAGE`
-
-操作：`READ` `CREATE` `UPDATE` `DELETE` `EXPORT` (v0.18.0+; AUDIT 已移除)
-
-下表为内置角色的默认 `ROLE_PERMISSIONS`（仅作 seed bootstrap 与 DB 不可用/缓存未命中时的代码兜底；**运行时真源是 DB `Role.permissions`**）：
-
-| 资源 \\ 角色 | ADMIN | SALES | FINANCE | OPS | EXPERT |
+| 资源 | ADMIN | SALES | FINANCE | OPS | EXPERT |
 |---|---|---|---|---|---|
 | USER | CRUD | R | R | R | R |
-| ROLE | CRUD | – | – | – | – |
+| ROLE | CRUD（创建接口停用） | – | – | – | – |
 | DICTIONARY | CRUD | R | R | R | R |
 | DEPARTMENT | CRUD | R | R | CRUD | R |
-| CUSTOMER | CRUD+导出 | CRU+导出 (自己) | R+导出 | **R+导出** | CRU+导出 (自己) |
-| CONTRACT | CRUD+导出 | CRU+导出 (自己) | R+导出 | R+导出 | CRU+导出 (自己) |
-| INVOICE | CRUD+导出 | CRU+导出 (自己合同) | CRUD+导出 | R+导出 | **R+导出** (v0.18.0+) |
-| PAYMENT | CRUD+导出 | CR+导出 (自己合同) | CRUD+导出 | R+导出 | **R+导出** |
-| STATISTICS | CRUD+导出 | R (本人业绩) | R+导出 | R (无金额) | R (本人业绩) |
+| CUSTOMER | CRUD+E | CRU+E | R+E | R+E | CRU+E |
+| CONTRACT | CRUD+E | CRU+E | R+E | R+E | CRU+E |
+| INVOICE | CRUD+E | CRU+E | CRUD+E | R+E | R+E |
+| PAYMENT | CRUD+E | CR+E | CRUD+E | R+E | R+E |
+| STATISTICS | CRUD+E（接口只用 R/E） | R | R+E | R | R |
 | MESSAGE | CRUD | CRUD | CRUD | CRUD | CRUD |
-| ANNOUNCEMENT | CRUD | R | R | CRUD (改/删限发布人) | R |
-| OPERATION_LOG | CRUD+导出 | – | – | – | – |
-| APP_RELEASE | CRUD | R | R | R | R |
-| RECONCILIATION | CRUD+导出 | – | CRUD+导出 | R | R |
-| SYSTEM_OPS | CRUD | – | – | – | – |
-| SYSTEM_CONFIG | CRUD+导出 | – | – | – | – |
+| ANNOUNCEMENT | CRUD | R | R | CRUD | R |
+| OPERATION_LOG | CRUD+E（接口只用 R/U/E） | – | – | – | – |
+| APP_RELEASE | CRUD（接口只用 R/U） | R | R | R | R |
+| RECONCILIATION | CRUD+E | – | CRUD+E | R | R |
+| SYSTEM_OPS | CRUD（接口用 R/U） | – | – | – | – |
+| SYSTEM_CONFIG | CRUD+E | – | – | – | – |
 | SYSTEM_DATA | CRUD | – | – | – | – |
-| AI_USAGE | CRUD+导出 | – | – | – | – |
+| AI_USAGE | CRUD+E | – | – | – | – |
 
-> **行级隔离**：业务人员 (SALES) / 技术专家 (EXPERT) 在 Service 层注入 `ownerUserId = session.userId`；越权访问返回 404。**PG 层 RLS 兜底**（SALES 角色的行上加策略 `USING (current_setting('app.user_id', true) = owner_user_id::text)`，应用层事务开始前 `SET LOCAL app.user_id = ${session.userId}`）。
->
-> **资源 action ≠ 直接开放同名 SQL 操作**：`STATISTICS` 接口只消费 `READ/EXPORT`；`OPERATION_LOG` 只开放查询（`READ`）、解锁/留存参数与立即归档（`UPDATE`）、Excel 与归档包下载（`EXPORT`），操作日志本身不可手工增删改；`APP_RELEASE` 只开放 `READ` 系接口与 `UPDATE` 的阅读统计，唯一写入路径是部署脚本 `publish.ts`；`SYSTEM_CONFIG` 的 `DELETE` 在字典条目上落为软停用 `isActive=false`。
->
-> **权限 A1 与兼容边界（v0.30.0）**：
-> - 菜单 `menu-config.tsx` 中【系统】5 子项依次按 `SYSTEM_OPS/SYSTEM_CONFIG/OPERATION_LOG/SYSTEM_DATA/AI_USAGE` 的 `READ` 过滤；【员工管理】3 子项按 `USER/ROLE/DEPARTMENT` 的 `CREATE` 过滤。`/admin` 服务端壳页调用 `resolveAdminLanding` 按 5 个新资源顺序选首个 `READ` 子页，全无权限回 `/dashboard`。
-> - 回收站、消息归档/回收、参数、系统概览/任务、AI 用量/策略/队列及任务触发 API 的 service 均用 `requirePermission`（或 `SYSTEM_*` 权限）鉴权，移除原先的 `roleCode !== "ADMIN"` 硬编码；**合同软删 `softDeleteContract` 明确保留 `CONTRACT.DELETE` + `roleCode === "ADMIN"` 双守门**。角色页自身锁死护栏（ADMIN 必留 ROLE 的 R/U）保留。
-> - 迁移 `202612290001_system_menu_redesign` 对 `Role.permissions` 做幂等合并：ADMIN 并入 4 新资源（`SYSTEM_CONFIG`/`AI_USAGE` 含 `EXPORT`）；非 ADMIN 原持 `DICTIONARY` `CREATE` 或 `UPDATE` 的补 `SYSTEM_CONFIG` `CRUD`（无 `EXPORT`），原持 `OPERATION_LOG.READ` 的补 `AI_USAGE.READ`；同 resource actions 并集去重并保持原顺序。因此内置 4 个非 ADMIN 角色默认无 4 新资源，但持旧权限的非 ADMIN 自定义/被改过权限角色获得最小兼容映射，均可在角色页调整。角色权限运行时缓存 TTL 2s，`updateRole` bump `roleVersion` 并主动失效本进程缓存。
-> - **跨部署持久化（日常部署不冲角色权限）**：`Role.permissions` 是运行时真源。日常 `deploy.sh` 在 `release:publish` 后、`systemctl restart qt-app.service` 前运行 `seed-roles.ts --preserve-permissions`（保留 `set +e`/`SEED_EXIT` 告警容错）：已存在内置角色的 `update` 仅为 `{ isSystem: true }`，**不覆盖** DB 的 `permissions`/`name`/`description`；仅缺失角色按默认 `ROLE_PERMISSIONS` `create` 补建，`system` 占位用户 upsert 逻辑不变；手动补跑提示同样带 `--preserve-permissions`。因此迁移里的权限合并是**一次性**事件，后续管理员在角色页的授权跨部署保留；后续默认权限新增通过新的幂等迁移合入。只有手动不带参数 `npm run seed-roles` 或显式全量 `npm run seed`（`prisma/seed.ts`）才会把内置角色重置回静态 `ROLE_PERMISSIONS`；部署也不跑全量 `seed` 或 `seed-dicts`。
-> - 角色页 `PermissionMatrix` 的 `RESOURCE_LIST` 已包含 `RECONCILIATION` 与 4 个新资源；`serializePermissions` 遍历完整 `byRes` Map 而非固定 `RESOURCE_LIST` 重建，避免勾选任意权限时静默丢失 `RECONCILIATION` 或其他未列出资源授权。
-> - 字典 service 非 `EXPORT` 权限兼容 `SYSTEM_CONFIG` 对应 action 或旧 `DICTIONARY` 对应 action 任一命中（内置非 ADMIN 因此可用 `useDict` 读启用下拉，但无 `SYSTEM_CONFIG.READ` 看不到「字典与参数」菜单）；字典导出只认 `SYSTEM_CONFIG.EXPORT`。
+菜单可见性与 action 不总是一一对应：
 
----
+- 侧边栏【员工管理】子项按 `USER.CREATE`、`ROLE.CREATE`、`DEPARTMENT.CREATE` 过滤，因此默认只有 ADMIN 看到整组。
+- 【系统】5 个子项按 `SYSTEM_OPS.READ`、`SYSTEM_CONFIG.READ`、`OPERATION_LOG.READ`、`SYSTEM_DATA.READ`、`AI_USAGE.READ` 过滤；`/admin` 落地页按这组顺序跳到第一个可读子页。
+- 字典下拉读取的非导出操作兼容 `SYSTEM_CONFIG.<action>` **或**旧 `DICTIONARY.<action>`（内置非 ADMIN 因此能加载表单下拉），但看不到【字典与参数】页（页面要求 `SYSTEM_CONFIG.READ`）；字典导出只认 `SYSTEM_CONFIG.EXPORT`。
 
-## 4. 业务对象核心模型
+### 4.3 读开放、写归属与角色硬门
 
-### 4.1 实体关系
+**当前不是“SALES/EXPERT 在列表里也只看本人”**，而是按路径分层：
 
-```
-Customer (1) ──< (N) Contract (1) ──< (N) Invoice (1) ──< (N) Payment
-   │                  │                  │                  │
-   ├─< ContactPerson   ├─< Attachment     ├─< InvoiceItem    ├─< (历史)PaymentAllocation(N)  ← v0.3.0 随 Project 下线
-   ├─< FollowUp        └─< ReviewLog      └─< AuditLog       └─< (历史)RefundLog(N)        ← v0.3.0 同步移除
-   └─< OperationLog
-   
-(v0.3.0 起 Project / Workflow / CompanyAsset 已下线，关系图中不再展示，详见 §0.5.1)
-```
-
-### 4.2 Prisma Schema 关键表（节选，按版本钉到 Prisma 7 语法）
-
-> 通用字段：`id String @id @default(cuid())`、`createdAt DateTime @default(now()) @db.Timestamptz(6)`、`updatedAt DateTime @updatedAt @db.Timestamptz(6)`、`createdById String`、`updatedById String`、`deletedAt DateTime? @db.Timestamptz(6)`（软删）。
-> 金额：`@db.Decimal(18,2)`；时间：`@db.Timestamptz(6)`；枚举：Prisma `enum`。
-
-```prisma
-enum UserStatus { ACTIVE DISABLED }
-enum CustomerType { ENTERPRISE GOV OTHER }
-enum CustomerScale { LARGE MEDIUM SMALL MICRO }
-enum CustomerLevel { A B C D }
-// (v0.5.0 起客户状态机下线, `enum CustomerStatus` 移除; Customer 表无 status 字段)
-enum FollowMethod { VISIT CALL WECHAT EMAIL OTHER }
-enum FollowResult { INTENT NO_INTENT PENDING SIGNED }
-enum ServiceType { SAFETY_CONSULT SAFETY_TRAIN HAZARD_ANA EMERGENCY_PLAN EVALUATION OTHER }
-enum ContractStatus { DRAFT ACTIVE CLOSED }
-enum PaymentMethod { LUMP_SUM BY_PHASE BY_MONTH BY_QUARTER }
-enum ReviewAction { SUBMIT APPROVE REJECT WITHDRAW }
-enum ProjectStatus { PLANNED IN_PROGRESS SUSPENDED DELIVERED ACCEPTED CLOSED CANCELLED }  // v0.3.0 已下线（Project 模块移除）
-enum InvoiceType { VAT_SPECIAL VAT_GENERAL VAT_ELECTRONIC ELEC_NORMAL }
-enum TitleType { COMPANY PERSONAL }
-enum InvoiceStatus { DRAFT PENDING_FINANCE ISSUED REJECTED VOIDED RED_FLUSHED }
-enum PaymentReceiveMethod { BANK_TRANSFER CHECK CASH WECHAT ALIPAY OTHER }
-enum PaymentStatus { PLANNED CONFIRMED RECONCILED REFUNDED CANCELLED }
-enum MessageType {
-  CONTRACT_EXPIRING INVOICE_OVERDUE_PAYMENT PAYMENT_RECEIVED
-  CONTRACT_AUTO_EXECUTED CONTRACT_AUTO_COMPLETED CONTRACT_AUTO_EXPIRED
-  CONTRACT_AUTO_OVERDUE_TERMINATED CONTRACT_EXPIRED_UNPAID
-  CERTIFICATE_EXPIRING
-  CUSTOMER_STATUS_SUGGEST CUSTOMER_STATUS_AUTO_APPLIED CUSTOMER_STATUS_AUTO_REVERTED
-}  // 后 3 个 CUSTOMER_STATUS_* v0.5.0 起已停止 emit, 保留 enum 值用于历史消息 fallback 渲染
-```
-
-#### 4.2.1 `User`
-- `employeeNo String @unique`、`name`、`email String @unique`、`phone`、`passwordHash String`、`roleId String @relation(...)`
-- `department String?`、`status UserStatus @default(ACTIVE)`、`lastLoginAt DateTime?`、`wechatWorkId String?`
-- 索引：`@@index([roleId])`、`@@index([status])`
-
-#### 4.2.2 `Role`
-- `code String @unique`、`name`、`description String?`
-- `permissions Json`(`{ resource, actions[] }[]`)、`isSystem Boolean @default(false)`
-
-#### 4.2.3 `Customer`
-- `code String @unique`（自动 `QT-C-YYYYMM-####`）、`name`、`shortName String?`
-- `unifiedSocialCreditCode String?`（18 位 GB 32100-2015；v0.30.0 起 Prisma 字段不再标 `@unique`，改由迁移 SQL 建部分唯一索引 `Customer_unifiedSocialCreditCode_key`：`ON ("unifiedSocialCreditCode") WHERE "unifiedSocialCreditCode" IS NOT NULL AND "deletedAt" IS NULL`——只约束未软删行，软删即释放信用代码）
-- `customerType CustomerType`、`industry String?`、`scale CustomerScale?`
-- `province`、`city`、`address String?`、`contactPhone`、`contactEmail String?`、`sourceChannel String?`
-- `level CustomerLevel @default(C)`
-- `ownerUserId String`（→ User；业务人员 创建=自己;OPS/ADMIN 创建=管理员指定）
-- `creditLimitAmount Decimal? @db.Decimal(18,2)`、`paymentTermDays Int @default(30)`
-- 索引：`@@index([ownerUserId])`、`@@index([level])`
-- v0.5.0 起 `status CustomerStatus @default(LEAD)` 与 `@@index([status])` 已删（客户状态机下线）
-
-#### 4.2.4 `ContactPerson` / `FollowUp`（同 v2）
-
-#### 4.2.5 `Contract`
-- `contractNo String`（`QT-HT-YYYY-####`；DB 部分唯一索引 `Contract_contractNo_active_key` 仅约束 `deletedAt IS NULL` 的行，软删后合同号可被新合同使用）
-- `customerId`、`customerName String`（快照）
-- `title`、`serviceType ServiceType`
-- `signDate DateTime`、`startDate DateTime`、`endDate DateTime`
-- `totalAmount Decimal @db.Decimal(18,2)`、`taxRate Decimal @default(0.06) @db.Decimal(6,4)`、`taxAmount Decimal @db.Decimal(18,2)`、`amountExcludingTax Decimal @db.Decimal(18,2)`
-- `paymentMethod PaymentMethod`、`installmentPlan Json?`
-- `status ContractStatus @default(DRAFT)`
-- `ownerUserId String`、`reviewerId String?`、`reviewAt DateTime?`、`reviewComment String?`
-- `attachments Json`（`{id,name,url,mimeType,size,uploadedBy,uploadedAt}[]`）
-
-- `completionInvoiceRatio Decimal @default(0.95) @db.Decimal(4,2)`（历史遗留列，自动完结已不再读取——完结阈值收紧为总额 100% 足额）
-- 索引：`@@index([customerId])`、`@@index([status])`、`@@index([ownerUserId])`
-
-> **交付物附件**（2026-06 调整）：合同详情"交付物"tab 内直接上传实际交付文件（报告/证书/培训材料 等）作为交付物，不再使用结构化 JSON 清单。复用 `Attachment` 表 + MinIO，加 `isDeliverable Boolean @default(false)` 标记"合同交付物附件"（区别于通用"附件"tab）。上传/删除写权限仅对 **admin / 合同签订人 / 合同负责人** 开放（`server/storage/presign.ts: assertCanManageDeliverables`）。
-
-#### 4.2.6 `ContractReviewLog`
-- `contractId`、`reviewerId`、`action ReviewAction`、`comment String?`、`at DateTime @default(now()) @db.Timestamptz(6)`
-
-#### 4.2.7 `Project`（v0.3.0 已下线）
-
-> 本节保留为历史参考。Project 表、`ProjectStatus` enum、`ProjectProgressLog`、`Milestone`、`PaymentAllocation` 已于 v0.3.0 移除。当前业务流：Customer → Contract → Invoice → Payment。
-
-#### 4.2.8 `OperationLog` / `Dictionary` / `Sequence`（同 v2）
-- `Sequence` 用于业务编号：唯一 `(prefix, year)`，事务内 `SELECT … FOR UPDATE` 保证并发安全。
-- `ProjectProgressLog` 已随 Project 模块于 v0.3.0 下线。
-
-#### 4.2.8 `Invoice`（v0.3.0 起无 `projectId`，Project 已下线）
-- `invoiceNo String @unique`、`invoiceCode String?`
-- `contractId String`（快照）、`customerId String`（快照）、`customerName String`（快照）
-- `invoiceType InvoiceType`
-- `amount Decimal @db.Decimal(18,2)`、`taxRate Decimal @db.Decimal(6,4)`、`taxAmount Decimal @db.Decimal(18,2)`、`amountExcludingTax Decimal @db.Decimal(18,2)`
-- `applyDate DateTime`、`expectedIssueDate DateTime?`、`actualIssueDate DateTime?`
-- `titleType TitleType`、`titleName`、`taxNo String?`、`bankName String?`、`bankAccount String?`、`address String?`、`phone String?`
-- `remark String?`、`attachments Json?`
-- `status InvoiceStatus @default(DRAFT)`
-- `applicantUserId`、`financeUserId String?`、`reviewedAt DateTime?`、`reviewComment String?`
-- `linkedInvoiceId String? @unique`（红冲指向蓝字）
-- 索引：`@@index([status])`、`@@index([actualIssueDate])`
-
-#### 4.2.10 `InvoiceAuditLog`
-- `invoiceId`、`actorId`、`action String`、`before Json?`、`after Json?`、`at DateTime @default(now())`、`comment String?`
-
-#### 4.2.11 `Payment`
-- `paymentNo String @unique`（`QT-PAY-YYYY-####`）
-- `customerId`、`contractId`、`invoiceId String?`（可空，支持合同预收款）
-- `amount Decimal @db.Decimal(18,2)`（正=收款，负=退款）
-- `receivedAt DateTime`、`method PaymentReceiveMethod`
-- `bankRefNo String? @unique`（`CONFIRMED` 时必填）
-- `bankName String?`、`remark String?`
-- `status PaymentStatus @default(PLANNED)`
-- `recorderUserId`、`reconcileUserId String?`、`reconciledAt DateTime?`
-- 索引：`@@index([invoiceId])`、`@@index([contractId])`、`@@index([status])`、`@@index([receivedAt])`
-
-#### 4.2.12 `PaymentAllocation`（v0.3.0 已下线）
-
-> 本节保留为历史参考。`PaymentAllocation` 表随 Project 模块于 v0.3.0 移除。当前 Payment 直接与 Invoice / Contract 关联，`Payment.invoiceId` 可空以支持合同预收款。
-
-#### 4.2.13 `Message` / `Announcement` / `OperationLog`（同 v2）
-
-> **Prisma 7 generator 设定**：
-> ```prisma
-> generator client {
->   provider = "prisma-client"
->   output   = "../node_modules/.prisma/client"
->   moduleFormat = "esm"
-> }
-> ```
-
-#### 4.2.14 系统治理四张基础表与审计索引（v0.30.0）
-
-唯一新增迁移 `prisma/migrations/202612290001_system_menu_redesign/migration.sql` 在单个事务内执行，**四张 `CREATE TABLE IF NOT EXISTS` 后均紧跟 `GRANT ALL ON TABLE "<Table>" TO qt_app;`**（`qt_app` 有 BYPASSRLS 但仍需表级权限）：
-
-- **`SystemConfig`**：在线参数覆盖表。`key String @id @db.VarChar(120)`、`value Json`（JSONB）、`updatedById String?`、`createdAt`/`updatedAt Timestamptz(6)`。只存白名单参数覆盖值，「恢复默认」直接 `deleteMany` 删覆盖行回退 env/默认；不在表内存密钥。
-- **`JobRun`**：注册任务的执行记录。`jobName VarChar(64)`、`batchId VarChar(64)?`、`triggerType VarChar(16)`（`CRON`/`MANUAL`）、`triggeredById String?`、`status VarChar(16)`（`RUNNING/SUCCESS/PARTIAL/FAILED/TIMEOUT`）、`startedAt`/`finishedAt`、`durationMs Int?`、`scanned`/`created`/`updated Int @default(0)`、`summary Json?`、`errorMessage VarChar(2000)?`。普通索引 `(jobName, startedAt)`、`(status, startedAt)`、`(batchId)`；部分唯一索引 **`JobRun_one_running_per_job` ON (`jobName`) WHERE `status = 'RUNNING'`** 在 DB 层保证同一任务单飞。
-- **`AiUsageDailyStat`**：AI 用量长期日聚合。`date VarChar(10)`（东八区业务日 `YYYY-MM-DD`）、`feature`、`model`、`userId`，以及调用/成功/缓存命中/非缓存与非缓存成功计数、prompt/completion/reasoning/promptCacheHit token、OCR 计费页 `billedPages`、`costEstimate Numeric(14,6)`、`latencySumMs`、有帮助/不准确反馈计数（14 项数值指标）。唯一约束 `@@unique([date, feature, model, userId])`（SQL 名 `AiUsageDailyStat_date_feature_model_userId_key`）+ 索引 `(userId, date)`。维护任务每天事务内先删当日旧聚合、再插新聚合、最后删当日明细，因此天然幂等且重跑不叠加。
-- **`ArchiveBatch`**：审计日志归档批次元数据。`fromAt`/`toAt`（本批覆盖的最早/最晚日志时间）、`recordCount`、`fileSize`（压缩字节数）、`bucket`、`objectKey`（`audit-archive/yyyy/mm/...jsonl.gz`）、`sha256`、`triggeredById?`、`jobRunId?`、`createdAt`，索引 `(createdAt)`。只有 MinIO PutObject + HeadObject 大小校验通过后才插入此行，随后才按 id 删 `OperationLog`。
-- **`OperationLog` 增补**：新增复合索引 `@@index([entity, action, at])`（SQL `OperationLog_entity_action_at_idx`）；迁移把 `entity='Auth'` 且 `action IN ('LOGIN_FAIL','LOGIN_LOCKED','LOGIN_RATE_LIMITED','PASSWORD_RESET_INVALID')` 的历史 `status='SUCCESS'` 订正为 `'FAILURE'`，运行时 `login-audit.ts` 同步写入 `FAILURE`。
-- **未改动项**：迁移不改 `MessageType` PG enum、不新增站内信枚举，也不修改任何历史迁移目录（`23ca935..HEAD` 在 `prisma/migrations` 下仅新增上述一个文件）。
-
----
-
-## 5. 状态机
-
-### 5.1 `Contract.status`（v3 简化版：3 个值 + 自动化）
-```
-DRAFT ──[auto: 字段完整 + 至少 1 附件]──▶ ACTIVE ──[auto: 开票足额]──▶ CLOSED
-   │                                       │                          ▲
-   │ admin 强制发布                         │ admin 强制完结            │
-   ▼                                       │                          │
-[ACTIVE]                                    │ ──[auto: endDate<now]────┘
-                                            │     reason=expired
-                                            │
-                                       reason 区分:
-                                       completed / terminated / expired
-```
-- **→ ACTIVE（auto）**：保存/编辑时若 `signDate/startDate/endDate/totalAmount/taxRate/ownerUserId/signerId` 完整且 `attachments.length ≥ 1`，自动从 DRAFT 升 ACTIVE；`isPublishable(c)` 集中判定。
-- **→ CLOSED（auto complete）**：`endDate < now` 且开票（ISSUED/RED_FLUSHED 口径）与回款（CONFIRMED + RECONCILED）**双 100% 足额**（0.01 元容差），`tryAutoClose` 每小时扫一次（cron `contract-auto-complete`）。原 95% ratio（env `CONTRACT_COMPLETION_INVOICE_RATIO` / 行级 `completionInvoiceRatio`）与"宽限期强关"（`tryAutoCloseOnOverdue`）已移除。
-- **admin 兜底入口**：`POST /api/contracts/[id]/publish`（DRAFT→ACTIVE）、`POST /api/contracts/[id]/close`（ACTIVE→CLOSED, body `{reason: "completed"|"terminated"|"expired"}`）。
-- **时间线**：所有自动/手动迁移写 `ContractReviewLog.action`（AUTO_PUBLISH / AUTO_CLOSE_COMPLETED / MANUAL_PUBLISH / MANUAL_CLOSE），详情页时间线可见。
-
-### 5.2 `Project.status`
-```
-PLANNED ─start─▶ IN_PROGRESS ─suspend─▶ SUSPENDED ─resume─▶ IN_PROGRESS
-                   │                       │
-                   │ deliver               │ cancel
-                   ▼                       ▼
-                DELIVERED ─accept─▶ ACCEPTED ─auto(合同结清)─▶ CLOSED
-                   │                       ▲
-                   └──customer reject──────┘ (回 IN_PROGRESS, 记录 rejectReason)
-```
-
-### 5.3 `Invoice.status`
-```
-DRAFT ─submit─▶ PENDING_FINANCE ─issue(finance)─▶ ISSUED ─redFlush(finance)─▶ RED_FLUSHED
-                  │                              │
-                  │ reject                       │ void(finance, 当日)
-                  ▼                              ▼
-                REJECTED                       VOIDED
-```
-- `issue` 触发：自动创建 `Payment{ status: PLANNED, amount: invoice.amount, invoiceId: ... }`。
-- `redFlush`：生成负数 `Invoice`，原记录置 `RED_FLUSHED`，`linkedInvoiceId` 互指；同时取消原 PLANNED Payment。
-- **撤回 / 重提（实务闭环）**：`withdraw` PENDING_FINANCE → DRAFT（财务处理前申请人/管理员取回修改）；`resubmit` REJECTED → PENDING_FINANCE（驳回后修改重提，复检 R-08 且显式计入本票金额）；REJECTED 可编辑（非 admin 限 DRAFT/REJECTED）。
-
-### 5.4 `Payment.status`
-```
-PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCILED
-   │                          │                                (终态, 不可改)
-   │                          └──refund(finance)──▶ REFUNDED(终态)
-   └──cancel(创建人, PLANNED 态)──▶ CANCELLED
-```
-- **退回重录（实务闭环）**：`return` CONFIRMED → PLANNED（财务确认后录入错误，与 refund 区分、不产生资金流；退回后可重新确认或取消）。
-
-### 5.5 `Customer`(无 status 字段)
-
-> v0.5.0 起客户表下线 `status` 字段及关联的状态机/自动化/撤销横幅(原 5 态 LEAD/NEGOTIATING/SIGNED/LOST/FROZEN + 4 条自动规则 + 7 天可撤销窗口); 客户跟进(`FollowUp`)已在 v0.3.1 软下线。
-> 业务方后续定义新流程。完整下线原因 / 数据迁移 / 历史消息处理见
-> [docs/superpowers/specs/2026-06-29-customer-status-deprecation.md](../superpowers/specs/2026-06-29-customer-status-deprecation.md)。
-
-## 6. 跨模块校验规则（核心规则清单）
-
-规则由 `server/services/<domain>/` 中的 Service 在同一 Prisma 事务（`isolationLevel: 'Serializable'`）中执行；DB 唯一索引兜底关键唯一性。
-
-| 编号 | 触发 | 规则 | 错误码 |
-|---|---|---|---|
-| R-01 | 客户 `unifiedSocialCreditCode` | 18 位 + GB 32100-2015 加权校验（Zod 自定义 `.refine`） | `CUSTOMER_CREDIT_CODE_INVALID` |
-| R-04 | 合同 `→ ACTIVE` | 字段完整 + 至少 1 附件（`isPublishable`） | `CONTRACT_INCOMPLETE` |
-| R-05 | 新建项目 | 所属合同 `status = ACTIVE` | `PROJECT_CONTRACT_NOT_EFFECTIVE` |
-| R-06 | 项目 `endDate` | `≤ contract.endDate` | `PROJECT_DATE_OUT_OF_RANGE` |
-| R-07 | 合同 `→ CLOSED` (auto completed) | `endDate < now` + 开票 (ISSUED/RED_FLUSHED) 与回款 (CONFIRMED+RECONCILED) 均 `≥ totalAmount − 0.01` (双 100% 足额) | `CONTRACT_NOT_COMPLETABLE` |
-| R-08 | 开票 `submit/issue` | `SUM(已开票 ISSUED) + 当前 ≤ contract.totalAmount` | `INVOICE_OVER_LIMIT` |
-| R-09 | 开票 `→ ISSUED` | 电子发票号 20 位合规(公司抬头税号选填) | `INVOICE_INFO_INVALID` |
-| R-10 | 回款 `→ CONFIRMED` | `bankRefNo` 全局唯一 | `PAYMENT_DUPLICATE_REF` |
-| R-11 | 回款 `→ CONFIRMED` | 该发票下累计回款 ≤ 发票金额 | `PAYMENT_OVER_INVOICE` |
-| R-12 | 回款 `→ CONFIRMED` | 合同级累计回款 ≤ 合同总额 | `PAYMENT_OVER_CONTRACT` |
-| R-14 | 删除 | 终态记录禁止物理删除 | `ENTITY_IMMUTABLE` |
-| R-15 | 用户 `DISABLED` | 名下 ACTIVE 合同需先转移 owner | `USER_HAS_ACTIVE_OWNERSHIP` |
-| R-16 | 状态机迁移 | 强制走 Service；事务内 `Serializable` + 行锁；通用抽象集中在 `server/services/status-machine.ts` | (entity-specific) |
-
-> **错误码约定**：`{ENTITY}_{REASON}` 大写下划线；前端 ProForm `onFinish` 失败时按 `errorCode` 映射到 `errorCodeMessageMap` 文案 + 字段级错误从 `details.fieldErrors` 注入 ProForm `error`。
-
----
-
-## 7. 消息提醒规则
-
-| 事件 | 触发 | 接收人 | 模板 |
-|---|---|---|---|
-| `CONTRACT_PENDING_REVIEW` | 合同 `→ PENDING_REVIEW` | 审批人（默认 ADMIN） | 「合同 `{contractNo}` 等待您审批，签订日期 {signDate}」 |
-| `CONTRACT_EXPIRING` | 定时任务：`endDate − 30/7/1` 天 | 合同负责人 + 管理员 | 「合同 `{contractNo}` 将于 {n} 天后到期」 |
-| `INVOICE_OVERDUE_PAYMENT` | 定时任务：`actualIssueDate + 30` 天未全额回款 | 合同负责人 + 财务 | 「发票 `{invoiceNo}` 已开票 {n} 天，剩余未回款 ¥{amount}」 |
-| `PAYMENT_RECEIVED` | 回款 `→ CONFIRMED` | 合同负责人 | 「客户 {customerName} 回款 ¥{amount} 已确认」 |
-| `PROJECT_DUE` | 定时任务：项目 `endDate − 7` 天 | 项目负责人 + 合同负责人 | 「项目 `{projectNo}` 将于 {n} 天后计划完成」 |
-
-**实现**：领域事件总线（`server/events/bus.ts`）→ 写 `Message` 表 → 站内信（顶栏铃铛 + `/messages`）。邮件 / 企业微信通道已下线，运维侧不再持有任何凭据。
-
----
-
-## 8. 统计分析
-
-### 8.1 指标口径
-
-| 指标 | 公式 | 时间维度 |
+| 层面 | 现行规则 | 代码位置 |
 |---|---|---|
-| 合同额 | `SUM(Contract.totalAmount where status ∈ {ACTIVE,CLOSED})` | 月/季/年/任意区间 |
-| 已开票额 | `SUM(Invoice.amount where status=ISSUED and actualIssueDate ∈ 区间)` | 同上 |
-| 已回款额 | `SUM(Payment.amount where status ∈ {CONFIRMED,RECONCILED} and receivedAt ∈ 区间)` | 同上 |
-| 未回款额（overview 流量差字段） | `MAX(0, 区间已开票额 − 区间已回款额)` | 区间差值（Dashboard 不将其当作应收余额展示） |
-| 开票率 / 回款率（overview 字段） | 区间开票额 / 区间新签额；区间回款额 / 区间开票额 | 跨对象流量比值（仅 overview 兼容保留，不作合同履约转化率解读） |
-| 业务人员业绩 | 同上 + `ownerUserId=自己` | 月/季/年 |
-| 客户分布 | `scale/customerType/status` 三组 groupBy,服务端 label 翻译 | 截止时点 |
-| 逾期应收账龄 | 已到期未收（基准日 ≤ asOf）按 `0-30 / 31-60 / 61-90 / 90+` 分桶；未到期、异常隔离、未收总额经 `position` 单列 | 截止时点 |
+| 业务浏览读（客户/合同/发票/回款列表与详情、全局搜索） | 有对应资源 `READ` 即可跨 owner 读取未软删记录；`ownerUserId` 在列表里只是可选筛选条件 | `listCustomers`、`listContracts`、`server/services/search/index.ts` |
+| 写归属守门 | `SALES` / `EXPERT` 受 `assertRecordWritable` 约束，只能写 `ownerUserId = 本人` 的客户、合同或相关合同的发票/回款；`ADMIN/FINANCE/OPS` 不受该函数限制，再看各自其他权限门 | `server/auth/ownership.ts`（`isRowRestricted` = SALES 或 EXPERT） |
+| 统计、个人工作台、账龄、异常数据等 | 对 `SALES/EXPERT` 注入 `ownerEq` 或 `ownerViaContract`；个人工作台/我的待办明确以当前 session `user.id` 为准 | `server/services/statistics/`、`contract/workbench.ts`、`invoice/data-quality.ts` |
+| 回收站列表 | 由 `SYSTEM_DATA.READ` 控制，不是 SALES 个人回收站 | `server/services/admin/trash.ts` |
 
-**口径备注(round-2 锁定)**
+**即使 DB 给角色勾了对应资源 action，以下 service 硬门仍会生效**：
 
-- **未回款额 clamp**:`getOverview` 的 `unpaidAmount` 仅为 `MAX(0, 区间开票 − 区间回款)` 兼容字段。Dashboard 不使用它充当未回款或应收，改用 `receivables`（来自 `position`）展示真实的已开票未核销余额。
-- **账龄 REFUNDED 处理**:schema 的 `refund` 动作把原 `Payment.status` 翻为 `REFUNDED`(amount 不变)。账龄 paidMap 只聚合 `status ∈ {CONFIRMED, RECONCILED}`——已退款的回款视为从未生效,**不**用符号抵消(否则会从负的净额里错误高估应收)。`getInvoiceAging` 同时返回 `total`(全部超期数)与 `rows`(`rows.length ≤ 100`,按 daysOverdue 降序),前端用 `total` 渲染「共 N 条」与「查看全部 N 条 →」的真实总数。
-- **daysOverdue 与未到期排除（v0.30.4 修正）**:`daysOverdue` 沿用 `Date.UTC` 归一日历日差与 `0..30 / 31..60 / 61..90 / >90` 桶边界。所有实时逾期入口（`getAgingBaseRows`、`getAgingByDimensionGrouped`）与 `getAnnualAgingAt` / `getInvoiceAgingForDate` / `AgingSnapshot` 一致：**基准日晚于 `asOf` 一律跳过**（`due` 基准即未到期），绝不因负天数落入 `90+`；`basis="due"` 下实时账龄、年度期末账龄、快照与客户/负责人维度桶同源一致。
-- **回款核销时点一致**:实时与按维度聚合的 `paidMap` 只累计 `status ∈ {CONFIRMED, RECONCILED}`、`deletedAt IS NULL` 且 **`receivedAt <= asOf`** 的回款，未来到账日期的回款不提前冲减当前应收。
-- **应收 `position` 三类互斥拆分（v0.30.4 新增）**：固定按到期基准 `dueDate ?? actualIssueDate`（不受 `basis`、分页、`buckets` 多选、`minAmount` 影响）。单票未收 `remain = amount - paid > 0.01` 且 `remain` 非正/基准日为空跳过；依次按 ① 命中 `DQ_AGING_EXCLUDED_CODES` 的 OPEN 问题 → `dataQualityExcluded`；② 非隔离且基准日 > `asOf` → `notDue`；③ 非隔离且基准日 ≤ `asOf` → `overdue`（四桶之和）归类。满足 `totalOpenAmount = overdueAmount + notDueAmount + dataQualityExcludedAmount`（`totalOpenCount` 同理），三者互斥且完备，不含未挂发票的预收款。`overdueRatio = overdueAmount / totalOpenAmount * 100`，`over90ShareOfOverdue = buckets["90+"] / overdueAmount * 100`（均保留 2 位小数的百分数数值）。
-- **客户分布 label**:`byScale / byType / byStatus` 在路由层用 `lib/shared/enum-maps.ts` 的 `CUSTOMER_SCALE_MAP / CUSTOMER_TYPE_MAP` 翻译成中文,前端 `valueEnum` 不必再维护;`key` 仍保留原始 code 供筛选/导出。
-- **业务人员业绩行级隔离**:受限角色 (SALES/EXPERT) short-circuit,只返回自己一行;其它角色查 `isSystem=false AND role.code != "ADMIN" AND status=ACTIVE` 的用户。
-- **Top 客户 metric**:`metric=contract` 时筛 `total > 0`,`metric=payment` 时筛 `paymentTotal > 0`,避免按所选维度无数据的客户出现在榜上。
-- **账龄基准 `Invoice.dueDate`**: 合同约定付款日(可空);`getInvoiceAging(basis="due")` 优先用 `dueDate`,回退 `actualIssueDate`。
-  新增/编辑发票时由用户在开票审核/录入时填写;历史 ISSUED 发票 SQL 回填 `actualIssueDate + 30 天`(迁移 `20260703_aging_redesign`)。
-- **历史表保留 `DunningNote`**: Prisma 保留模型及 Invoice / User 关系，仅用于兼容既有数据库与历史数据；无运行时 service / API / UI 入口，也无权限消费者。不得通过新迁移删除该表或历史记录；需要查询时由 DBA 只读访问。
+- 合同强制发布（`POST /api/contracts/[id]/publish`）、强制完结、重新打开：仅 ADMIN；合同软删及删除预检：仅 ADMIN 且有 `CONTRACT.DELETE`。
+- 客户负责人转移、合同负责人/签订人改为他人：仅 ADMIN（非 ADMIN 创建合同时负责人只能是本人，ADMIN 默认继承客户负责人）。
+- 发票 `issue/reject/void/red-flush`：仅 FINANCE 或 ADMIN，且有 `INVOICE.UPDATE`；`submit/withdraw/resubmit` 需 `INVOICE.UPDATE`，SALES/EXPERT 还需合同负责人是本人。
+- 回款 `confirm/reconcile/refund/return`：仅 FINANCE 或 ADMIN，且有 `PAYMENT.UPDATE`；`cancel` 需 `PAYMENT.CREATE`，且限创建人本人或 ADMIN/FINANCE（受限角色还受查询归属约束）。
+- 对账中心的导入、自动/手工匹配、确认匹配、取消匹配、忽略、差异处理：即使资源矩阵给了 `RECONCILIATION.CREATE/UPDATE`，service 仍额外要求 `roleCode` 为 FINANCE 或 ADMIN。
+- 合同附件与交付物另有归属规则（见 §7）；员工档案完整读取限本人 / ADMIN / OPS（OPS 看他人时 `salary` 置空），编辑向导页前端仅允许 ADMIN，service 要求 `USER.UPDATE`。
+- 用户禁用、软删、降级保护：不能对自己执行禁用/软删/降级，不能移除最后一位 ACTIVE ADMIN；管理员踢出他人会话需 `USER.UPDATE`，不能踢自己。
 
-### 8.2 看板 / 导出
-- **业务总览工作台（`/dashboard`，v0.30.4 重构）**：严格区分区间流量与时点存量。
-  - 区间流量：新签合同额（`ACTIVE/CLOSED`、非 `isLegacyZeroAmount`、`signDate` 在区间内）、已开票净额（`ISSUED/RED_FLUSHED` 净额、含红冲负票张数）、已回款额（`CONFIRMED/RECONCILED`、`receivedAt` 在区间内）+ 上期同进度对比（月→上月同期天数收敛、季→上季同期、年→去年同期、自定义→紧邻前一等长不相交区间；上期 ≤0 时增长率返回 `null`）+ 主趋势图（月按日、季按锚定 7 天段、年按自然月，各桶求和严格等于流量 KPI）。区间边界固定东八区业务日历（`businessDayStart` / `businessDateParts`），不依赖服务器本地 `TZ`。
-  - 时点存量：当前未收发票余额（三类互斥拆分 + 四桶逾期结构）、生效中合同累计履约进度（`ACTIVE` 非 legacy 合同总额、累计 `INVOICE_ISSUED_AMOUNT_STATUSES` 净开票、按 `contractId` 累计回款含预收款）、风险与行动（逾期应收、逾期未完结、待财务审核、超期未有效开票按在线 `linkage.noInvoiceDays` 与净开票 ≤0.01、7 天到期；合同类行动按逾期→临期→未开票优先级互斥归类，排除已续签源合同）。
-  - Top 5 客户：`byContract`（按区间新签）与 `byPayment`（按区间回款）分别取真 Top 5（均筛金额 >0），前端即时切换不重排伪榜。
-  - 同源明细抽屉：卡片、行动项、四桶点击均打开同源钻取抽屉（`GET /api/dashboard/drilldown`），复用同一 where 构造与分类纯函数，服务端返回未分页 `totalCount` / `totalAmount` + 分页 `items`（行链接直达单据详情），保证抽屉合计等于卡片数字。
-  - 权限与范围：`SALES`/`EXPERT` 为 `PERSONAL`（`ownerEq` / `ownerViaContract` 行级范围），其余为 `COMPANY`；前端所有入口按 `session.user.permissions`（`hasPermissionInList`）判断目标资源 `READ`；`page.tsx` 为 Server Component 注入 session 用户，数据仍由客户端 SWR 拉取 summary。跨期切换中 `periodMismatch` 明确标注并降透明显示旧区间数据，此时钻取仍按屏幕 `data.period` 请求；AI 卡片默认收起并跟随屏幕已加载的 `period.key`。
-  - 废弃展示：移除 Dashboard 上的静态镇街客户分布（与区间无关且漏掉未填镇街客户造成总数不一致）、混入草稿/待审/计划单的状态金额合计饼图/列表（与上方 KPI 冲突）以及顶部常驻 AI 大卡。
-- **统计分析总览（`/statistics/overview`，v0.30.5 重构）**：`/statistics` 默认重定向到此页。保留年度总结、账龄分析、业绩排行、异常数据四个专项子页不变，顶部提供四子模块快捷入口。统一区间语义（默认本月，支持 `preset` 或 `from/to`，自定义支持 `YYYY-MM-DD` 东八区自然日与带时区 ISO）；KPI 区分区间流量与时点未收；新增同群转化 `conversion`、区域全量分组与 Top10+精确「其余」客户榜（每个指标下展示行之和严格等于区间流量，页面显示「合计对账一致」）、客户画像（仅 `byScale`/`byType`）与同源钻取抽屉。
-- **行政人员（OPS）金额可见性（v0.30.4 文档对齐）**：现行代码权限矩阵与统计/列表 service 并未隐藏 OPS 金额（旧文“无金额”描述已过时），持 `STATISTICS:READ` 即可查看 Dashboard 与统计页金额；本次不额外发明局部遮蔽，同步修正文档描述。
-- 导出：`exceljs@4.4.0` 流式生成；权限跟随 `EXPORT`；文件名按 type 区分（总览/Top 客户/区域统计/员工业绩/合同列表/客户列表/回款列表/开票列表）+ 时间戳后缀（如 `区域统计_2026-06-28.xlsx`）；中文文件名通过 `server/services/export/excel.ts` `attachmentHeader()` 走 RFC 5987 双形式（`filename=ASCII_fallback; filename*=UTF-8''<percent-encoded>`），避免 Node `Headers` 拒绝非 ASCII 抛 500。
-- **导出行数兜底**:路由统一调用 `exportMaxRows()`(env `EXPORT_MAX_ROWS`,默认 5000,硬上限 10000)切到 `rows.slice(0, MAX_ROWS)`,防止员工/客户全量导出 OOM。
-- **总览「新增客户」字段**:响应里叫 `customers.newInRange`,在已选时间区间内 `createdAt ∈ [from, to]` 计数;无区间时退化为全量(并非"本月")——文案/字段名一致标注区间语义。
+### 4.4 PostgreSQL RLS 的真实位置
 
-### 8.3 AI 经营解读
+`Customer`、`Contract`、`Invoice`、`Payment` 四张表有早期 `*_sales_isolation` policy（Project policy 随表删除，Attachment 临时 policy 已 DROP），但生产/推荐运行角色 `qt_app` 是 `BYPASSRLS`，且 policy 只放行 `SALES`（`app.user_id` 匹配 owner）和 `ADMIN/FINANCE/OPS`，**不包含后来加入的 `EXPERT`**。
 
-- **入口**:`GET /api/statistics/ai-report`,支持 `range=month|quarter|year` 或自定义 `from/to`;页面只在用户点击后请求,`force=1` 跳过缓存重新生成。
-- **数据流**:`SessionUser` → `collectBusinessReportData` → 现有 `getOverview/getInvoiceAging/getTimeSeries` → `callAiChat`。权威指标仍由统计 Service 计算,SALES / EXPERT 行级隔离不变。
-- **出域最小化**:prompt 只含东八区日历区间和事实目录(`key/label/valueText`),不含客户名、员工名、发票号、联系人或银行信息;区间只序列化日历日保证同日缓存稳定。
-- **输出约束(事实占位符)**:模型只返回 `.strict()` 的 `summary/keyFindings/recommendations` 字符串模板,任何数值、金额、比例或日期必须用 `{{fact:KEY}}` 引用事实目录;模板其余部分出现阿拉伯数字、未知 key 或未闭合括号即拒绝。服务端 `renderFactTemplate` 替换为权威格式化值,`keyFindings` 每条至少引用 1 个事实;替代原易误杀的数字白名单。
-- **展示与降级**:`AnalysisReport` 返回替换后的字符串,并新增可选 `evidenceFacts`(引用指标 label + valueText)与 `usageLogId`;卡片显示「引用指标」标签及 AI 结果反馈按钮。无 Key、开关关闭、预算超限、上游失败或两轮校验失败回退 `source=LOCAL` 规则摘要并带 `notice`,绝不伪装 AI。
-- **缓存**:默认 24h,键为 `sha256(feature + model + promptVersion + scope + canonical(payload))`;`force=1` 跳过读取但仍写缓存。
-- **非年度事实目录口径（v0.30.4）**：非年度（工作台/统计总览）`buildBusinessFactMap` 不再提供跨对象流量比值 `UNPAID_AMOUNT` / `INVOICE_RATE` / `PAYMENT_RATE`；`RECEIVABLE_TOTAL` 改为 `当前未收发票余额`（`position.totalOpenAmount`），新增 `OVERDUE_TOTAL`（当前逾期应收）、`OVERDUE_RATIO`（逾期占总未收比例）、`NOT_DUE_TOTAL`（当前未到期应收），90+ 与 DQ 事实统一取自 `position` 且标签写明占逾期应收/单列。规则降级摘要（`generateLocalSummary`）同步使用上述时点事实。年度分支（`data.annual`）保留原年度事实键。事实目录进入 payload 参与缓存哈希，口径变化自然失效旧缓存。`AiReportCard` 新增可选 `collapsible`（默认 `false`）与 `periodLabel`。
+应用层主隔离依靠上述 `requirePermission`、service 角色硬门和 `ownership.ts` 归属断言；RLS context helper 与残存 policy 的定位及启用风险详见 [RLS.md](RLS.md)。不要在新代码里假定数据库 RLS 会替漏写的 service 权限检查兜底。
 
-### 8.4 DeepSeek 场景模型与客户端底座
+## 5. 数据模型与存储约定
 
-| Profile / 通道 | 默认模型 | 思考与采样参数 | max_tokens / 超时 | 用途 |
-|---|---|---|---|---|
-| `EXTRACT` | `DEEPSEEK_EXTRACT_MODEL` = `deepseek-flash` | `thinking.disabled`, `temperature=0` | 8192 / 60s | 合同要素提取(唯一结构化提取提示,30 天内容哈希缓存) |
-| `REVIEW` | `DEEPSEEK_REVIEW_MODEL` = `deepseek-v4-pro` | `thinking.enabled`, `reasoning_effort="low"`, 不传 temperature | 16384 / 150s | 合同综合研判(摘要模板、重点关注、草稿) |
-| `REPORT` | `DEEPSEEK_MODEL` = `deepseek-flash` | `thinking.disabled`, `temperature=0.2` | 1536 / 25s | 经营解读(异常时网络/限流外层再补 1 次后降级规则) |
-| OCR 通道 | `/v1/tools/ocr` | `purpose="text_recognition"`, 195s 超时 | 按成功页计费 | PDF/Word/图片识别,原件不入 Files API |
+完整字段以 [prisma/schema.prisma](../../prisma/schema.prisma) 为准。本节的模型分组用于快速定位，不复制易过期的完整字段表：
 
-- **客户端协议**:所有 chat 带 `response_format=json_object`、`user_id`(ASCII 用户 id,系统任务用 system,用于上游 KV/安全隔离);思考开启时不传 temperature;`reasoning_content` 不落库。提示结构为“静态系统提示 + 固定分页序列化文档 + 任务指令/完整非空 JSON 形状示例”以利用前缀 KV cache。
-- **重试分层**:网络/超时/429/5xx 在 `callAiChat` 内不内重试,抛带 `aiCode/retryable/retryAfterMs` 的 `AiCallError`;仅空白返回、`finish_reason=length`、Schema/引文/占位符失败在 `callAiChat` 内做最多 1 次立即修复(尾部追加 user 纠正消息保留前缀缓存)。HTTP 200 后先取 usage/model 再 `parse`,确保校验失败也按真实 token 记 FAILURE 与成本。
-- **计价**:读取 `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens`/`reasoning_tokens`;v0.30.0 起 `estimateTokenCostUsd` 与 `estimateOcrCostUsd` 改读在线参数 `ai.modelPricesUsdPer1M`（按模型缓存命中/未命中/输出单价）与 `ai.ocrPriceUsdPerPage`（默认 `0.000225` USD/页，即 `$0.225/千页`），默认值对齐官方高峰刊例保守估算（不假定节假日历）。OCR 写 `billedPages`，token 列记 0。并发信号量限制 OCR=2、LLM=4 且覆盖整个 body 读取。
-- **开关与日成本硬护栏**:`isAiOutboundEnabled` 改读在线 `ai.enabled`（全局）与 `ai.prefillEnabled`/`ai.reviewEnabled`（预填/研判开关），三者声明了 envKey（`DEEPSEEK_ENABLED`/`DEEPSEEK_PREFILL_ENABLED`/`DEEPSEEK_REVIEW_ENABLED`）故按 DB > env > 默认回退；`BUSINESS_REPORT` 开关仍读 env `DEEPSEEK_BUSINESS_REPORT_ENABLED`。`assertAiReady`（每次真实 HTTP 出站前、`executeChat` 每次 attempt 开头）先 `ensureConfigFresh()` 检查开关与 `DEEPSEEK_API_KEY`，再查东八区自然日累计 `costEstimate` 是否 ≥ `ai.dailyCostLimitUsd`（默认 `"5"`，回退 `AI_DAILY_COST_LIMIT_USD`），超限抛 `AiCallError`（`aiCode="BUDGET_EXCEEDED"`、`status=503`、`retryable=false`）。`callAiChat` 在 `executeChat` **之前**先查 `AiResponseCache`（非 force 且 `cacheResult !== false` 时命中未过期即直接返回），因此缓存命中不触发该出站闸。可选 `DEEPSEEK_EXTRACT_MODEL` / `DEEPSEEK_REVIEW_MODEL` 覆盖模型名仍走 env。
+| 领域 | 当前 Prisma 模型与职责 |
+|---|---|
+| 组织与认证 | `Role`（permissions JSONB）、`User`（roleVersion/sessionVersion/锁定/强制改密/软删）、`Department`（parentId 树）、`PasswordResetToken` |
+| 员工档案 | `EmployeeProfile` + 5 子表 `EmployeeEducation`、`EmployeeWorkExperience`、`EmployeeCertificate`、`EmployeeSkill`、`EmployeeEmergencyContact`；`CertificateExpiryNotice`（证书+阈值去重）；敏感字符串字段 AES-256-GCM 加密 |
+| 客户与合同 | `Customer`（无 status；省/市/区/镇街、主联系人、负责人）、`ContactPerson`（历史表）、`FollowUp`（已下线表）、`Contract`（手工合同号、3 态、金额税额、负责人/签订人、renewedFromId）、`ContractReviewLog`、`Sequence`（客户/回款编号序列） |
+| 发票与回款 | `Invoice`（手工发票号、6 态、`linkedInvoiceId` 红冲互指、`dueDate`、附件快照）、`InvoiceAuditLog`、`Payment`（5 态、可空 `invoiceId`、流水号与对账人）、`DunningNote`（保留未用表） |
+| 对账与数据质量 | `BankTransaction`（流水、匹配状态/分数/原因、`paymentPrevStatus` 回滚基线）、`ReconciliationDiscrepancy`（金额差异记录与处理结果）、`InvoiceDataQualityIssue`（发票问题标记 OPEN/RESOLVED） |
+| 附件与 OCR | `Attachment`（objectKey 唯一、可空 contract/invoice/employeeProfile 外键、category、isDeliverable、软删）、`ContractOcrResult`（按内容 sha + 用途 + pipeline 版本缓存页文本） |
+| 消息与公告 | `Message`（原生 `MessageType`、`entityKey` 去重、readAt、软删 deletedAt）、`MessageArchive`（只追加归档表）、`MessagePreference`（按用户+类型启停，后端/接口在用，`/messages` 页面刻意不展示订阅设置入口）、`Announcement`、`AnnouncementRead` |
+| 发布与审计 | `AppRelease`、`AppReleaseRead`、`OperationLog`（before/after diff + IP/UA/requestId/method/path/status） |
+| 字典与治理 | `Dictionary`（`(category, code)` 唯一）、`SystemConfig`（白名单参数覆盖 JSON）、`JobRun`（任务执行记录）、`ArchiveBatch`（审计归档包元数据与 sha256） |
+| 统计/风险/AI 派生 | `AgingSnapshot`、`RiskScoreSnapshot`、`AiUsageLog`、`AiUsageDailyStat`、`AiResponseCache`、`AiTask` |
 
-### 8.5 合同原件 OCR、预填与合同研判
+### 数据建模约定
 
-- **本地 OCR 缓存 `ContractOcrResult`**:`ensureContractOcr` 先验附件未软删且 `canReadAttachment`,从 MinIO 读字节算 SHA-256,未命中调 `requestOcrText`。官方 multipart 要求 `purpose` 在 `file` 前;响应可能有前导换行且 HTTP 200 带 `error` 对象,解析时均处理;任一页 `finish_reason != "stop"` 整次失败。清洗剥离 ref/box 标签并还原 LaTeX 转义(`\(6\%\)`、`50\,000`),`pipelineVersion=ocr-text-v2`;超过 120 页或 30 万字符报 `DOCUMENT_LIMIT_EXCEEDED` 不缓存、不截断。软删附件事务内删除派生 OCR 行。
-- **共享要素提取 `ContractExtraction`**(`feature=CONTRACT_EXTRACT`):模型用 `.strict()` Zod 输出主体、合同号/标题、服务类型 code/text、日期/期限、金额/税率/含税口径/币种、付款节奏/节点、续签模式与条款引文。内层可选键 `.nullish()` 归一,单项不过核验只剔除该项;非空候选全未过引文核验或 Schema 失败触发 1 次修复。
-  - 引文核验:quote 去空白 NFKC 后 6~240 字且为目标页连续子串;金额与 quote 内金额 Decimal 等值、日期与 quote 内日期相等、税率须匹配 quote 百分数、编号/信用代码须在 quote 中出现;文本 value 须为原文连续词。
-  - `serviceTypeCode` 是系统内部编码,不要求出现在合同正文,只要求属于激活 `SERVICE_TYPE` 字典且 quote 含 `serviceTypeText` 原文词。
-- **预填组装(纯规则,不再二次调 LLM)**:
-  - 本方主体:归一化名称包含「杭州企泰安全科技有限公司/杭州企泰安全科技」的一方为本方,另一方为候选客户;两方均匹配或均不匹配则不自动选客户。
-  - 客户本地匹配:只在有 `CUSTOMER:READ` 时查询,依次按信用代码精确、名称精确唯一(0 多条时模糊前缀最多 5 条只作人工候选)匹配;绝不把客户全表发给模型。
-  - 表单字段映射:`customerId`(仅 CREATE 可填)、`contractNo`(查重占用禁选)、`title`(2~200)、`serviceType`(激活 code 映射)、三个日期(显式优先;止期缺失时可由明确 N 年/N 个月 `durationText` 在起算日上确定性加算并标注推算)、`totalAmount`/`taxRate`(CNY 已核验 + 含税口径明确;不含税仅在标准税率下 Decimal 推算含税价;非 CNY/口径不明不自动填)、`paymentMethod`(`ONE_TIME/MONTHLY/QUARTERLY/MILESTONE` → `LUMP_SUM/BY_MONTH/BY_QUARTER/BY_PHASE`)。不触碰 `signerId/ownerUserId/installmentPlan`。
-- **预填交互与采纳统计**:CREATE 只默认勾选未触碰且为空/可替换默认值的项,EDIT 全部默认不勾且 `customerId` 禁填。应用时统一回填表单并同步客户标签 map、自动标题 ref 基线。保存走原 create/update Service 与校验/自动发布/审计;`aiProposalTaskId/aiAppliedFields` 显式剥离不落 `Contract`,成功后 best-effort 写 `AiTask.outcome` 对比保留/修改。
-- **合同研判 `CONTRACT_REVIEW`**:
-  - 一致性核查完全由服务端 `computeConsistencyChecks` 用固定模板生成(含税/不含税金额容差比较、标准税率/非标税率提示、显式日期差异、编号差异、自动续期表述与系统到期未完结复核),不由 LLM 写结论。
-  - Pro 只产出 `summary`、`focusPoints`(引文 + 模板)、`drafts`(模板);标题/正文/草稿均过 `renderFactTemplate` 禁裸数字与 key 白名单,focus 每条必须有通过校验的 quote;focus 全废视为失败,单条废 draft 丢弃。上下文事实按实时 `INVOICE/PAYMENT READ` 权限裁剪,不主动带员工名/联系方式,备注经脱敏。
-  - `inputFingerprint` 绑定 `ocr.textSha256`(未识别时临时用文件 sha 标记) + 提取/研判模型与 promptVersion + 服务字典 + 当前系统事实快照 + focus + `cacheScope`(用户与权限哈希);GET 判断 `stale` 只查本地 OCR 与 DB 快照不调模型。结果只存 `AiTask.result`,不全文复制 OCR `pages`。
-  - 前端在现有「风险分析」区挂载(不新增页面 Tab,工作台抽屉同源复用),用 Segmented 切换条款要点/一致性核查/沟通草稿;证据打开 `FilePreviewModal`(新增可选 `page` 拼 `#page=N` 并在不支持 fragment 的浏览器显示页码标签);动作链接(回款/开票/续签 Modal/编辑)按服务端实时权限标志显示。
-- **接口与退役**:新增 `GET /api/ai/capabilities`、`POST /api/contracts/ai-prefill`、`GET /api/ai/tasks/[id]`、`GET|POST /api/contracts/[id]/ai-review`、`POST /api/ai/usage/[id]/feedback`;全部 JSON Zod `.strict()`。旧 `GET /api/contracts/[id]/ai-analysis` 返回 410 `LEGACY_CONTRACT_AI_RETIRED`。
+- **软删与部分唯一**：多数业务表用 `deletedAt` 软删。`Contract.contractNo` 通过部分唯一索引只约束 `deletedAt IS NULL`；`Customer.unifiedSocialCreditCode` 在 `202612290001` 后也是仅约束非空且未软删行的部分唯一索引（可空信用代码不互相冲突）。`Invoice.invoiceNo` 是数据库全表 `@unique`，**软删行仍占号**；`Payment.paymentNo` 也是全表 `@unique`，而 `bankRefNo` 在 DB 不去重，由 service 在 CONFIRMED/RECONCILED 池查重。
+- **金额与税额**：合同/发票/回款金额为 `Decimal(18,2)`，税率 `Decimal`；创建/编辑用 `calcTaxBreakdown` 计算税额与不含税金额，比较上限统一 `MONEY_TOLERANCE = 0.01`。前端格式化不能拿 JS `number` 累计值反写业务判定。
+- **附件双表示**：`Attachment` 关系表是对象存储索引和 ACL 真源；`Contract.attachments` 与 `Invoice.attachments` 还保存一份 JSON 快照供表单/详情快速渲染。`resolveAttachmentSnapshots` 负责把上传后的 tmp 附件绑定到父单据并写快照；附件软删时 `removeAttachmentFrom...Snapshot` 会清掉快照项。直接 SQL 改 `Attachment` 不会自动同步 JSON 快照，绕过 service 需谨慎。
+- **审计脱敏与加密区别**：`EmployeeProfile` 的 `idCard`、`bankAccount`、`socialSecurityAccount`、`providentFundAccount` 以 AES-256-GCM 加密落库（密钥 `APP_ENC_KEY_HEX`）；身份证号因随机 IV 密文不同，查重在应用层解密比对。发票 `taxNo` **不是加密列**，但在 `OperationLog.diff` 中会被 `server/audit.ts` 列入敏感键打码。
 
-### 8.6 AI 异步任务、权限复核与用量治理
+## 6. 状态机与核心业务规则
 
-- **`AiTask` 队列**:`status` 用 String(`PENDING/RUNNING/SUCCEEDED/FAILED`,项目约定不建 PG enum);`dedupeKey` 只在活动状态非空唯一,终态原子置 null。原子 SQL CTE + `FOR UPDATE SKIP LOCKED` 认领并递增 `attemptCount`;租约 5 分钟、45 秒心跳续租,完成更新带 `id+status='RUNNING'+attemptCount` fencing 防旧 worker 覆盖重领任务。`maxAttempts=2`,瞬时错误退避 `runAfter`,非瞬时直接 FAILED。非 `force` 复用相同 `inputFingerprint+cacheScope` 成功结果;`force` 不绕过活动任务去重。进程内 drain 单例合并,入队即时 kick、轮询顺带 kick、每小时 `run-all` 兜底。
-- **实时权限与防 IDOR**:Worker 与轮询均按 `requestedById` 从 DB 重查未软删、ACTIVE、非系统用户及其 `Role.permissions`,调用 `setRuntimePermissions(roleCode, perms)` 更新角色级缓存(同角色一致,无跨用户竞态);非属主轮询 404,权限撤销在查业务表前 403,附件软删/解绑返回 410 且 `result=null`。
-- **限流**:每用户同时最多 2 个活动任务;预填/研判每小时新建上限改读在线 `ai.prefillHourlyLimit` / `ai.reviewHourlyLimit`（默认仍为 30/20，`buildCapabilities` 同步返回给前端），force 同目标 10 秒防抖。
-- **AI 后台与权限**：`/admin/ai-usage`（页面名「AI 用量与任务」）统一使用 `RESOURCE.AI_USAGE`（读 `READ`、策略/重试/唤醒 `UPDATE`、导出 `EXPORT`），不再借用 `OPERATION_LOG.READ` 或 `ADMIN` 硬编码。页面分三个 Tab：
-  - **用量看板**：`GET /api/admin/ai-usage` 返回汇总、预算状态、日趋势、功能/用户/模型维度占比与明细分页。`fetchFactsForRange` 先查**不带业务筛选**的 `AiUsageDailyStat` 覆盖日期集合 `coveredDates`，再用业务筛选条件查 `coveredDates` 内的日表行，明细只查 `uncoveredDates + today`——从数据源上保证日表与明细**零重叠、零遗漏**。日表事实与明细事实统一映射为 `UsageFact` 后由纯函数 `summarizeFacts` / `buildTrend` / `groupFacts` 聚合。由于日表不含状态/缓存命中/反馈维度，带这三类子集筛选时汇总、趋势与占比退回现存明细口径并在响应 `note` 中提示已清理历史不纳入。导出 `GET /api/admin/ai-usage/export` 走 `exportAiUsageLogs`（`AI_USAGE.EXPORT` + `exportMaxRows()`）。预算查询 `GET /api/admin/ai-usage/budget` 需 `AI_USAGE.READ`。
-  - **任务队列**：`GET /api/admin/ai-tasks`（`AI_USAGE.READ`）返回分页列表与计数（识别 `status='RUNNING' AND leaseUntil < now - 2min` 的 `STALLED` 疑似悬挂，`STALLED_LEASE_MS = 2 * 60_000`）；`POST /api/admin/ai-tasks/[id]/retry`（`AI_USAGE.UPDATE`）仅允许 `FAILED` 行，以 `updateMany({ where: { id, status: 'FAILED' }, data: { status: 'PENDING', attemptCount: 0, dedupeKey: <random>, ... } })` CAS 防重，`count=0` 抛 409，成功后写 `AI_TASK_RETRY` 审计并 `kickAiWorker()`；`POST /api/admin/ai-tasks/wake`（`AI_USAGE.UPDATE`）执行 `drainAiTasks({ budgetMs: 20_000, maxConcurrent: 2 })` 并写 `AI_TASK_DRAIN_MANUAL` 审计。前端重试/唤醒完成后经 `loadRef.current(true)` 按最新筛选刷新，且请求序号丢弃过期响应。
-  - **AI 策略**：内嵌 `ConfigScopePanel scope="ai"` 编辑 12 项 `ai` 参数（见 §15.1）。
-- **用量先聚合后删（`ai-maintenance`）**：注册为 `inRunAll: true`、`minIntervalHours: 24` 的任务。每次执行先删 `expiresAt < now - 7d` 的 `AiResponseCache`；再按 `ai.usageDetailRetentionDays`（默认 180，30～730）和最早超期明细定位所有满足 **`nextDayStart < now - retentionDays` 的已结束东八区整天**，每 30 天一个 `$transaction`（timeout 120s），每天严格按 **删当日 `AiUsageDailyStat` 旧行 → 原生 SQL `GROUP BY "feature","model","userId"` + `COUNT(*) FILTER (...)` 聚合 14 项指标写入新日表行 → `deleteMany` 删除 `[start, nextStart)` 的 `AiUsageLog`** 原子提交。查询看板合并时天然保持长期历史总量与按日趋势。
-- **月度预算 WARN / BLOCK 与日/月边界**（`server/services/ai/budget.ts`）：
-  - 东八区当月起点由 `computeMonthStart` 计算（`Asia/Shanghai` 无夏令时），成本按当月 `AiUsageLog.costEstimate` 实时求和；`monthlyBudgetUsd` 为 `null`/空串/非正数时视为未设月预算。
-  - `WARN`（默认）只告警不拦截：`logAiUsage` 在非缓存命中 `SUCCESS` 落库后异步调 `recordBudgetWarningIfCrossed`（失败只 warn 不影响主流程）。档位为 `warnPercent`（默认 80）与 100 两档（`ratio >= 1 ? 100 : ratio*100 >= warnPercent ? warnPercent : null`），通过 `audit()` 写 `action='AI_BUDGET_WARNING'`、`entity='SystemConfig'`、`entityId='ai.monthlyBudgetUsd'`、`after.threshold` 为数值档位的记录，去重 `where` 固定含 `at: { gte: 月初 }` 与 `diff: { path: ['after', 'threshold'], equals: threshold }`。**并发安全**：事务内先 `pg_advisory_xact_lock(hashtext('ai-budget-warning')::bigint)`，再复查 `findFirst` 后写 `audit`，同事务随后若发现 `AUDIT_FULL_PAYLOAD=false` 把 `after.threshold` 脱敏成了 `<redacted>` 则只把数值 `threshold` 合并补回 `diff.after`（其它脱敏字段不动）。**不发 `Message`、不新增 `MessageType` enum，每个阈值当月最多一条**。
-  - `BLOCK` 双层拦截：① 任务编排 `orchestrator` 在预填/研判入队与 worker 执行前调 `assertWithinBudget({ recordUsageLog: false })`（预检不提前写未出站用量日志）及 `isAiOutboundEnabled` 开关检查；② `client.ts` 的 `assertAiReady` 在真正上游 HTTP 出站前查月预算，若 `mode==='BLOCK'` 且当月已用 ≥ 预算，在 `executeChat` 的 try 循环之外显式调用一次 `logAiUsage` 写**恰好 1 条** `status='FAILURE'`、`cacheHit=false`、`costEstimate=null`、`errorMessage` 以 `AI_BUDGET_EXCEEDED` 开头的记录，随后抛 `AiCallError("本月 AI 预算已达上限...", { status: 503, aiCode: "BUDGET_EXCEEDED", retryable: false })`——不进入循环内的 `logFailure`，因此不会重复记失败日志，worker 见 `retryable=false` 不重试。**底层 `callAiChat` 缓存命中在进 `executeChat`/`assertAiReady` 前已返回，故缓存命中免费放行、不产生出站拦截**。预算汇总查询本身若异常则告警并放行本次（fail-open 保护业务连续性，与缓存/日志降级策略一致）。
-- **推送与通知治理**:`BUSINESS_WEEKLY_REPORT` 停止发送(两个 job 入口均 410,job 代码删除),历史枚举/消息保留并归财务分类但不可再订阅。续签提醒只发 `owner`;续签、`LINKAGE_NO_INVOICE`、`LINKAGE_INVOICE_PAYMENT_GAP` 用 14 天冷却 + 指纹变化触发(last-sent 查含软删消息;冷却 14 天小于 30 天回收站硬删窗口;指纹不含逐日变化的天数),事务级 `pg_try_advisory_xact_lock` 防并发;其他消息类型不改。
-- **自然语言搜索(P0 修复)**:东八区业务日历、季度语序优先、周一开头周区间、金额精确/比较/区间语义、`gt/gte/lt/lte`,域不兼容状态不剥离硬查;下拉标注为前 5 条预览。完整受控 AST 筛选列入 P2(需 P1 指标达标后启动)。
-- **后续阶段门槛(P2)**:P1 上线后需满足:≥8 个不同真人用户成功使用且 ≥4 人跨周复用;本地 30 份真实历史合同金标集(不入 git)展示字段精确率 ≥98%、证据引文校验通过率 100%;提交时采纳字段未修改率 ≥60%;研判有反馈样本 ≥20 条且好评率 ≥80%。达标后再按单合同问答 → 工作台批量建议 → 合同列表显式 AI 筛选(`aiPlanId` 绑定用户、编译后合并到 list Service 权限 where)顺序逐项立项;外部法规检索只可在与用户确认后的公开关键词上做本地受控 Search API 调用,绝不把私域正文交给自主联网工具。
+### 6.1 合同状态机（3 态）
 
----
-
-## 9. 接口契约
-
-> Next.js 16 Route Handlers（`app/api/.../route.ts`）；统一响应 `{ code: 0, data, message }` / 错误 `{ code: !=0, errorCode, message, details? }`。
-> 列表统一参数 `page/pageSize/sort/keyword/filter[...]`；分页返回 `{ list, total, page, pageSize }`。
-> 所有写接口使用 Zod（4.4.3）schema 校验；Service 入口 `schema.parse(input)`。
-
-### 9.1 认证与会话
-- `POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`
-
-### 9.2 客户
-- `GET/POST /api/customers`、`GET/PATCH /api/customers/:id`
-- `POST /api/customers/:id/follow-ups`、`GET /api/customers/:id/contracts`
-
-### 9.3 合同
-- `GET/POST /api/contracts`、`PATCH /api/contracts/:id`
-- `POST /:id/submit|approve|reject|withdraw|terminate`
-- `GET /:id/projects|invoices|payments`
-
-### 9.4 项目
-- `GET/POST /api/projects`、`PATCH /api/projects/:id`
-- `POST /:id/start|suspend|resume|deliver|accept|close|cancel|progress`
-
-### 9.5 开票
-- `GET/POST /api/invoices`、`PATCH /api/invoices/:id`（仅 DRAFT）
-- `POST /:id/submit|issue|reject|void|red-flush`
-
-### 9.6 回款
-- `GET/POST /api/payments`
-- `POST /:id/confirm|reconcile|refund|cancel|allocate`
-
-### 9.7 统计
-- `GET /api/statistics/overview?preset=month|quarter|year` 或 `?range=...`（别名）或 `?from&to`（v0.30.5 重构）
-  - 需登录 + `STATISTICS:READ`。`preset` 与 `range` 同时传入不同值、`from`/`to` 非法或倒序均返回 **400 `VALIDATION_FAILED`**（不再抛普通 Error 落到 500）；`from`/`to` 支持 `YYYY-MM-DD`（东八区自然日起止）或带时区 ISO；无参数默认本月。
-  - 新结构化响应：`meta { generatedAt, asOf, scope, scopeLabel, rowRestricted }`、`period`（与 Dashboard 同结构）、`granularityLabel`、`flow { contract, invoice: FlowKpi & { negativeCount }, payment }`、`receivables`（截至 `period.to` 的三类互斥拆分）、`conversion`（同群新签合同转化：`contractCount, contractAmount, invoicedAmount, paidAmount, invoiceCoverageRate, paymentAchievementRate, invoicedPaymentRatio, asOf, note`）、`customers { total, newInRange }`、`trendGranularity`、`trend`、`breakdown { regions: RegionBreakdownItem[]（全量区域行，合计=flow）, customerRankings: { contract, invoice, payment }（各为 Top 10 + 若有剩余时的其余汇总行，按各自指标值合计=flow） }`、`customerProfile { total, byScale, byType }`（切片 count 之和 = `customers.total`）。
-  - 向后兼容保留 legacy 字段：`overview`（数值公式与 `getOverview` 完全一致，页面不消费其跨期比值）、`series`（按月汇总且合计等于 flow）、`distribution: { byScale, byType }`（每项 `{ key, label, count }`，不再虚构不存在的 `byStatus`）、`townDistribution`、`customers { total, newInRange }`（`newInRange` 默认本月新增，不再退化为客户总数）。
-  - **默认行为修正（上线需知）**：旧版无参数时 KPI 用全期、趋势退化为近 365 天、`newInRange` 等于全部客户；v0.30.5 起默认明确为本月 `preset:month`，KPI、趋势、新增客户、导出与 AI 解读统一同一区间。外部脚本若需全期请显式传覆盖全期的 `from/to`。
-- `GET /api/statistics/invoice-aging?basis=issue|due&customerId=&ownerUserId=&contractId=&buckets=0-30,31-60&minAmount=&page=1&pageSize=20|50|100&sort=daysOverdue:desc|amount:desc|customerName:asc`
-  - 账龄基准 `basis`: `issue` 走 `Invoice.actualIssueDate`;`due` 走 `Invoice.dueDate`(回退到 `actualIssueDate`)。
-    ISHCN 发票 SQL 回填 `dueDate = actualIssueDate + 30 天`,非 ISSUED 状态保持 NULL。
-  - 桶多选 `buckets`: 逗号分隔; 不传或 4 桶都选 = 不过滤
-  - 响应 `{ buckets, total, rows, summary, position, byCustomer, byOwner, pagination, basisUsed }`:
-    - `buckets` 为逾期四桶（不含未来基准日）；`total`/`rows` 为过滤后逾期行数与当前页（`pageSize` 最大 200）
-    - `summary`: `{ totalReceivable, over90Amount, over90Ratio, largestInvoice, customerCount, ownerCount, dataQualityExcludedAmount, dataQualityExcludedInvoiceCount }`（基于过滤后逾期行；`dataQualityExcluded` 隔离统计只针对已到期行）
-    - `position`（v0.30.4 新增）：`ReceivablePosition`（固定到期基准的三类互斥拆分，字段见 §8.1），不受分页、`buckets` 多选、`minAmount` 过滤影响
-    - `byCustomer/byOwner`: `{ key, name, totalReceivable, bucket0_30/31_60/61_90/90+, over90Ratio, invoiceCount }`, 按 totalReceivable 降序
-    - `pagination`: `{ page, pageSize, total, totalPages }`(`total` 是 filtered 后行数)
-- `GET /api/statistics/aging/by-customer?basis=&limit=20&minAmount=`
-  - 不分页, 内部走 groupBy 拿全量聚合, 避免 pageSize 截断; limit 限制返回 Top N
-- `GET /api/statistics/aging/by-owner?basis=&limit=20`
-- `GET /api/statistics/aging/uninvoiced-contracts?thresholdDays=30&limit=50`
-  - ACTIVE 且无 ISSUED 发票的合同, signDate 升序, `isOverdue = daysSinceSign > thresholdDays`
-- `GET /api/statistics/aging/trend?days=30&basis=`
-  - 读 AgingSnapshot 预计算表(每日 cron 幂等 upsert 近 30 天);快照缺失的日期回退实时计算;受限角色(SALES/EXPERT)恒走实时计算以维持行级隔离
-- 历史 dunning-notes / dunning/summary / collection-advice 路由已删除，不属于现行 API；已登录请求返回 404。
-- `GET /api/statistics/top-customers?metric=contract|payment&limit=10&from=&to=`
-  - `from/to` 同时作用于 `Contract.signDate` / `Invoice.actualIssueDate` / `Payment.receivedAt`
-- `GET /api/statistics/employee-performance?userId=&from=&to=`
-  - `userId` 不传时全员(非系统、非 ADMIN、ACTIVE);业务人员 (SALES) 强制只看自己
-- `GET /api/statistics/performance?dimension=owner|signer|region&preset=month|quarter|year&from=&to=&limit=`(统一业绩排行,原 by-region 页并入 dimension=region)
-- `GET /api/statistics/performance/pdf?dimension=owner|signer|region&preset=&from=&to=`(业绩排行打印页 HTML,浏览器「另存为 PDF」;与页面表格 / xlsx 导出同口径,需 `STATISTICS:EXPORT`)
-- `GET /api/statistics/export?type=overview|top-customers|aging|by-region|performance&metric=&from=&to=&preset=&dimension=&userId=&basis=&customerId=&ownerUserId=&contractId=&buckets=&minAmount=`
-  - 需 `STATISTICS:EXPORT` 权限;单次最多 `exportMaxRows()` 行
-  - `type=aging` 时额外接受账龄专属参数(basis / customerId / ownerUserId / contractId / buckets / minAmount),
-    文件名 `账龄分析_<basis>_<YYYY-MM-DD>.xlsx`
-  - `type=overview`（v0.30.5 重构）：接受 `preset` 或 `from/to`（同 overview API 规则），需 `STATISTICS:EXPORT`；与 `/api/statistics/overview` 共用 `collectStatisticsOverviewBase` + `aggregateOverview`，输出 5 个 sheet：`核心指标`、`趋势明细`（含合计行）、`区域分析`（含合计行）、`客户贡献`（含合计行）、`客户画像`。金额为原生数字单元格，百分比行 `单位` 列为 `%`（不再混入金额列），不再导出误导性的「未回款额/区间开票率」行；超出 `exportMaxRows()` 时通过追加「其余合计」行保证导出列合计仍等于 KPI 总盘。文件名仍为 `总览_<YYYY-MM-DD_HHmm>.xlsx`。
-  - 路由末尾补了未知类型兜底 `throw ApiError(400)`，消除隐式 `undefined` 返回。
-- `GET /api/dashboard/summary?range=month|quarter|year` 或 `from=<ISO>&to=<ISO>`（v0.30.4 重构内部 BFF）
-  - 需登录 + `STATISTICS:READ`；预设优先于 `from/to`，自定义时 `from > to` 返回 400 `VALIDATION_FAILED`。
-  - 响应 `DashboardSummary`：`{ meta: { generatedAt, scope: "COMPANY"|"PERSONAL", scopeLabel, rowRestricted, basis: "due" }, period: { key, preset, from, to, previousFrom, previousTo, comparisonLabel }, flow: { contract, invoice: FlowKpi & { negativeCount }, payment }, customers: { total, newInRange }, receivables, fulfillment, actions, trendGranularity, trend, topCustomers: { byContract, byPayment } }`。
-  - `FlowKpi = { amount, count, previousAmount, previousCount, growthRate, countGrowthRate }`（`*Rate`/`*Ratio`/`Progress` 均为百分数数值；`growthRate` 在上期 ≤0 时为 `null`）。`receivables` 为 `position` 去掉 `basisUsed` 并加 `asOf`。所有日期区间为 ISO 字符串；`trend` 各序列求和等于 `flow` 对应金额。
-- `GET /api/dashboard/drilldown`（v0.30.4 新增，同源明细抽屉数据源）
-  - 参数：`type ∈ { contract-sign, invoice-issued, payment-received, active-contract, receivable, invoice-pending-review, contract-overdue, contract-expiring, contract-uninvoiced }`；区间类可传 `range` 或 `from/to`；`type=receivable` 时可传 `bucket ∈ { all, overdue, not-due, dq, 0-30, 31-60, 61-90, 90+ }`（非应收类型传 `bucket` 返回 400）；`page >= 1`（默认 1），`pageSize` 1..50（默认 10）。
-  - 权限：需 `STATISTICS:READ` 及目标资源 `READ`（合同类 `CONTRACT`、发票/应收类 `INVOICE`、回款类 `PAYMENT`），数据范围同 summary 的 `ownerEq`/`ownerViaContract`。
-  - 响应 `{ type, bucket, title, basisText, scopeLabel, range, asOf, totalCount, totalAmount, amountLabel, page, pageSize, items }`。`totalCount`/`totalAmount` 为分页前全量合计（`amountLabel` 区分合同总额/开票净额/回款金额/未收余额/申请金额），与 summary 对应卡片完全相等；`items` 含 `id, href, code, title, customerName, contractNo, amount, faceAmount, date, status, statusDomain, daysOverdue, daysUntilDue, invoicedAmount, paidAmount`，`href` 直达对应单据详情。
-  - v0.30.5 增强：抽取共享校验 `lib/validators/drilldown.ts`（`drilldownQuerySchema`），同时挂载于 `GET /api/dashboard/drilldown` 与新增 `GET /api/statistics/drilldown`（统计分析页使用后者路径）。区间流量三类 `type ∈ {contract-sign, invoice-issued, payment-received}` 新增可选过滤参数 `customerId`（指定客户）或 `district`+`town`（指定客户区域，空串表示未填；`customerId` 与区域参数互斥、非区间流量类型传过滤参数均返回 400）；`from/to` 同时支持 `YYYY-MM-DD` 与带时区 ISO。应收 `type=receivable` 的统计时点改为 `resolved.to`（预设等于当前时刻，自定义历史区间等于区间末），保证区间末应收卡与抽屉一致。
-
-
-### 9.8 消息/公告
-- `GET /api/messages`：`unread=true|false` 三态筛选；页码模式传 `page/pageSize` 返回 `total`，显式带 `cursor` 参数（首页 `?cursor=`）进入游标模式并返回 `nextCursor`（v0.31.0 修复游标首页无 `nextCursor`）；保留 `q/types/categories` 与归档/回收站兼容 API。
-- `PATCH /api/messages/:id`（幂等标已读）、`POST /api/messages/mark-all-read`（body `{}` 全量未读，支持 scope body 兼容）；SSE `GET /api/messages/stream` 推 `ready` / `message:new` / `kick`，hub 订阅表与广播函数由 `globalThis.__qt_notification_hub_runtime` 跨 HMR 共享。
-- `GET/POST /api/announcements`、`PATCH/DELETE /api/announcements/[id]`、`POST /api/announcements/[id]/read`（`createMany skipDuplicates` 原子幂等回执）、`GET /api/announcements/[id]/reads`（发布人本人 / ADMIN / OPS 可见）。
-
-### 9.9 基础数据
-- `GET/POST /api/users`、`GET/PATCH /api/users/[id]`、`POST /api/users/[id]/reset-password` 等：按 `USER` 对应 action 与 service 规则鉴权；`GET/POST /api/roles`、`GET/PATCH/DELETE /api/roles/[id]` 按 `ROLE` 权限（角色页菜单按 `ROLE.CREATE` 显示）。
-- **字典与在线参数**：
-  - `GET /api/dictionaries`（支持旧式 `?category=` 下拉、`view=summary`、`view=labelMap` 或分页列表）、`POST /api/dictionaries`（仅 5 类可维护）、`GET/PATCH/DELETE /api/dictionaries/[id]`（DELETE=软停用）、`POST /api/dictionaries/batch-status`、`POST /api/dictionaries/reorder`、`GET /api/dictionaries/[id]/usages`。
-  - 字典非导出操作权限为 `SYSTEM_CONFIG.<action>` 或旧 `DICTIONARY.<action>` 任一，且写入还需类目属于 `isDictEditable`；导出 `GET /api/dictionaries/export` 仅认 `SYSTEM_CONFIG.EXPORT`，模板 `GET /api/dictionaries/import-template` 需 `CREATE`，导入 `POST /api/dictionaries/import/preview` 与 `POST /api/dictionaries/import/commit` 入口均需 `CREATE`（走 `requireDictManage`），其中 `commit` 的 `upsertLabel` 模式在更新已存在编码行时还额外调用 `requireDictManage(user, ACTION.UPDATE)`（新建编码行不需要 UPDATE）。
-  - `GET /api/system/config`（按 scope 读参数视图：`system` 需 `SYSTEM_CONFIG.READ`、`operationLog` 需 `OPERATION_LOG.READ`、`ai` 需 `AI_USAGE.READ`）、`PUT /api/system/config`（写覆盖，按每个 spec 的 `writePermission` 校验）、`POST /api/system/config/reset`（恢复默认，同样按 spec 写权限校验）。
-- **系统概览、任务与健康**（全部在 service 层 `requirePermission`）：
-  - `GET /api/system/health`（`SYSTEM_OPS.READ`）、`GET /api/system/jobs`（`SYSTEM_OPS.READ`）、`GET /api/system/job-runs`（`SYSTEM_OPS.READ`）、`POST /api/system/jobs/run`（`SYSTEM_OPS.UPDATE`，body `{ jobName: "all" | code }`）。
-  - 通用任务触发入口 `POST /api/jobs/run-all`、`POST /api/jobs/[job]`、`POST /api/jobs/certificates/expire-check` 统一走 `assertCronOrPermission`：有效 `Authorization: Bearer ${CRON_SECRET}` 或 `x-cron-secret` 走 `via="cron"`（落 `triggerType='CRON'`），否则要求登录 session 且具 `SYSTEM_OPS.UPDATE`（落 `triggerType='MANUAL'` 并带 `actorId`）。`[job]` 只接受已注册且 `manualEnabled=true` 的 code；退役的 `weekly-business-report` 保持 410。
-- **审计与留存**：
-  - `GET /api/operation-logs`、`GET /api/operation-logs/[id]`、`GET /api/operation-logs/meta` 及安全汇总 `GET /api/operation-logs/security-summary`、留存概览 `GET /api/operation-logs/retention-overview`、批次分页 `GET /api/operation-logs/archive-batches`：需 `OPERATION_LOG.READ`。
-  - `POST /api/operation-logs/security-unlock`（解锁）、`POST /api/operation-logs/archive-run`（手动触发 `audit-log-archive`）：需 `OPERATION_LOG.UPDATE`。
-  - `GET /api/operation-logs/export`、`GET /api/operation-logs/archive-batches/[id]/download`：需 `OPERATION_LOG.EXPORT`（下载直接流式返回 gzip 二进制）。
-- **回收与归档**：
-  - `GET /api/admin/trash`（业务回收 4 类分页列表，`SYSTEM_DATA.READ`）、`GET /api/admin/trash/retention-rules`（消息留存规则与预计处理量预览，`SYSTEM_DATA.READ`）。
-  - `POST /api/admin/trash/preflight`（恢复冲突预检）、`POST /api/admin/trash/restore`（事务恢复；旧 `POST /api/admin/trash` body `{entityType,id}` 兼容入口同样走恢复）、`POST /api/admin/trash/run-maintenance`（手动触发 `message-archive` / `message-recycle-purge`）：需 `SYSTEM_DATA.UPDATE`。
-  - 管理端消息归档/回收服务统一改按 `SYSTEM_DATA`：`listArchivedMessages`/`listUsersForFilter` 需 `READ`，`restoreArchivedToInbox`/`adminRestoreRecycled` 需 `UPDATE`，`adminPurgeRecycled` 需 `DELETE`。
-- **AI 用量、策略与队列**：`GET /api/admin/ai-usage`（`AI_USAGE.READ`）、`GET /api/admin/ai-usage/budget`（`AI_USAGE.READ`）、`GET /api/admin/ai-usage/export`（`AI_USAGE.EXPORT`）、`GET /api/admin/ai-tasks`（`AI_USAGE.READ`）、`POST /api/admin/ai-tasks/[id]/retry` 与 `POST /api/admin/ai-tasks/wake`（均 `AI_USAGE.UPDATE`）。
-- **更新日志（只读 API）**：`GET /api/app-releases`、`GET /api/app-releases/latest`、`GET /api/app-releases/[id]`、`POST /api/app-releases/[id]/read`、`POST /api/app-releases/read-all` 需 `APP_RELEASE.READ`；`GET /api/app-releases/[id]/read-stats` 需 `APP_RELEASE.UPDATE`。写入仍只走 `scripts/release/publish.ts`。
-
----
-
-## 10. 前端架构（antd 6 + pro-components 3.x）
-
-### 10.1 全局（实现期必须遵循）
-
-1. **`app/layout.tsx`** 顺序：
-   ```tsx
-   <AntdRegistry>            {/* @ant-design/nextjs-registry */}
-     <ConfigProvider locale={zhCN} theme={{ cssVar: true, hashed: false, token: {...} }}>
-       <NextIntlClientProvider messages={...}> {/* 预留 */}
-         <ProLayout>{children}</ProLayout>
-       </NextIntlClientProvider>
-     </ConfigProvider>
-   </AntdRegistry>
-   ```
-2. **请求层**：`swr@2.4.1` + `fetch`，统一错误处理（`code !== 0` → `message.error`），401 跳登录。
-3. **状态**：`zustand@5.0.14` 管理用户信息、字典缓存、消息未读数。
-4. **字典**：`useDict(category)`（启用下拉）与 `useDictLabelMap(category)`（含停用的中文名映射）在 `lib/client/dict-client.ts` 中以模块 `Map` + SWR 缓存；管理端写后调用 `refreshDict(category)` 同步刷新同标签页的启用列表与 labelMap。只有 5 类可维护字典在【系统 → 字典与参数】开放编辑。
-5. **权限**：`<Authority>` 组件（封装 `useAccess()`）按权限点控制按钮可见性；行级数据过滤由后端保证。
-6. **图表**：`@ant-design/charts@2.6.7` 属于浏览器端库，**必须动态 `import` 并关闭 SSR**（沿用项目 `next/dynamic(() => import('@ant-design/charts').then((m) => m.Column), { ssr: false })` 惯例，如 AI 用量看板趋势柱图与现有 `dashboard-charts.tsx`），避免服务端预渲染访问 `window` 报错；antd 6 组件属性遵循现行 API（如 `Progress` 用 `size={[-1, 4]}` 而非废弃 `strokeWidth`）。
-
-### 10.2 目录
-
-```
-/app
-  layout.tsx
-  page.tsx
-  /login
-  /dashboard
-  /customers /contracts /projects /invoices /payments
-  /statistics/{overview,aging,performance}
-  /messages /announcements
-  /releases
-  /admin/{users,roles,departments,system,dictionaries,operation-logs,trash,ai-usage}
-  # /admin/page.tsx → 按权限重定向；/admin/messages/page.tsx → /admin/trash?tab=archive
-/app/api/...
-/components
-  /pro-extensions/{EditableTable,ImportButton,ExportButton,StatusTag,ErrorCodeMessage}.tsx
-  /charts
-/lib
-  /request.ts /auth.ts /prisma.ts /excel.ts /validators.ts /access.ts /dict.ts
-/server
-  /domain/{customer,contract,project,invoice,payment}/rules.ts
-  /services/*
-  /events/bus.ts
-  /jobs/{contract-expiring,invoice-overdue,contract-expiry,certificate-expiry-check}.ts
-/prisma
-  schema.prisma migrations/ seed.ts
-/types
+```text
+DRAFT ──[自动：字段齐备 + attachments ≥ 1]──▶ ACTIVE
+  │                                           │
+  └──[API 手动发布：仅 ADMIN]────────────────▶│
+                                              ├──[自动：endDate < now 且开票净额、确认回款双足额]──▶ CLOSED
+                                              └──[手动完结：仅 ADMIN]─────────────────────────────▶ CLOSED
+CLOSED ──[手动 reopen：仅 ADMIN]──▶ ACTIVE
 ```
 
-### 10.3 关键页面组件约定
-- **列表页**：`<ProTable request={...} toolBarRender columns>`；金额列 `valueType: 'digit'` + `render: (v) => formatRMB(v)`；日期 `valueType: 'dateTime'`；状态 `render: (_, r) => <StatusTag value={r.status} />`。
-- **表单页**：`<ProForm formProps={{ layout: 'vertical' }}>` + `ProFormText/ProFormDigit/ProFormSelect/ProFormDatePicker/ProFormTreeSelect/ProFormUpload`；保存走 Server Action；服务端 `safeParseAsync` + `z.treeifyError` 错误回灌 ProForm `error`。
-- **详情页**：`<ProDescriptions>` + Tabs（合同详情：项目 / 开票 / 回款 / 审计日志）。
-- **审批流**：当前状态驱动动态按钮（`<Space><Button onClick={submit}>提交审批</Button>...</Space>`）；按钮包 `<Authority code="CONTRACT_APPROVE">`。
-- **统计页**：`<ProCard split="vertical">` + `<StatisticCard>` + `@ant-design/charts`。
-- **通知中心**：左侧单入口 `/messages`（全部 / 未读 / 已读 / 公告四页签，`?tab=unread|read|announcements` 深链）；右上角铃铛 Badge 打开 `NotificationDrawer`（游标加载更多）。页面与抽屉共用 `components/message/message-item.tsx` + `lib/client/use-message-list.ts` / `use-message-actions.ts`（乐观标已读、跨组件请求去重与缓存事件同步），`DashboardShell` 单次 `useMessageRealtime` 协调 SSE。公告页内阅读/管理能力按实时 `ANNOUNCEMENT` 权限点控制。
+- **自动发布 `tryAutoPublish`**：新建或编辑保存时在事务内评估，随后每小时 `contract-auto-publish` 再扫。`checkPublishable` 检查客户、合同号、标题、服务类型、签订/起止日期、`totalAmount > 0`、`taxRate >= 0`、负责人、签订人以及 `attachments.length >= 1`。不满足时静默 `SKIPPED`，不写迁移；补齐后保存或下一小时任务自动发布。
+- **手动发布 API 的边界**：`POST /api/contracts/[id]/publish` 调用 `publishContract`，仅 ADMIN 且当前为 DRAFT，代码只检查状态、**不复查 `checkPublishable` 字段/附件门槛**。当前详情页按钮只提供“检查是否可发布”（调用 `publish-eligibility` 展示缺项），不直接调强制发布；调用方直接打 API 时需知此差异。
+- **自动完结 `tryAutoClose`**：必须同时满足 `endDate < now`、有效开票净额 `≥ totalAmount - 0.01`、确认回款（`CONFIRMED + RECONCILED`）`≥ totalAmount - 0.01`。schema 中 `completionInvoiceRatio`（默认 0.95）字段仍在，但现行自动完结固定按 100% 足额减 0.01 容差判断，不读取该字段。
+- **过期未结清不强关**：宽限期自动强关（`tryAutoCloseOnOverdue`）早已移除；过期且钱/票未齐的合同保持 `ACTIVE`，由 `contract-stale-notify` 发提醒。历史 `reviewComment = overdue_terminated` 和消息枚举仅用于历史兼容。
+- **手动完结与重开**：详情页只对 ADMIN 暴露状态操作按钮——DRAFT 显示只读的“检查是否可发布”，ACTIVE 显示“完结”（提交 `reason="terminated"` 业务终止；service/API 另接受 `completed | expired` 供受控调用）。重开 `POST /api/contracts/[id]/reopen` 仅 ADMIN，将 CLOSED → ACTIVE，原因枚举 `recovered_from_fake_close | data_correction | reopen_for_payment | other`（`other` 必须填说明），写 `MANUAL_REOPEN` review log 与审计。**当前前端没有“重新打开”按钮，该能力只通过 API 提供给管理员受控修复**，普通用户手册不写“详情页点重开”。
+- **编辑与删除**：
+  - 非 ADMIN 只能编辑 `DRAFT` 合同；ADMIN 可编辑 ACTIVE/CLOSED 字段（`status` 与 `customerId` 不从 PATCH 写入）。创建后客户不可换；负责人/签订人改为他人仅 ADMIN。
+  - 合同编号 `contractNo` 手工录入（≤50 字），未软删行唯一；软删后同号可重建。
+  - 总额调小时，若占额发票合计或已确认回款合计超过新总额（容差 0.01）拒绝保存。
+  - 软删仅 ADMIN：非 `DRAFT` 发票或任何非 `PLANNED` 回款构成硬阻碍；附件、草稿发票、计划回款需显式勾选级联软删（同一个 `deletedAt`）。恢复走回收站预检。
+- **续签**：新建时可传 `renewedFromId` 指向未删源合同（工作台/研判面板提供续签弹窗），生成新合同链并在详情展示“续签自/续签至”；不新增 `RENEWED` 状态，也不修改源合同状态。已产生续签合同后，源合同的逾期/临期待办不再出现。
 
----
+### 6.2 发票状态机（6 态）
 
-## 11. 关键测试用例
+```text
+                 submit                    issue（FINANCE/ADMIN）
+DRAFT ───────────────────────▶ PENDING_FINANCE ───────────────────▶ ISSUED
+ ▲                               │                                    ├── void（FINANCE/ADMIN，≤24h）──▶ VOIDED
+ │            withdraw           ├── reject（FINANCE/ADMIN）          └── red-flush（FINANCE/ADMIN）──▶ RED_FLUSHED
+ └───────────────────────────────┘         │                                    （另建一张负数 ISSUED 票）
+                                           ▼
+                                        REJECTED ── resubmit ──▶ PENDING_FINANCE
+```
 
-> Vitest 4.1.8 覆盖 Service/规则；Playwright 1.60.0 覆盖 E2E 审批/开票/回款关键链路。
+- **创建与合同状态**：普通创建要求合同 `ACTIVE`（DRAFT/CLOSED 均拒绝），并立即占用合同开票额度（初始状态 DRAFT）。ADMIN/FINANCE 可用 `force=true + forceReason` 在 CLOSED 合同上补建（仍落 **DRAFT**，后续照常 submit/issue），并写 `FORCE_BACKFILL_CREATE` 审计与备注标记。
+- **编辑规则**：非 ADMIN 仅 `DRAFT` 或 `REJECTED` 可编辑；ADMIN 可改更多状态。`updateInvoice` 忽略 `contractId/invoiceNo/status/customerId` 等字段——草稿普通编辑不能改发票号，财务 `issue` 弹窗可通过 action 参数更正发票号。改金额会复检 R-08、R-11 并同步系统预建的 `-PLANNED` 计划金额。
+- **issue 与自动计划**：电子专票/电子普票（`VAT_ELECTRONIC`/`ELEC_NORMAL`）开票时发票号必须匹配 `/^\d{20}$/`；`issue` 记录 `actualIssueDate/financeUserId`，通知申请人 `INVOICE_ISSUED`，并创建一笔票面全额的系统 `PLANNED` 回款（`paymentNo` 以 `-PLANNED` 结尾）。后续确认或手工占用额度时，`syncAutoPlannedPaymentsForInvoice` 把首张未用自动计划调为 `发票金额 − 已确认回款 − 其他手工 PLANNED`，多余自动计划取消（剩余 ≤0 全取消）。
+- **reject / withdraw / resubmit**：`reject` 通知申请人 `INVOICE_REJECTED`（UI 弹窗要求填原因，validator 层 reason 可选）；驳回后非 ADMIN 也可编辑，随后 `resubmit` 回 `PENDING_FINANCE`（重提复检 R-08 并显式计入本票）。财务处理前申请人/管理员可 `withdraw` 回 DRAFT。
+- **void 与 red-flush**：
+  - `void` 仅 `ISSUED` 且距 `actualIssueDate` 不超过 24 小时，必须填原因。成功后原票变 `VOIDED`、取消 PLANNED 回款，并把该发票下 `CONFIRMED/RECONCILED` 回款自动置 `REFUNDED`（写退款原因）。
+  - `red-flush` 仅 `ISSUED` 且非红冲票，必须填原因。创建一张负金额、`ISSUED` 状态的负数票（`invoiceNo = RED-<原号>-<timestamp>`，两者 `linkedInvoiceId` 互指），原票变 `RED_FLUSHED`，取消 PLANNED 并将已确认/已对账回款置 REFUNDED，另写 `InvoiceAuditLog(action=RED_FLUSH)`。
+  - **负数红冲票本身不能再作废或再红冲**（`assertNotRedFlushTicket`）。作废/红冲都不删除原行；发票没有独立 DELETE API，也不是回收站里可单独勾选的恢复类型（但合同软删时同批级联软删的 DRAFT 发票，会在恢复该合同且满足同批删除时间戳条件时被连带恢复）。
 
-1. **客户**：信用代码错误 → 400 `CUSTOMER_CREDIT_CODE_INVALID`；客户下无 ACTIVE/CLOSED 合同尝试 `→ SIGNED` 失败。
-2. **合同**：缺附件/字段不完整时 `→ ACTIVE` 自动跳过（保持 DRAFT）失败；同客户下「同标题+同签订日」重复合同被拒；编号 `QT-HT-2025-0001` 并发生成无重复。
-3. **项目**：合同非 ACTIVE 时禁止新建项目；项目 `endDate > contract.endDate` 被拒；`ACCEPTED` 之后才能让合同进入 CLOSED。
-4. **开票**：已开票 90 万时再开 20 万 → 422 `INVOICE_OVER_LIMIT`；红冲后负数记录正确生成且原记录变 `RED_FLUSHED`，PLANNED Payment 自动 `CANCELLED`。
-5. **回款**：`bankRefNo` 重复 → 409 `PAYMENT_DUPLICATE_REF`；同一发票累计回款超过发票金额 → 422；`RECONCILED` 记录尝试修改 → 403 `ENTITY_IMMUTABLE`；预收款无 invoiceId 时可入账并通过 `allocate` 拆分配。
-6. **权限**：SALES 访问他人 `customerId` 详情 → 404；FINANCE 尝试改客户金额相关字段 → 403；OPS 在开票列表看不到任何记录；SALES 收件箱收不到非自己的 `MESSAGE`。
-7. **消息**：`INVOICE_OVERDUE_PAYMENT` 在开票 +30 天自动创建对应 Message；标记已读后 `unreadCount` 正确。
-8. **统计**：构造 1 个月数据，统计接口 `groupBy=month` 的「已开票额/已回款额」与 SQL 聚合一致（误差 0.01）；账龄分桶口径正确；`unpaidAmount` 不为负（预付款场景下 clamp 到 0）；`getInvoiceAging.total` 等于全部超期数（可能 > 100）；`getTopCustomers` 接受 `from/to` 时合同/开票/回款聚合同步收窄；业务人员 (SALES) 访问 `getEmployeePerformance` 只返回自己一行。
-9. **审计**：所有状态机迁移在 `OperationLog` / `*AuditLog` 中留痕，含 `actorId` 与 `before/after diff`；密码/敏感字段永不入日志。
-10. **前端 antd 6**：ProTable 分页/排序/筛选参数正确传递；按钮权限按 `<Authority>` 隐藏；金额格式 `¥1,234,567.00` 一致；`AntdRegistry` SSR 样式无首屏闪烁。
+### 6.3 回款状态机（5 态）
 
----
+```text
+PLANNED ──confirm（FINANCE/ADMIN）──▶ CONFIRMED ──reconcile（FINANCE/ADMIN）──▶ RECONCILED
+  │                                   │  ├── return（FINANCE/ADMIN，填原因）──▶ PLANNED
+  │                                   │  └── refund（FINANCE/ADMIN，填原因）──▶ REFUNDED
+  └──cancel（创建人/ADMIN/FINANCE）   └── refund ─────────────────────────────▶ REFUNDED
+      → CANCELLED
+RECONCILED ──refund（填原因）──▶ REFUNDED
+CANCELLED、REFUNDED 为终态
+```
 
-## 12. 实施路线
+- **普通登记**：需 `PAYMENT.CREATE`；合同必须 `ACTIVE`；如传 `invoiceId`，该发票必须属于该合同且状态为 `ISSUED`（一笔回款最多挂一张发票，`invoiceId` 不传即合同级回款）。新记录默认 `PLANNED`。登记阶段就预检 R-11/R-12（计入已确认/已对账与手工 PLANNED，排除系统 `-PLANNED`），避免堆积超额待确认单。到账日不能是未来时间，金额最多两位小数。
+- **确认**：`PLANNED → CONFIRMED` 必须提供 `bankRefNo`（可更正到账日和收款方式，到账日不得晚于当前时间），复核流水号查重与 R-11/R-12，通知合同负责人、登记人和管理员 `PAYMENT_RECEIVED`，随后同步系统预建计划。
+- **退回重录 vs 退款**：`return`（CONFIRMED → PLANNED）只纠正录入错误、不产生资金流；`refund`（CONFIRMED/RECONCILED → REFUNDED）代表资金退回，清掉对账人/对账时间并把状态移出已入账统计池。两者都必须填原因。
+- **force 补录回款**：ADMIN/FINANCE 传 `force=true + forceReason` 可在 `CLOSED` 合同补录，要求非空且未重复的 `bankRefNo`，**直接落 `CONFIRMED`** 并立即计入合同已回款、发 `PAYMENT_RECEIVED` 和写 `PAYMENT_FORCE_BACKFILL` 审计；金额上限校验仍不豁免。DRAFT 合同即使 force 也不允许。
 
-| 阶段 | 产出 | 验收 |
+### 6.4 两套发票金额口径（最容易混淆）
+
+统一定义在 `lib/invoice/amounts.ts`：
+
+| 常量 | 包含状态 | 用途 |
 |---|---|---|
-| **P0 脚手架** | Next.js 16 + TS 6 strict + Prisma 7 + NextAuth v4 + antd 6 + pro 3 + AntdRegistry；5 角色/字典种子；ESLint/Prettier/Typecheck/Test CI | `pnpm dev` 启动；5 角色可登录；首页 ProLayout 正常渲染；样式无闪烁 |
-| **P1 主链路** | 客户/合同/开票/回款 四大模块 CRUD + 状态机 + 关键校验 + ProTable/ProForm 页面 | §11 用例 1-6 全部通过；E2E 主链路 Playwright 全绿 |
-| **P2 支撑** | 消息提醒（Vercel Cron + 站内信）、统计看板、xlsx 导出、操作日志 | §11 用例 7-9 全部通过；导出 1 万行统计 P95 < 2s |
-| **P3 完善** | SSO 接入、备份脚本、压测报告（原通知三通道已并入站内信） | 200 并发列表查询 P95 < 500ms |
+| `INVOICE_LIMIT_COUNTED_STATUSES` | `DRAFT`, `PENDING_FINANCE`, `ISSUED`, `RED_FLUSHED`（红冲原票 +A 与红冲负票 `ISSUED` −A 净 0） | R-08 占合同开票额度；防止提交后从额度里“隐身”；`REJECTED` 与 `VOIDED` 不占额 |
+| `INVOICE_ISSUED_AMOUNT_STATUSES` | `ISSUED`（含负数红冲票）、`RED_FLUSHED`（原票 +A） | 合同“已开票”展示、自动完结开票足额判断、开票净额统计；红冲对净额为 0 |
 
----
+### 6.5 核心规则清单（沿用历史 R 编号，编号稀疏是有意的）
 
-## 13. Assumptions（默认决定，可改）
+| 规则 | 现行实现 | 主要错误表现 |
+|---|---|---|
+| R-01 信用代码 | 可选；填写时 trim+大写并过加权校验（`isValidCreditCode`）；未软删客户间唯一（DB 部分唯一索引 + service 查重） | Zod 格式错 HTTP 400 `VALIDATION_FAILED`；重复由 service 抛 422 `VALIDATION_FAILED` |
+| R-04 发布条件 | 自动发布要求关键字段齐备且 `attachments.length ≥ 1`；不满足静默跳过 | `publish-eligibility` 返回 `{status, eligible, missing[]}`；手动 publish API 只查 DRAFT（见 §6.1） |
+| R-07 合同自动完结 | `endDate < now` 且开票净额与 `CONFIRMED+RECONCILED` 回款均 `≥ totalAmount - 0.01` | 自动任务条件不符 `SKIPPED`；手动 close 状态不符 403 `ENTITY_IMMUTABLE` |
+| R-08 合同开票限额 | 占额口径累计 + 本票 `≤ totalAmount + 0.01`；创建、改金额、提交、重提、开票均复检；`FOR UPDATE` 锁合同行防并发双过 | 422 `INVOICE_OVER_LIMIT`；合同状态非 ACTIVE 为 422 `CONTRACT_STATUS_INVALID` |
+| R-09 发票号码合规 | 全表 `invoiceNo` 唯一（含软删行）；两类电子票 issue 时须 20 位数字 | 422 `INVOICE_INFO_INVALID` 或 422 `VALIDATION_FAILED`（撞唯一） |
+| R-10 银行流水号唯一 | 仅未软删且 `CONFIRMED/RECONCILED` 的 `bankRefNo` 不可重复；confirm/force/匹配写回前用 advisory xact lock 串行化；PLANNED 可重复 | 409 `PAYMENT_DUPLICATE_REF`；confirm 缺流水号 400 `VALIDATION_FAILED` |
+| R-11 发票回款上限 | 挂发票回款累计 `≤ invoice.amount + 0.01`；登记预检计入手工 PLANNED，confirm/对账写回锁发票/合同行复核已确认池；调小票面同步预检 | 422 `PAYMENT_OVER_INVOICE` |
+| R-12 合同回款上限 | 合同回款累计 `≤ contract.totalAmount + 0.01`，规则同 R-11 | 422 `PAYMENT_OVER_CONTRACT` |
+| R-14 客户删除保护 | 仅 `ACTIVE` 未删合同阻止客户软删；历史合同保留不级联删；软删后释放信用代码供未删新客户使用 | 403 `ENTITY_IMMUTABLE`（预检接口返回 `canDelete:false` 与原因） |
+| R-16 通用状态迁移 | 合同/发票/回款状态迁移统一走 `status-machine.ts` 原子状态条件更新 + 事务内审计/日志/事件 | 默认 403 `ENTITY_IMMUTABLE`；未登录 401 `UNAUTHORIZED`；无权限 403 `FORBIDDEN`；不存在 404 `NOT_FOUND` |
 
-- **技术栈**：`next@16.2.7` + `react@19.2.7` + `typescript@6.0.3` + `antd@6.4.3` + `@ant-design/pro-components@3.1.12-0(beta)` + `prisma@7.8.0` + `next-auth@4.24.14` + `zod@4.4.3` + `vitest@4.1.8` + `@playwright/test@1.60.0`；包管理 **pnpm**。
-- **pro-components beta 风险接受**：3.x 仍是 beta，承担小幅 API 变动风险；P0 阶段第一周做 antd 6 + pro 3 的"Hello ProTable"冒烟，验证 SSR 样式/React 19 兼容，再启动主链路开发。
-- **数据库**：PG 16；金额 `numeric(18,2)`；时间 `timestamptz(6)`；启用 `pgcrypto`；**SALES 行级隔离用 RLS 兜底**（应用层 `SET LOCAL app.user_id`）。
-- **业务编号**：`QT-{类型简码}-YYYY-####`；4 位年内流水；`Sequence` 表 + 行锁；默认全局递增。
-- **税率**：默认 6%；可由合同覆盖。
-- **电子发票号**：20 位数字（代码 12 + 号码 8），符合国标。
-- **合同完结阈值**：开票+回款**双 100% 足额**（0.01 元容差）；原 95% `completionInvoiceRatio` 与宽限期强关已移除（列为历史遗留）。
-- **认证**：账号密码（工号大小写不敏感）+ bcrypt 校验（不启用图形验证码）；IP 维度 5 分钟窗口最多 20 次失败（进程内存 `ipBuckets`）；用户维度首次锁定阈值 `security.userMaxFails`（默认 5 次）与首次锁定时长 `security.userLockMinutes`（默认 15 分钟）从在线参数读取，达到 `maxFails + 1` 次后的锁定时长取 `max(60 分钟, 4 × lockMs)`，失败计数 30 分钟衰减；预留企业微信/SSO 接入位（不实现）。
-- **审计**：所有状态流转、关键金额字段修改、终态记录、登录认证结果（含失败/锁定/IP 限速/重置令牌失败记 `FAILURE`）入 `OperationLog` / `*AuditLog`；默认保留 **5 年**，`operationLog.retentionYears` 可在线调 **3～10 年**。**超期日志不直接 DELETE**：先 gzip 上传 MinIO `audit-archive/`、`HeadObject` 校验字节数并落 `ArchiveBatch` 后，才按确切 id 分块删库（详见 §15.4）。
-- **删除策略**：默认软删除（`deletedAt`），终态财务/业务记录禁止物理删除。客户与合同号/信用代码采用仅约束未软删行的部分唯一索引，软删即释放编码；业务回收站仅恢复客户/合同/附件/公告 4 类（发票走作废/红冲）；合同软删保留 ADMIN 守门、删除预检硬阻碍与非草稿级联确认规则（详见 §15.3）。
-- **国际化**：默认 `zh-CN`；预留 `next-intl@4.13.0` 接入位。
-- **安全**：密码 `bcrypt@6.0.0`；敏感字段（身份证/银行卡/税号）AES-256-GCM 加密存储；写接口 Zod 校验 + 权限校验。
-- **部署**：生产为自托管单机 native systemd（`qt-app.service` 跑 Next.js Node 进程），PostgreSQL 16 与 MinIO 由 docker compose 提供，cron 经 `/etc/cron.d/qt-jobs` 调本机 `127.0.0.1:3000` 应用接口；在线参数在单进程缓存 TTL 15s 内生效。早期“Vercel + Neon”设想已不适用于当前部署（详见 [docs/ops/deploy-current.md](../ops/deploy-current.md)）。
-- **不做**：本轮不写代码、不做 UI 设计稿（用 antd 6 默认主题）、不做移动端/小程序（仅 Web 响应式）、不实现 SSO/邮件/企业微信（仅保留配置位与 P3 钩子）。
+## 7. 附件、对象存储与访问控制
 
----
+代码位于 `server/storage/{minio,presign}.ts`、`app/api/files/**` 和 `lib/client/upload-client.ts`。历史函数名 `uploadFileToMinIO` / `presignUpload` 容易误导，**现行传输不走浏览器直连 MinIO 的 presigned URL**：
 
-## 14. 增量索引（v0.3.x / v0.5.x 相对本文档的差异）
+1. 前端选择文件，先按 `lib/validators/upload.ts` 检查大小和 MIME（`validateUploadFileMeta` / `uploadListReadyRule`）。
+2. `POST /api/files/presign-upload`（登录态）：校验文件名（1～255 字）、MIME 白名单、1B～20MiB 大小，以及绑定目标写权限；创建 `Attachment` 行并分配 `objectKey`，返回 `{ attachmentId, url: "/api/files/upload/<id>", objectKey, expiresAt }`。若 MinIO 未完整配置返回 503；权限/MIME/大小非法在连存储前先返回对应 4xx。
+3. 浏览器携带 session cookie 向返回的同源 `url` 发起 `PUT`（raw body）。`/api/files/upload/[id]` 再次要求登录且**仅该 Attachment 的 `uploadedById` 本人**可写，检查记录创建时间距今不超过 5 分钟、文件大小与声明完全一致，然后用 S3 SDK `PutObjectCommand` 写入私有桶。
+4. 保存业务表单时提交附件元信息（`id/name/mimeType/size/url` 等），service 把 tmp 附件绑定到 `contractId`/`invoiceId` 并刷新 JSON 快照；表单校验规则会拦截仍处于 `uploading` 或 `error` 状态的附件项。
+5. 下载/预览调用 `POST /api/files/[id]/presign-download` 获取元数据与相对地址 `/api/files/raw/<id>`，再 GET 该地址；raw 路由校验软删状态与读取权限，从 MinIO 流式返回（带 RFC 5987 `filename*`、`nosniff`、`private, max-age=60`），并写 `ATTACHMENT_DOWNLOAD` 审计。
 
-> 本节作为索引，详细修订说明见 §0.5；架构层面无破坏性变更。
+### 存储路径与限制
 
-| 类别 | 项 | 版本 | 详细 |
+- `objectKey` 规则：
+  - 合同：`contracts/<contractId>/<yyyy>/<mm>/<attachmentId>-<safeName>.<ext>`
+  - 发票：`invoices/<invoiceId>/<yyyy>/<mm>/<attachmentId>-<safeName>.<ext>`
+  - 员工档案：`employee-profiles/<employeeProfileId>/<yyyy>/<mm>/<attachmentId>-<safeName>.<ext>`
+  - 尚未绑定：`tmp/<yyyy>/<mm>/<attachmentId>-<safeName>.<ext>`
+- 允许 14 种 MIME：PDF、doc、docx、xls、xlsx、JPEG、PNG、WebP、GIF、BMP、TIFF、`text/plain`、`text/csv`、ZIP。明确拒绝 SVG、HTML、JS、音视频和可执行文件（防 XSS/脚本风险）。单文件硬上限 `20 MiB`；Nginx 只为 `location ^~ /api/files/upload/` 放宽到 `25m`，其余请求 `2m`。
+- `category`：`GENERAL`（默认）、`AVATAR`、`ID_CARD_FRONT`、`ID_CARD_BACK`、`CERTIFICATE`；`isDeliverable=true` 表示合同交付物。
+
+### 附件 ACL 摘要
+
+- **绑定目标写权限（非交付物）**：ADMIN 全通；合同附件限合同负责人、签订人或 FINANCE；发票附件限 FINANCE、发票申请人/创建人、所属合同负责人/创建人；员工档案附件限档案本人或 ADMIN。未绑定任何目标的 tmp 附件允许上传者本人使用。
+- **交付物（`isDeliverable=true`）**：必须关联合同，写管理权限仅 ADMIN、合同签订人、合同负责人。详情页交付物上传/删除 UI 同口径。
+- **读取权限**：上传者本人可读；档案附件（含反向关联的头像/证书附件）仅档案本人 / ADMIN / OPS；其他附件 ADMIN / FINANCE 可读，合同或发票附件对拥有对应父资源 `READ` 权限的角色也可读（与读开放一致）；未绑定父记录的 tmp 附件只限上传者。员工档案 PII 附件不能因“业务读开放”被其他角色绕过。
+- **删除**：逻辑软删 `Attachment.deletedAt`，MinIO 对象保留；附件软删同时删除关联 `ContractOcrResult` 并清理合同/发票 JSON 快照。交付物删除走交付物权限；普通附件上传者本人、合同负责人、发票申请人/创建人/合同负责人/创建人或 ADMIN 可删；员工档案已挂 `employeeProfileId` 的附件，除上传者本人外仅 ADMIN 可删。回收站可恢复 `Attachment`（对象仍在 MinIO）。
+
+## 8. 通知、公告、发布记录与全局搜索
+
+### 8.1 站内消息与 SSE
+
+- **写入与事件**：`MessageType` 是 Prisma + PostgreSQL 原生 enum，必须与 `lib/types/enums.ts#MESSAGE_TYPE`、`server/events/bus.ts` 的 `DomainEventType` 和迁移 enum 值保持同步。业务事件经 `bus.emit` 写入 `Message`，按 `MessagePreference`（默认启用，仅显式关闭行落库）过滤接收人；`@@unique([entityKey, receiverUserId])` 配合 `skipDuplicates` 做实体级去重。事务内 emit 后调用方 `flushPendingKicks()`，SSE hub 用 `kick` / `message:new` 通知前端，hub 运行态挂在 `globalThis.__qt_notification_hub_runtime` 防 HMR 僵尸订阅。
+- **通知中心 UI 契约**：`/messages` 只有 **全部（`/messages`）/ 未读（`?tab=unread`）/ 已读（`?tab=read`）/ 公告（`?tab=announcements`）** 四个页签。`archive`、`recycle` 或未知 `tab` 参数回退“全部”。`app/(app)/announcements/page.tsx` 307 跳到 `/messages?tab=announcements`，公告详情 `/announcements/[id]` 保留独立路由。
+- **刻意不展示的用户入口**：当前 `/messages` 页面不提供订阅设置、高级筛选、批量勾选、清空已读或用户侧归档/回收站入口。后端兼容 API（preferences、recycle、archive restore、batch 等）仍存在，不能因 API 存在就写进普通用户操作手册。
+- **分页与实时一致性**：`GET /api/messages` 不带 `cursor` 参数时走 `page/pageSize` 并返回 `total`；URL 显式包含 `cursor`（首页允许 `?cursor=` 空串）即走游标模式返回 `nextCursor`。铃铛抽屉用游标“加载更多”，关闭抽屉不拉取；顶部 `DashboardShell` 只挂载一次实时订阅，页面与抽屉共享乐观已读缓存，点击消息链接乐观标已读且不阻塞跳转。
+- **未读统计口径**：铃铛与未读页签只统计本人未软删 `Message.readAt IS NULL`；公告未读单独按 `AnnouncementRead` 回执计算，公告不会给每个角色用户批量插 `Message` 行。
+
+### 8.2 公告权限与已读回执
+
+- **可见性**：公告满足未软删、`targetRoles` 为空或包含当前角色 code、当前时间在 `effectiveFrom/effectiveTo` 范围内（两端可空，UI 按起日 00:00 / 止日 23:59:59.999 组装并校验起止顺序），按 `pinned desc, publishAt desc` 排序。有 `ANNOUNCEMENT.READ` 即可读。
+- **发布与维护**：发布需 `ANNOUNCEMENT.CREATE`（默认 ADMIN、OPS）；改删需对应 `ANNOUNCEMENT.UPDATE/DELETE` **且**是发布人本人或 ADMIN（默认只有 OPS 拥有非 ADMIN 的公告 CRUD，所以 OPS 也不能改删他人公告，服务端明确拒绝）。
+- **阅读回执**：进入详情或触发 `POST /api/announcements/[id]/read` 时用 `createMany({ skipDuplicates: true })` 原子写 `(userId, announcementId)`，保留首次 `readAt`，防 StrictMode 并发撞唯一索引。
+- **已读名单**：`GET /api/announcements/[id]/reads` 允许发布人本人 / ADMIN / OPS（且有 `ANNOUNCEMENT.READ`）；应读分母为当前 ACTIVE、未软删、非 system 且角色命中 `targetRoles` 的用户数。
+
+### 8.3 更新日志（AppRelease）
+
+- **写入唯一路径**：`scripts/release/publish.ts`（部署自动调用或手动 `npm run release:publish`）。读取 `package.json` 版本，从上一 release tag 到 HEAD 取 commit、过滤 `chore(release)`/`docs(release)` 等噪音后生成标题/概要/正文，`source=GIT_COMMITS` 落库；同版本未软删记录已存在则跳过。无新建发布 API，页面只读。
+- **阅读与弹窗**：有 `APP_RELEASE.READ` 的登录用户在头像菜单“更新日志”看分页列表、搜索版本号/关键词、展开标记已读或全部已读。登录后若有未读最新发布，`DashboardShell` 弹窗提示；`important=true` 影响视觉权重和筛选，不改变主列表 `publishedAt desc` 时间线。
+- **阅读统计**：`APP_RELEASE.UPDATE` 可看某条版本的应读/已读/未读人数、已读率与两份名单；分母为 ACTIVE、未软删、非 system 用户。`AppReleaseRead` 的 `readAt` 以首次阅读为准（`upsert update:{}` / `createMany skipDuplicates`）。
+
+### 8.4 全局搜索
+
+- 搜索条对输入防抖 300ms，关键词 trim 后 **2～50 字符** 才查库；输入转义 `\ % _` 防止 LIKE 通配符注入。客户、合同、发票、回款四组各返回前 5 条预览和命中总数，保留最近 5 条本地历史（localStorage）；桌面支持 `Ctrl/Cmd + K` 聚焦。
+- **权限与可见性**：逐组检查对应资源 `READ`（无权限组不查库返回空），排除软删记录；**读开放**，不按 owner 过滤，与业务列表一致。“查看全部”跳对应列表 `?keyword=...`。
+- **自然语言条件**：`server/services/search/natural-language-search.ts` 在本地解析中文时间范围（东八区业务日历、周一为一周起点）、金额比较/区间、类别与状态词；解析出结构化条件后生成受控 where 并回显识别标签。状态词只在目标类别状态域匹配时应用，域不兼容的类别宁可不返回也不剥离状态硬查；不调用外部 LLM。
+
+## 9. 统计、风险评分与 AI
+
+### 9.1 工作台与统计口径
+
+- **权限与行范围**：统计读取要求 `STATISTICS.READ`，导出要求 `STATISTICS.EXPORT`；钻取同时要求目标资源 `READ`（合同类 `CONTRACT`、发票/应收类 `INVOICE`、回款类 `PAYMENT`）。`SALES/EXPERT` 的统计按本人负责的 `ownerUserId`（部分个人业绩口径含签订人，按具体 service 注释）收窄，`meta.rowRestricted` / `scopeLabel` 明示范围；其他默认角色为全公司口径。
+- **基础时间字段**：新签合同按 `Contract.signDate`（合同额）；开票流量按 `Invoice.actualIssueDate`（有效开票净额口径 `ISSUED + RED_FLUSHED`，负数红冲票形成抵减并单列 `negativeCount`）；回款流量按 `Payment.receivedAt`（`CONFIRMED + RECONCILED`）。统计默认排除 `isLegacyZeroAmount=true` 的历史 0.01 占位合同（合同列表提供显式开关查看，统计不混入）。
+- **区间与同期对比**：工作台和统计总览支持 `month`（默认本月）/`quarter`/`year` 预设或自定义 `from/to`（东八区 `YYYY-MM-DD` 或带时区 ISO）；KPI、趋势、新增客户、区间末应收、钻取和导出共用同一个解析后的 `[from, to]`。切换区间加载中时页面保留上次成功结果并明确提示当前屏幕区间，防止误把旧数据当新区间导出。
+- **时点应收三类互斥拆分**（`server/services/statistics/receivable-position.ts`）：按统计时点把 `ISSUED` 且剩余未收 `> 0.01` 的发票分为 **数据质量隔离（DQ）/ 未到期 / 逾期**。`due` 基准取 `dueDate ?? actualIssueDate`；判定顺序 **DQ 优先于未到期与逾期**，保证三类合计等于未收总额。逾期天数按 UTC 日历日差计算，分四桶 `0-30`、`31-60`、`61-90`、`90+`，基准日晚于时点的不算逾期。
+
+### 9.2 各统计子模块
+
+| 模块/路由 | 口径与交互要点 |
+|---|---|
+| 工作台 `/dashboard` | 区间流量（新签/开票净额/回款、上一等长区间对比、趋势）+ 时点应收三类构成 + 生效合同履约（开票/回款进度）+ 风险行动 + 客户贡献；卡片/指标打开同源明细抽屉 `GET /api/dashboard/drilldown` |
+| 总览 `/statistics/overview`（`/statistics` 重定向至此） | 区间流量 KPI、同群新签转化（这批合同后续累计开票/回款）、区域/客户贡献（Top 10 + 其余合计行与总盘对账）、客户类型/规模画像、逾期速览；`GET /api/statistics/drilldown` 支持客户或区域过滤（互斥） |
+| 年度总结 `/statistics/annual-summary` | 指定自然年公司/个人年度同比、月度趋势、新签与续签拆分、Top5 客户集中度、团队/客户/区域/服务类型、期末逾期应收与 DQ 隔离提示；导出 Excel 明细/汇总与浏览器打印 PDF；附白名单事实的 AI 经营解读 |
+| 账龄分析 `/statistics/aging` | `basis=due`（默认，`dueDate ?? actualIssueDate`）或 `issue`（`actualIssueDate`）；只把已到基准日且未收 >0.01 的有效已开发票放进逾期四桶，支持桶/客户/负责人/合同/最低金额筛选。Tab：明细、按客户、按业务人员、未开票合同；近 30 天趋势全局角色可读 `AgingSnapshot`（缺失日实时回算），SALES/EXPERT 为保行范围恒实时计算。页面 `position` 字段固定给 due 口径三类应收全量位置，不受分页和桶筛选影响 |
+| 业绩排行 `/statistics/performance` | `dimension=owner`（负责人）、`signer`（签约人，默认）、`region`（区域，剔除“未填写”排行行但脚注展示未填写客户数）；指标合同额/已开票/已回款/合同数；区间 month/quarter/year 或自定义；点击行开明细抽屉或区域客户跳转；导出 xlsx 和打印 HTML（浏览器另存 PDF），需 `STATISTICS.EXPORT` |
+| 异常数据 `/statistics/data-quality` | **只读台账**（页面无“标记已处理”按钮）：展示 `OPEN/RESOLVED` 记录、问题发票数和涉及金额。四类 `issueCode`：`PENDING_INVOICE_NO`（占位发票号，隔离账龄）、`NO_INVOICE_REQUIRED`（内部无票收据，隔离）、`INVALID_AGING_DATE`（异常账龄日期，隔离）、`DUPLICATE_INVOICE_NO`（历史重复号，**只打标不隔离**）。标记生成/刷新通过 `scripts/data-quality/classify-invoice-dq.ts` 等 CLI 运维执行 |
+
+### 9.3 Excel、打印 PDF 与导出限制
+
+- 导出 `GET /api/statistics/export` 的 `type` 为 `overview | top-customers | by-region | aging | performance`；未知类型返回 400。`type=overview` 输出 5 个 sheet（`核心指标`、`趋势明细`、`区域分析`、`客户贡献`、`客户画像`），金额/数量为 Excel 原生数字，超 `exportMaxRows()` 时追加“其余合计”保证合计等于总盘。
+- `exportMaxRows()`（`server/services/export/excel.ts`）读 `EXPORT_MAX_ROWS`，默认 **5000**、硬上限 **10000**（≤0 或非数字回默认）。客户、合同、发票、回款、统计、审计和 AI 用量导出均消费该上限；业务列表分页接口自身另有 pageSize 上限。
+- 页面“导出 PDF”主要是路由生成打印友好的 HTML 并在新窗口打开，由浏览器“另存为 PDF”（`openPrintWindow` / `print-html.ts`）；附件原件预览才是 PDF/图片等二进制流。
+- 中文文件名通过 `attachmentHeader()` 的 RFC 5987 `filename*=UTF-8''...` 输出，兼容浏览器与 Excel。
+
+### 9.4 合同风险评分与工作台待办
+
+- **基础五维加权分**（`server/services/contract/risk-score.ts`，0～100 整数）：
+  - 到期逾期 `expiry` 权重 **0.30**：逾期 30 天满分；
+  - 回款进度落后 `payment` 权重 **0.25**：时间进度与回款比例差 50 个百分点满分；
+  - 开票进度落后 `invoicing` 权重 **0.20**：同理；
+  - 客户历史强关信用 `customerCredit` 权重 **0.15**：样本合同 <3 份固定 20 分，否则按历史 `overdue_terminated` 占比；
+  - 合同金额相对该客户均价偏离 `amountAnomaly` 权重 **0.10**：有效样本 <3 或偏离 ≤50% 为 0，偏离 ≥200% 满分（中间线性）。
+- 等级阈值：`score <= 30` LOW，`<= 60` MEDIUM，`<= 80` HIGH，`> 80` CRITICAL。`risk-score-snapshot` 保存生效合同当日快照（幂等 upsert），较上一快照升档且达到 HIGH/CRITICAL 时发 `RISK_LEVEL_UP`。
+- `server/services/contract/risk-score-enhanced.ts` 在此基础上提供增强风险明细；合同详情概览、风险抽屉与 `/api/contracts/[id]/risk*` 共用风险口径。
+- 合同工作台（`/contracts/workbench`）只看当前登录人名下 ACTIVE 合同，KPI 为我的活跃合同、即将到期、逾期合同、风险预警。“我的待办”优先级为：逾期 → 7 天内到期 → 生效满 `linkage.noInvoiceDays`（默认 30 天）仍无有效已开发票。已产生续签合同的源合同不再出现逾期/临期待办；逾期分支 `continue` 后同一合同不再重复生成临期/未开票待办；未开票分支按 `linkage.noInvoiceDays` 独立判断。手机底部导航“我的”指向该工作台。
+
+### 9.5 DeepSeek OCR、AI 预填、研判与经营解读
+
+AI 是可选增强，不是主流程硬依赖：
+
+| 场景 | 触发位置/权限 | 模型与降级 | 主要约束 |
 |---|---|---|---|
-| 模块下线 | 项目管理 / 工作流引擎 | v0.3.0 | §0.5.1 |
-| 模块下线 | 企业资产库 | v0.3.0 | §0.5.1 |
-| 模块下线 | 客户状态机 | v0.5.0 | §0.5.1 |
-| 模块下线 | 通知三通道（email/wechatWork） | v0.3.0 | §0.5.1 |
-| 字段新增 | `Attachment.category` | v0.3.1 | §0.5.2 |
-| 字段新增 | `Message.type` 收紧为 enum | v0.3.1 | §0.5.2 |
-| 字段新增 | `User.isSystem` | v0.2.0 | §0.5.2 |
-| 字段移除 | `Customer.status / lastAutoAppliedAt / lastAutoRule` | v0.5.0 | §0.5.2 |
-| 字段移除 | `Attachment.assetId / isPrimary` | v0.3.0 | §0.5.2 |
-| 校验规则 | R-02 / R-03 / R-13 客户 status 相关 | v0.5.0 | §0.5.3 |
-| 校验规则 | R-16 跨模块状态机抽象 | 仍生效 | §0.5.3 |
-| 错误码 | `CUSTOMER_STATUS_*` / `CUSTOMER_AUTO_*` 4 个 | v0.5.0 | §0.5.4 |
-| 错误码 | `ASSET_*` | v0.3.0 | §0.5.4 |
-| 枚举值 | `MessageType.CERTIFICATE_EXPIRING` | v0.3.1 | §0.5.5 |
-| 枚举值 | `StatisticsRange month/quarter/year` | v0.5.1+ | §0.5.5 |
-| 归档 spec | 项目/工作流 / 资产库 / 客户状态机 v0.4 设计稿 | 各版本 | §0.5.6 |
+| 经营解读 `BUSINESS_REPORT` | 工作台与统计总览 `AiReportCard`（按需生成、默认折叠）、年度总结 | `REPORT` profile：默认 `DEEPSEEK_MODEL` = `deepseek-flash`，非思考；未配 `DEEPSEEK_API_KEY` 或开关关闭时降级**规则摘要**并明确标识 | 白名单事实输入与数字占位校验（grounding），展示引用指标并支持 `HELPFUL/INACCURATE` 反馈；开关 `DEEPSEEK_BUSINESS_REPORT_ENABLED` 仅 env，不在 23 项在线白名单 |
+| 合同原件 OCR + 预填 `CONTRACT_PREFILL` | 合同新建页 AI 预填弹窗（编辑场景需合同上下文） | 先 OCR（`deepseek-ocr` 工具接口），再 `EXTRACT` profile（`DEEPSEEK_EXTRACT_MODEL` 默认 `deepseek-flash`，非思考、temperature 0） | 需 `CONTRACT.CREATE`（编辑模式要求目标合同与附件归属合法）和 `CUSTOMER.READ` 才能匹配客户；只生成提案与页码引文，**逐项由用户确认后才填入表单**，保存时回写采纳字段追踪，不自动绕过业务校验 |
+| 合同正文研判 `CONTRACT_REVIEW` | 合同详情/研判面板发起 | 先读合同原件 OCR（按内容 sha 缓存复用），再 `REVIEW` profile（`DEEPSEEK_REVIEW_MODEL` 默认 `deepseek-v4-pro`，开启思考 `reasoningEffort: low`） | 需 `CONTRACT.READ` 且对所选附件有 `canReadAttachment` 权限；输出条款/履约一致性与沟通草稿，页面按当前权限给出开票/回款/续签/编辑建议入口，不自动改合同状态 |
 
----
+通用 AI 约束：
 
-## 15. 系统治理与数据生命周期架构约束（v0.30.0）
+- **支持文件与体量**：OCR 支持 PDF、doc、docx、JPEG、PNG 五种 MIME（比通用附件 14 种少），读取附件上限 20MiB；`ocr.ts` 流水线常量上限为 120 页、300,000 字符。加密、损坏、返回页序或结束原因不完整的文件明确报错，不把半截 OCR 当全文。
+- **异步任务**：预填与研判通过 `AiTask` 队列持久化，入队后唤醒 worker 执行，前端轮询 `GET /api/ai/tasks/[id]`；`ai-task-worker` 注册任务也会由 run-all 消费。worker 执行前按任务发起人重新加载 ACTIVE DB 用户与当前 DB 权限复核，权限被收回后任务不能继续借旧快照越权。
+- **模型档案与客户端**：`server/services/ai/profile.ts` 集中定义 `EXTRACT/REVIEW/REPORT/SEARCH` profile（模型、思考、max_tokens、超时、promptVersion）；`client.ts` 统一出站、singleflight、缓存键（模型 + promptVersion + scope + 规范化 payload，缓存 TTL 24h）、JSON/引文校验失败的一次修复重试和 `AiUsageLog` 计量。网络/5xx 不在底层盲重试，交上层按 `retryable` 处理。
+- **预算与开关**：在线 `ai.enabled` 是总开关；`ai.prefillEnabled` 与 `ai.reviewEnabled` 分别控制对应场景，OCR/要素提取在任一相关开关开启时可用。成本按东八区日/月计算：日成本上限 `ai.dailyCostLimitUsd`（默认 $5）始终硬拦截；月预算 `ai.monthlyBudgetUsd` 默认不限，`budgetMode=WARN` 只在超 `warnPercent` 或 100% 时写去重的 `AI_BUDGET_WARNING` 审计和页面提示，`BLOCK` 则拒绝新的真实上游调用但**免费放行缓存命中**。预算汇总读取异常时对业务 fail-open 并告警。
+- **治理后台**：`/admin/ai-usage` 三个 Tab（`用量看板`、`任务队列`、`AI 策略`）需 `AI_USAGE.READ`；导出需 `AI_USAGE.EXPORT`；重试失败任务（CAS 防并发，仅 FAILED 可重置为 PENDING）、手动唤醒队列、修改 12 项 AI 在线参数需 `AI_USAGE.UPDATE`。用量明细默认保留 180 天，超期先按东八区日聚合进 `AiUsageDailyStat` 再删明细，长期趋势不丢；过期响应缓存清 7 天前记录。
 
-> 本节汇总系统菜单重构后的现行服务端/前端架构合同；§0.3～§12 中早期 P0～P3 规划文字（如 Vercel Cron、ADMIN 专属字典/回收、改 label 后续全面字典化等）凡与本节冲突，以本节与代码为准。历史方案稿与事故档案不在本节改写。
+## 10. 定时任务、系统治理与数据生命周期
 
-### 15.1 在线参数中心（`server/services/system/config.ts`）
+### 10.1 定时任务注册表（15 个任务）
 
-- **注册表驱动**：`CONFIG_SPECS` 共 23 项（`system` 10 / `operationLog` 1 / `ai` 12），每个 `ConfigSpec` 定义 `key`、`scope`、`group`、`label`、`description`、`valueType`（`number | daysList | boolean | budgetMode | modelPrices | decimal | nullableDecimal`）、`defaultValue`、可选 `envKey`、Zod `schema`、`writePermission`、`unit?`。`daysList` 的 Zod transform 会去重并按从大到小排序（1～5 个 1～365 整数）。
-- **三级回退与脏值降级**：`resolveEffective(spec)` 候选顺序为 `db`（仅当 `cache.overrides.has(key)`）→ `env`（仅当声明了 `envKey` 且 `process.env[envKey]` 非空，经 `parseEnvValue` 按类型转换）→ `default`。依次 `spec.schema.safeParse`，第一个通过者生效并标记 `source`；DB/env 失败打 `console.warn` 后尝试下一级，最终必有默认值兜底。
-- **缓存与并发加载护栏**：进程级缓存 `{ loadedAt, overrides: Map }` 的 TTL 为 `15_000ms`；`ensureConfigFresh()` 命中 TTL 直接返回，过期则复用同一 `inflight` Promise 合并并发加载。`latestIssuedSeq` / `lastAppliedSeq` 单调序号保证**慢响应回来后若序号早于最新已应用加载则直接丢弃**，不会把旧快照覆盖回新值。加载 DB 失败时保留现有 `cache`（无缓存则置空覆盖 Map），读取侧继续回退 env/默认。
-- **写入与恢复默认**：
-  - `writeConfigOverrides(actor, values)`：空对象直接返回；先对每个 key 校验已注册、`hasPermission(actor.roleCode, spec.writePermission.resource, spec.writePermission.action)` 和单值 Zod，再基于当前生效值构造合并后 `merged` 调 `assertCrossFieldRules`（当前唯一跨字段规则：`ai.budgetMode === 'BLOCK'` 要求 `ai.monthlyBudgetUsd` 为 >0 的有效数）。任一失败发生在事务前。
-  - 然后在 `prisma.$transaction` 内逐个 `systemConfig.upsert`（JS `null` 映射为 `Prisma.JsonNull`）并 `audit(tx, ...)` 写 `SYSTEM_CONFIG_UPDATE`（`entity='SystemConfig'`，`entityId=key`，`before/after` 含生效 `value` 与 `category/label`）；`resetConfigOverrides` 同样先过权限与合并后跨字段校验，再事务内 `deleteMany` 删覆盖行 + 写 `SYSTEM_CONFIG_RESET`（`after` 记录回退后的 env/默认值）。任一项失败整批回滚，**无部分写入**。
-  - 两个函数都在事务提交后 `await loadOverridesIntoCache()`，立即刷新当前进程覆盖表；其它进程最多 15s TTL 后刷新。消费端（提醒、冷却、消息归档/清除、登录锁定、AI 开关/限额/单价/日预算/留存天数、审计归档年限）均在消费点先 `ensureConfigFresh()` 再 `getConfig()`，改参数不需要重启进程。
+真源 `server/jobs/registry.ts`。`POST /api/jobs/run-all`（或 `/api/jobs/[job]` 传 `run-all`）经 `runner.runAllJobs` 委托 `runAllJobsViaRegistry`，筛选 `inRunAll=true`，共享 `batchId`、并发 **4** 执行，单任务经 `executeJob` 包装落 `JobRun`：
 
-### 15.2 任务注册表、`JobRun` 执行器与系统健康探针
+| 分组 | `code` | 说明与节流 |
+|---|---|---|
+| 合同提醒与状态 | `contract-expiring` | 生效合同到期前档位（默认 30/7/1 天）提醒负责人+ADMIN，按日去重 |
+| | `invoice-overdue` | `actualIssueDate` 满 `invoice.overdueRemindDays`（默认 30）且未收余额 >0.01 的 ISSUED 发票，提醒负责人+ADMIN+FINANCE，按日去重 |
+| | `contract-auto-publish` | 扫描并自动发布满足条件的 DRAFT 合同 |
+| | `contract-auto-complete` | 扫描并完结过期且开票/回款双足额 ACTIVE 合同 |
+| | `contract-stale-notify` | 过期未结清（未足额回款或待补票）提醒负责人+ADMIN，按日去重；不强关 |
+| | `contract-renewal-remind` | 到期未续签提醒负责人，受 `reminder.cooldownDays`（默认 14 天）与指纹变化控制 |
+| | `daily-linkage-check` | 生效满 `linkage.noInvoiceDays` 未开票、开票后满 `linkage.invoicePaymentGapDays` 且回款缺口 >20% 的联动提醒，受冷却控制 |
+| 消息生命周期 | `message-archive` | 已读满 `message.archiveAfterReadDays`（默认 90 天）移入 `MessageArchive`，单批最多 1000 条 |
+| | `message-recycle-purge` | 软删满 `message.purgeDeletedAfterDays`（默认 30 天）的 `Message` 物理清除，单批最多 1000 条 |
+| 证书与快照 | `certificate-expiry-check` | 扫描临期与过期 1 年内员工证书按配置档位（默认 30/15/7 及过期档）发送；`CertificateExpiryNotice` 按 `(certificateId, threshold)` 防重复。除 run-all 外每天 09:00 有独立 cron 入口 |
+| | `aging-snapshot` | 幂等 upsert 近 30 天 `issue/due` 两种口径账龄日快照 |
+| | `risk-score-snapshot` | 生效合同风险日快照、升档 HIGH/CRITICAL 通知 |
+| AI 与审计维护 | `ai-maintenance` | 清 7 天前过期响应缓存，超期用量明细先日聚合后删；`minIntervalHours: 24` |
+| | `ai-task-worker` | 消费 `AiTask` 队列（单轮预算 120s、并发上限 4） |
+| | `audit-log-archive` | 超保留年限操作日志先归档到 MinIO 再删库；`minIntervalHours: 24`，timeout 10min；另有每月 1 号 04:00 cron `force:true` |
 
-- **任务注册表（`server/jobs/registry.ts`）**：15 个 `JobDefinition` 统一声明 `code`、`name`、`description`、`scheduleText`、`timeoutMs`（默认 15min，`audit-log-archive` 10min）、`inRunAll`、`manualEnabled`、可选 `minIntervalHours`（`ai-maintenance` 与 `audit-log-archive` 为 24h）与 `run(ctx)`。`run` 返回 `{ scanned?, created?, updated?, summary?, error? }`——业务层捕获部分失败时返回 `error` 字符串而不抛出，外层据此落 `PARTIAL`。
-- **执行包装器（`server/services/system/jobs.ts` `executeJob`）**：
-  1. 先 `reclaimTimedOutRuns(code)`：把该任务 `startedAt < now - timeoutMs` 仍为 `RUNNING` 的行更新为 `TIMEOUT`（写 `finishedAt` 与超时说明），释放部分唯一索引。
-  2. 若非 `force` 且声明了 `minIntervalHours`，按最近一次 `status IN ('SUCCESS','PARTIAL')` 的 `finishedAt` 计算 `nextRunAt`；未到时间直接返回 `{ skipped: true, nextRunAt, jobRun: null }`（**不写空 JobRun**）。
-  3. 插入 `RUNNING` 行；若撞部分唯一索引 `JobRun_one_running_per_job`（Prisma `P2002`），手动触发抛 409，cron 触发返回 `skipped: true` 并打 warn。
-  4. 调 `def.run({ now, actorId, jobRunId })`，外层 `Date.now()` 计真实 `durationMs`（剥离 handler 自带 `durationMs` 防重名）；异常落 `FAILED`，`res.error` 非空落 `PARTIAL`，否则 `SUCCESS`，同时写 `finishedAt`、计数、`summary` 与截断到 2000 字的 `errorMessage`。业务执行失败以记录形式返回给调用方，不抛未捕获异常。
-  5. `MANUAL` 触发额外 `audit` 写 `JOB_TRIGGER_MANUAL`；批量入口 `runAllJobsViaRegistry` 给同一批任务分配共享 `batchId`。
-- **双通道鉴权（`server/auth/job-auth.ts`）**：`assertCronOrPermission(req, permission?)` 在配置了 `CRON_SECRET` 时先精确比对 `Authorization: Bearer <secret>` 或 `x-cron-secret`（命中返回 `{ via: 'cron' }`）；否则 `requireSession()` 并 `requirePermission(user.roleCode, SYSTEM_OPS, UPDATE)`（可通过参数传其他 permission），返回 `{ via: 'session', user }`。路由据此把 cron 通道落 `triggerType='CRON'`、session 通道落 `'MANUAL'` 与操作人 id。密钥只从 env 读。
-- **健康探针（`server/services/system/health.ts`）**：`getSystemHealth` 需 `SYSTEM_OPS.READ`，并行跑应用、DB（`SELECT 1` + `pg_database_size`）、MinIO（`HeadBucket`）、磁盘（`statfs`）、备份与 cron 心跳探针（外部 IO 包 3s `withTimeout`）。`computeHealthAlerts(input)` 是纯函数（只依赖入参 `nowMs`，便于确定性单测），阈值规则见用户手册 §12.9（含探针失败 `DISK_PROBE_FAILED` warn 与 `BACKUP_PROBE_FAILED` critical）。备份探针读 `${BACKUP_DIR || '/opt/qt/backups'}/last-backup.json`，缺文件时回退扫描目录最新 `.dump`；`backup.sh` 用 `EXIT` trap 写 `.tmp` 成功后 `mv` 生成状态 JSON（`minioMirrored` 仅在 `mc cp` 实际成功后为 `true`），trap 最后 `exit "$_rc"` 保持备份脚本原始退出码。
-- **前端可观测（`SystemOverviewClient`）**：`SYSTEM_OPS.UPDATE` 控制手动执行按钮；`runJob` 用 `lockRef.current` 在 `fetch` 前同步上锁、`finally` 释放，在途期间禁用所有手动执行按钮（拦截同帧双击与批量/单行交叉并发）；`runs`、`history` 与抽屉请求各带序号 ref，仅最新序号更新 state/loading，`PARTIAL/FAILED` 错误提示统一加中文前缀「部分完成：/任务执行失败：」便于识别与测试。
+**任务执行语义**（`server/services/system/jobs.ts`）：
 
-### 15.3 字典注册表与软删恢复事务模型
+- 执行前先回收超时仍为 `RUNNING` 的旧记录为 `TIMEOUT`（默认 timeout 15 分钟，审计归档 10 分钟）。
+- `minIntervalHours` 在未到间隔时直接 `{ skipped: true }` 返回，**不写空 JobRun**（手动触发或 API `force:true` 可绕过节流）。
+- 同一 `code` 的并发单飞由 PostgreSQL 部分唯一索引 **`JobRun_one_running_per_job`（`WHERE status='RUNNING'`）**保证；手动撞运行中抛 409，cron 通道返回 skipped。
+- 结果状态：`SUCCESS` / `PARTIAL`（handler 返回 `error` 字段表示部分失败）/ `FAILED` / `TIMEOUT`；记录 `durationMs/scanned/created/updated/summary/errorMessage`。手动触发写 `JOB_TRIGGER_MANUAL` 审计。
+- **双通道鉴权**（`assertCronOrPermission`）：`Authorization: Bearer ${CRON_SECRET}` 或 `x-cron-secret` 精确匹配走 cron（`CRON`）；否则要求登录 session + `SYSTEM_OPS.UPDATE`（记 `MANUAL` 与操作人）。`POST /api/system/jobs/run` 供系统概览页按 session + `SYSTEM_OPS.UPDATE` 触发单个任务或批量。
 
-- **字典注册表与绑定**：`DICT_CATEGORY_SPECS` 的 5 个 `editable` 项各声明唯一 `binding`：`(customer, industry)`、`(customer, sourceChannel)`、`(contract, serviceType)`、`(employeeProfile, education)`、`(employeeProfile, contractType)`。`countUsagesByCode` 按对应字段 `groupBy` 计数，统一过滤业务行 `deletedAt: null`（员工档案额外过滤关联 `user.deletedAt: null`）；`getDictUsages` 复用同口径分页返回可直接跳转的链接。其余类目 `binding` 为空，`usageCount` 返回 `null`。
-- **写入护栏与 label 保护**：`createDict`/`updateDict`/`softDisableDict`/`reorder` 都先 `requireDictManage` 再经 `assertWritableCategory`（内部调 `isDictEditable`）校验目标类目可写，`batchSetDictStatus` 对所选行的 `category` 检查 `isDictEditable`，不接受 UI 传入 `readonly` 绕过。`softDisableDict` 对已是 `isActive=false` 的行直接 noop 返回，否则更新并写 `before/after` 快照（审计 `before` 与 `after` 字段键在同一动作内严格一致，消除“未变字段被误报变更”的假 diff）。`getDictLabelMap` 按 `category` 拉全表（含停用）构造 `{ [code]: label }`；`lib/shared/dict-options.ts` 的纯函数 `withInactiveCurrentOption` 与 `appendDisabledOptionToGroups` 在表单当前值不在启用 options 且 labelMap 有中文名时，注入 `label + "（已停用）"`、`disabled: true` 的保留选项（保留原 code 值不被误改）。
-- **软删统一执行器（`server/services/soft-delete.ts`）**：`softDelete(user, spec)` 跑 Serializable 事务，在事务内 `findInTx` 重查未删行 → `preDeleteCheck` → 以单个 `const deletedAt = new Date()` 调 `updateInTx` 更新主表 → `cascadeInTx(tx, deletedAt)` 用**同一个 `deletedAt`** 级联子表 → `audit` 写 `${ENTITY}_SOFT_DELETE`（`after` 合并 `deleted: true`、`reason: spec.reason ?? null` 与级联计数）。遇到 Prisma 写冲突 `P2034` 最多尝试 3 次。
-- **预检硬阻碍与级联边界**：
-  - 客户：`softDeleteCustomer` 注入 `ownerEq(user)` 归属过滤，`ACTIVE` 未删合同数 >0 抛 `ENTITY_IMMUTABLE`；不级联删除历史合同。信用代码唯一性由 DB 部分唯一索引保证，service 查重同时只看 `deletedAt: null`。
-  - 合同：`getContractDeletePrecheck` 与 `softDeleteContract` 都先查 `CONTRACT.DELETE` 再显式检查 `user.roleCode === "ADMIN"`。`computeContractDeleteStats` 只统计 `deletedAt: null` 子项：非 `DRAFT` 发票与所有非 `PLANNED` 回款进入 `blocking`（任何勾选都不能越过）；未删 `attachments` 需 `includeAttachments=true`、未删草稿发票/计划回款需 `includeDrafts=true`，否则在 `preDeleteCheck` 抛 409（`details.reason = 'CASCADE_REQUIRED'` 及计数）。事务级联只对未软删子行 `updateMany` 写同一 `deletedAt`，并对本次软删附件 `deleteMany` 清理 `ContractOcrResult`。
-- **恢复状态机（`server/services/admin/trash.ts`）**：
-  - 实体白名单 `TRASH_ENTITY_TYPES = ['Customer', 'Contract', 'Attachment', 'Announcement']`；任何其他 `entityType`（含 `Invoice`/`Payment`）在列表参数校验或 `preflight`/`restore` 中直接拒绝。
-  - `preflightTrashRestore`（最多 100 项）只读检查存在性、`deletedAt` 是否非空、信用代码/合同号是否被未软删记录占用（合同号占用时 `suggestContractNo` 计算可用新编号）以及父客户是否仍在回收站；附件父合同在回收站只返回 `parent` 提示，不设置 `requiresParentRestore`。
-  - `restoreTrashItems`（`SYSTEM_DATA.UPDATE`）串行遍历 items，每项独立 `prisma.$transaction(..., { isolationLevel: 'Serializable', maxWait: 5000, timeout: 20000 })`，事务第一步对目标主表行 `SELECT id ... FOR UPDATE` 行锁。单条抛错被捕获收集进 `failed[]`，不回滚其它已提交项；成功项在同一事务写 `TRASH_RESTORE`。
-  - 恢复内部再次复核冲突（不能信任预检后状态）：客户 `overrides.unifiedSocialCreditCode` 键存在时支持改新码或空串→`null`，格式用 `isValidCreditCode` 校验；合同 `contractNo` 冲突可改 1～50 字新码，父客户仍删时必须 `restoreWithParent=true` 且父客户信用代码无冲突才一并清父客户 `deletedAt`；子项连带恢复的条件严格为 `contractId = id AND deletedAt = originalDeletedAt`（外加发票 `status='DRAFT'`、回款 `status='PLANNED'`），**不会恢复非同批删除的子行**。P2002 被统一映射为可读 409 冲突文案。
-- **消息归档 vs 消息回收的不同恢复语义**：
-  - `MessageArchive` 移回收件箱（`restoreArchivedToInbox`）：单事务内**插入新 `Message`（新 cuid、`readAt: null`）+ 删除 `MessageArchive` 源行**，让接收人重新收到未读提醒；归档源不留在原表。
-  - 软删 `Message` 恢复（`adminRestoreRecycled`）：只 `updateMany` 把 `deletedAt` 置 `null`（保留原 `readAt`），限 `deletedAt IS NOT NULL` 且单次 ids ≤200；物理清除 `adminPurgeRecycled` 需 `SYSTEM_DATA.DELETE` 且只删已软删消息。
+### 10.2 在线参数中心（23 项）
 
-### 15.4 安全审计与日志先归档后删流水线
+- 白名单真源 `lib/shared/system-config-schema.ts`：`system` 10 项、`operationLog` 1 项、`ai` 12 项，共 **23 项**；表存于 `SystemConfig(key, value JSONB)`，不在白名单的 key 写入直接 400。
+- **三级回退**：`DB 覆盖 > 该 spec 声明的 envKey > 代码默认值`；每层先用该 spec 的 Zod schema 校验，坏值告警后落下一级。“恢复默认”删除对应 DB 行，回到 env/默认。
+- **免重启与一致性**：进程内缓存 TTL **15 秒**；保存/重置在事务内先完成全部 key、逐项写权限、Zod 与跨字段规则（`ai.budgetMode=BLOCK` 时月预算必须 >0）校验，再 upsert/delete 并写 `SYSTEM_CONFIG_UPDATE` / `SYSTEM_CONFIG_RESET` 审计，任一失败整批回滚。提交后立即刷新本进程缓存，慢查询有序号护栏不会覆盖新值。单机单进程下保存即生效，无需重启 systemd。
+- 具体参数、所在页面、权限和 `envKey` 清单见 [../ops/dictionary-maintenance.md](../ops/dictionary-maintenance.md)。
 
-- **解锁的服务端副作用**：`unlockAccount` 需 `OPERATION_LOG.UPDATE`，先查目标用户存在，若 `clearIpLimit !== false`（页面固定传 `true`）则查其最近一条失败类 Auth 审计取 `ip`；随后 `clearUserFails(target.id)` 直接更新 DB `User`（`failedLoginCount: 0, lockedUntil: null, lastFailedLoginAt: null`），若有 `ip` 再调 `clearIpFails(ip)` 从当前 Node 进程内存 `ipBuckets` 删除该 IP 桶（当前生产为单机单进程 systemd，立即生效），最后写 `ACCOUNT_UNLOCK` 审计。它不改 `passwordHash` 与 `mustChangePassword`。
-- **归档流水线的不可逆点（`server/services/system/archive.ts`）**：
-  - 读取侧时间计算 `computeRetentionCutoff(now, years)` 按东八区业务日历回推 N 年（处理闰年 2 月 29 日收敛到目标月末）后构造当天 `00:00:00+08:00` 的 timestamptz 截止时间，查询 `at < cutoff`。
-  - 单批最多 `ARCHIVE_BATCH_LIMIT = 100_000` 行（按 `at asc, id asc` 稳定排序，跨批可续跑直到 `remainingCount=0`）。压缩字节先算 `sha256` 和 `objectKey = audit-archive/${yyyy}/${mm}/operation-log-${dateIso}-${nowMs}-${sha256前8位}.jsonl.gz`。
-  - **不可逆删除点严格在最后**：`PutObjectCommand` 成功 → `HeadObjectCommand` 成功且 `Number(head.ContentLength) === buf.length` → `prisma.archiveBatch.create` 成功，这三步**全部同步 await 且不设 catch 吞错**，任何一步失败直接向上抛，路由/执行器据此落任务失败/脚本非零退出，**数据库删除循环根本不会执行**。
-  - 只有建批成功拿到 `batch.id` 后才按 `ids` 切片（`DELETE_CHUNK_SIZE = 5000`）循环 `operationLog.deleteMany({ where: { id: { in: chunk } } })` 累计实际删除数，再查剩余超期数。删除后的 `AUDIT_LOG_ARCHIVE` 审计单独包在 `try/catch` 里（失败只 `console.error`，不回滚已上传对象和 `ArchiveBatch`，也不把已完成的安全删除伪报为归档失败）。
-  - 归档包下载 `openArchiveDownload`（`OPERATION_LOG.EXPORT`）根据批次表里的 `bucket`/`objectKey` 调 S3 `GetObjectCommand`，把 Node `Readable` 转成 Web `ReadableStream` 由路由以 `application/gzip` + `Content-Length` 直接流式返回，不在应用内存整包重读解析，也不把 MinIO 暴露给公网；返回前写 `ARCHIVE_DOWNLOAD` 审计（记录 `objectKey`、批次数与文件大小）。
-- **cron 包装脚本职责分离**：Shell 脚本不拼 SQL、不直连 `pg_dump`/`psql` 删表，只做鉴权、HTTP 调用和退出码翻译；业务规则（保留年限、批次大小、MinIO key 规则、`JobRun` 记录、审计）集中在 service，页面手动执行、cron 月度强制与 `run-all` 日节流三个入口复用同一段代码。
+### 10.3 回收与归档（`/admin/trash`）
 
-### 15.5 更新日志与权限模型的当前边界
+页面有三个 Tab（URL `?tab=`）：`business` 业务回收站、`archive` 消息归档、`msg-recycle` 消息回收（标签依次为“业务回收站”“消息归档”“消息回收”）。全部要求对应 `SYSTEM_DATA` 权限（默认 ADMIN）。
 
-- 更新日志保留“只读 API + `publish.ts` 唯一写库”边界：`listReleases` 排序纯按 `publishedAt desc`（`important` 只控制视觉标签、未读首条优先级和 `importantOnly` 过滤，不打乱时间线）；关键词 `keyword` 增加对 `version` 的 `contains insensitive` 匹配。
-- `markReleaseRead` 用 `(userId, releaseId)` 复合唯一键 `upsert`（`update: {}` 保留首次 `readAt`）；`markAllReleasesRead` 先在事务外/批量查出全量未删发布与当前用户已读集合求差集，差集非空才 `createMany({ skipDuplicates: true })`，不重写既有 `readAt`。前端展开单条时以会话内 `Set` 做并发去重（接口失败移除 id 允许重试），成功后 `mutate` `/api/app-releases/latest` 同步头像角标与未读弹窗。
-- `getReleaseReadStats` 要求 `APP_RELEASE.UPDATE`；应读用户分母固定为 `status='ACTIVE', deletedAt=null, isSystem=false`（离职停用、软删与 `system` 占位账号不计入阅读率），返回 `readRate` 四舍五入到 0.1% 以及已读（含 `readAt`）/未读（含角色名）两份名单，纯只读不修改任何阅读记录。
+- **业务回收站**：只覆盖 **Customer / Contract / Attachment / Announcement** 四类；发票、回款、员工用户不在恢复白名单。
+- **预检恢复**：`POST /api/admin/trash/preflight`（最多 100 项）只读检查软删状态、信用代码/合同号是否与未删行冲突（合同号给建议新号）、父客户是否仍在回收站。信用代码冲突可填新码或清空为 null（需过格式校验），合同号冲突填 1～50 字新号。
+- **执行恢复**：`POST /api/admin/trash/restore` 需 `SYSTEM_DATA.UPDATE`，每条记录独立 `Serializable` 事务（`FOR UPDATE` 行锁），单条失败收集进 `failed[]` 不回滚其他成功项；事务内二次复核冲突并写 `TRASH_RESTORE` 审计。
+  - 合同父客户仍软删时须勾选 `restoreWithParent=true` 且父客户信用代码无冲突，一并恢复父客户。
+  - 只连带恢复 `deletedAt = 该合同本次 originalDeletedAt` 的子附件、DRAFT 发票和 PLANNED 回款，**不会误复活此前单独删除的子行**。附件父合同仍删时只提示父关系，不强制连带恢复父合同。
+- **消息归档恢复（admin）**：从 `MessageArchive` 恢复会在同一事务插入一条**新 cuid、`readAt=null` 的 `Message`** 并删除归档源行，使接收人重新收到未读消息。
+- **消息回收恢复/清除（admin）**：恢复只把原 `Message.deletedAt` 清为 `null`（保留原 `readAt` 和原 id），单次 ids ≤200；物理清除需 `SYSTEM_DATA.DELETE` 且只删已软删行。用户侧同名兼容接口则限定 `receiverUserId=self`，页面不暴露这些按钮。
 
----
+### 10.4 操作审计、安全审计与留存归档
 
-> **下一步**：请您审阅本文档。重点确认：
-> 1. **是否接受 pro-components 3.x beta 的不稳定风险**？若否，将方案降级为 antd 5.29.3 + pro 2.8.10（稳定组），其它版本保持。
-> 2. §3 权限矩阵 + RLS 行级兜底是否合用？
-> 3. §4 实体模型与字段（合同/开票/回款三块金额口径）是否完整？
-> 4. §5 状态机的合法迁移是否覆盖实际操作？（注意：§5.5 客户状态机已下线，详见 §0.5）
-> 5. §6 校验规则是否需要增减？（R-02/R-03/R-13 已下线，详见 §0.5.3）
-> 6. §13 默认假设里有没有需要调整的（编号规则、税率、阈值、SSO、部署方式）？
->
-> 审阅通过后回复「按文档进入实现」即可进入 P0 脚手架阶段。
+- **审计写入**：`audit(tx, ...)` 在业务事务内写 `OperationLog`，`AsyncLocalStorage` 提供 IP/UA/requestId/method/path。敏感键（密码、bankAccount、bankRefNo、taxNo、信用代码、idCard、手机号、email 等）统一替换 `***REDACTED***`；`AUDIT_FULL_PAYLOAD=false` 时 before/after 只保留字段结构名（值记 `<redacted>`）。`login-audit.ts` 把登录失败、锁定、IP 限速和密码重置失败记为 `status='FAILURE'`。
+- **三个审计 Tab**（`/admin/operation-logs?tab=`）：
+  - `logs` 操作日志：按预设（全部/失败/认证/删除/角色/字典）、actor、entity、action、状态、时间筛选，查看详情、导出 Excel（需 `OPERATION_LOG.EXPORT`）。
+  - `security` 安全审计：登录/锁定/重置等安全汇总与最近记录（`OPERATION_LOG.READ`）；解锁账号需 `OPERATION_LOG.UPDATE`，清 `User` 失败计数/锁定并在当前单实例进程内清该用户最近失败 IP 桶，写 `ACCOUNT_UNLOCK`，不改密码或 `mustChangePassword`。
+  - `retention` 留存治理：查看保留年限、截止时间、可归档条数、累计归档批次数与批次列表（`OPERATION_LOG.READ`）；下载归档 gzip 需 `OPERATION_LOG.EXPORT`；手动立即执行归档需 `OPERATION_LOG.UPDATE`。
+- **先归档后删除的不可逆顺序**（`server/services/system/archive.ts`）：
 
+  1. 保留年限取在线参数 `operationLog.retentionYears`（默认 5，允许 3～10 年；shell 脚本尾参只是兼容提示、会被忽略），按东八区日历回推 N 年零点 cutoff（闰年 2/29 收敛月末）。
+  2. 取最早超期记录最多 **100,000** 条（`at asc, id asc`）生成 JSONL，gzip 压缩并计算 sha256。
+  3. `PutObject` 到业务桶 `audit-archive/yyyy/mm/*.jsonl.gz` → `HeadObject` 校验字节数一致 → 创建 `ArchiveBatch` 行。**任一步失败立即中止，绝不删 DB 日志。**
+  4. 建批成功后按 **5,000** 条一批按确切 `id` 集合 `deleteMany`；跨批剩余可下次续跑。最后写 `AUDIT_LOG_ARCHIVE` 审计（若这一步自身失败只记错误日志，不回滚已经上传的对象和已删记录）。
+  5. 下载归档包从 MinIO 流式返回 `application/gzip`，并写 `ARCHIVE_DOWNLOAD` 审计；MinIO 不直接暴露公网。
+
+### 10.5 系统概览与健康探针
+
+- `/admin/system`（`SYSTEM_OPS.READ`）展示应用版本/uptime/内存、PostgreSQL 延迟与库大小、MinIO `HeadBucket`、磁盘剩余、最近备份与 cron 心跳，并提供任务列表、`JobRun` 运行记录和手动执行任务（`SYSTEM_OPS.UPDATE`）。
+- `GET /api/system/health` 要求登录并校验 `SYSTEM_OPS.READ`（见 `server/services/system/health.ts`），**不是匿名健康探针**。外部负载检查当前用 `/login` 返回 200/307 或 TCP 3000；仓库 `ops/nginx/qt-biz.conf` 里 `/healthz` 代理到 `/api/healthz` 的旧写法指向不存在的路由，使用前需按 [../ops/operations-runbook.md](../ops/operations-runbook.md) 处理。
+- 健康告警阈值：DB 或已配置 MinIO 不通为 critical；磁盘可用比例 `<5%` critical、`<10%` warn，磁盘探测失败 warn；`BACKUP_DIR`（默认 `/opt/qt/backups`）状态读取失败 critical、最近备份失败或超过 **26 小时**无成功备份 critical；无 cron 记录 warn、最近任务开始距今超过 **75 分钟** critical。
+- 备份脚本 `scripts/prod/backup.sh` 每次退出时通过 `trap` 原子写 `<BACKUP_DIR>/last-backup.json`（`.tmp` 后 rename），只有实际成功上传到 MinIO 才把 `minioMirrored` 写为 `true`。
+
+## 11. 接口与路由速查（真实存在）
+
+下表是分组索引而非穷举 schema；精确参数以对应 `app/api/**/route.ts` 和 `lib/validators/` 为准。表中 `:id` 是简写，实际目录是 `[id]`。
+
+| 领域 | 主要端点（方法 + 路径） |
+|---|---|
+| 认证 | NextAuth `/api/auth/session`、`/api/auth/signin`、`/api/auth/signout`、`/api/auth/callback/credentials`；`GET /api/auth/me`；`POST /api/auth/password-change`；`POST /api/auth/password-reset/request`、`/api/auth/password-reset/confirm` |
+| 工作台与搜索 | `GET /api/dashboard/summary`、`GET /api/dashboard/drilldown`、`GET /api/search?q=` |
+| 客户 | `GET/POST /api/customers`，`GET/PATCH/DELETE /api/customers/[id]`；`GET /api/customers/[id]/overview`、`contracts`、`delete-precheck`、`pdf`；`GET /api/customers/export`；`follow-ups` 返回 410 |
+| 合同与工作台 | `GET/POST /api/contracts`，`GET/PATCH/DELETE /api/contracts/[id]`；`GET /api/contracts/[id]/overview`、`operation-logs`、`publish-eligibility`、`pdf`、`risk`、`risk/enhanced`、`ai-analysis`；`POST /api/contracts/[id]/publish`、`close`、`reopen`、`ai-review`；`POST /api/contracts/ai-prefill`；`GET /api/contracts/export`、`my-stats`、`my-risk`、`my-todos`（后三个完整前缀为 `/api/contracts/...`） |
+| 发票 | `GET/POST /api/invoices`，`GET/PATCH /api/invoices/[id]`；`POST /api/invoices/[id]/[action]`（`submit/issue/reject/void/red-flush/withdraw/resubmit`）；`GET /api/invoices/[id]/pdf`、`GET /api/invoices/export` |
+| 回款 | `GET/POST /api/payments`，`GET /api/payments/[id]`（无 PATCH 编辑路由，错误走 `return` 重录或退款）；`POST /api/payments/[id]/[action]`（`confirm/reconcile/refund/cancel/return`）；`GET /api/payments/[id]/pdf`、`GET /api/payments/export` |
+| 对账 | `POST /api/reconciliation/import`、`GET /api/reconciliation/summary`、`GET /api/reconciliation/transactions`、`GET /api/reconciliation/transactions/[id]`、`POST /api/reconciliation/transactions/[id]/match`、`POST /api/reconciliation/transactions/batch-match`、`GET /api/reconciliation/discrepancies`、`POST /api/reconciliation/discrepancies/[id]/resolve` |
+| 统计 | `/api/statistics/` 下：`overview`、`drilldown`、`invoice-aging`、`aging/by-customer`、`aging/by-owner`、`aging/trend`、`aging/uninvoiced-contracts`、`performance`、`performance/pdf`、`employee-performance`、`employee-performance/by-signer`、`employee-performance/detail`、`annual-summary`、`annual-summary/export`、`annual-summary/pdf`、`top-customers`、`by-region`、`export`、`ai-report`、`invoice-data-quality`（除标注外均为 GET） |
+| 消息/公告 | `GET /api/messages`、`PATCH/DELETE /api/messages/[id]`、`POST /api/messages/mark-all-read`、`batch`、`read/clear`（后两个完整前缀 `/api/messages/`）；`GET /api/messages/unread-count`、`unread-summary`、`stream`；兼容接口 `/api/messages/preferences`、`archive`、`archive/[id]/restore`、`recycle`、`[id]/restore`、`[id]/purge`；`GET/POST /api/announcements`、`GET/PATCH/DELETE /api/announcements/[id]`、`POST /api/announcements/[id]/read`、`GET /api/announcements/[id]/reads`、`GET /api/announcements/pinned` |
+| 发布日志 | `GET /api/app-releases`、`latest`、`[id]`；`POST /api/app-releases/[id]/read`、`/api/app-releases/read-all`；`GET /api/app-releases/[id]/read-stats`（发布内容只读） |
+| 文件 | `POST /api/files/presign-upload`、`PUT /api/files/upload/[id]`、`POST /api/files/[id]/presign-download`、`GET /api/files/raw/[id]`、`DELETE /api/files/[id]` |
+| 用户/角色/部门/档案 | `GET/POST /api/users`，`GET/PATCH/DELETE /api/users/[id]`、`POST /api/users/[id]/reset-password`、`toggle-status`（POST 完整前缀 `/api/users/[id]/`）；`POST /api/admin/users/[id]/kick-sessions`；`GET /api/users/[id]/profile`、`GET/PATCH /api/users/[id]/with-profile`；`GET/POST /api/roles`、`GET/PATCH/DELETE /api/roles/[id]`（POST 被 service 拒）；`GET/POST /api/departments`、`GET/PATCH/DELETE /api/departments/[id]`、`POST /api/departments/[id]/move`；`GET /api/certificates/expiring` |
+| 字典与参数 | `GET/POST /api/dictionaries` 及 `/api/dictionaries/` 下 `batch-status`、`reorder`、`export`、`import-template`、`import/preview`、`import/commit`、`[id]/usages`，以及 `GET/PATCH/DELETE /api/dictionaries/[id]`；`GET/PUT /api/system/config`、`POST /api/system/config/reset`；`GET /api/divisions` |
+| 系统/任务 | `GET /api/system/health`、`jobs`、`job-runs`（完整前缀 `/api/system/`），`POST /api/system/jobs/run`；`POST /api/jobs/run-all`、`/api/jobs/[job]`、`/api/jobs/certificates/expire-check`；墓碑 `POST /api/jobs/weekly-report` |
+| 审计 | `/api/operation-logs` 及 `[id]`、`meta`、`security-summary`、`retention-overview`、`archive-batches`（GET），`POST /api/operation-logs/security-unlock`、`archive-run`，`GET /api/operation-logs/export`、`archive-batches/[id]/download` |
+| 回收/消息归档 | `GET /api/admin/trash`、`POST /api/admin/trash`（兼容恢复）、`POST /api/admin/trash/preflight`、`restore`、`run-maintenance`，`GET /api/admin/trash/retention-rules`；`/api/admin/messages-archive` 及 `users`、`[id]/restore`、`batch` |
+| AI 治理 | `GET /api/admin/ai-usage`、`export`、`budget`；`GET /api/admin/ai-tasks`、`POST /api/admin/ai-tasks/wake`、`POST /api/admin/ai-tasks/[id]/retry`；`GET /api/ai/capabilities`、`GET /api/ai/tasks/[id]`、`POST /api/ai/usage/[id]/feedback` |
+
+### 兼容重定向与墓碑
+
+- `app/page.tsx`：未登录 → `/login`，已登录 → `/dashboard`。
+- `/announcements` → `/messages?tab=announcements`（307）；`/statistics` → `/statistics/overview`（307）；`/admin/messages` → `/admin/trash?tab=archive`（307）；`/admin` 按用户权限选择系统子页或 `/dashboard`。
+- `GET/POST /api/customers/[id]/follow-ups` → **410**；`POST /api/jobs/weekly-report` → **410**；`POST /api/jobs/weekly-business-report` → **410**。墓碑返回 410 是为了让旧脚本/缓存客户端明确失败，不要当临时故障无限重试。
+
+## 12. 测试、CI 与生产运行架构
+
+- **测试分层**：`tests/unit/` 纯函数/迁移合同/服务单测，`tests/api/` service 与路由集成，`tests/jobs/`、`tests/lib/` 补充领域覆盖，`tests/e2e/` Playwright 真实浏览器。Vitest 配置 `include: ["tests/**/*.test.ts"]`、`fileParallelism: false`。
+- **数据库测试安全**：全量 Vitest 必须在隔离库（约定 `/qt_biz_ci_test`）执行；CI 使用一次性 PG 16 service 容器。准备命令见 [../../README.md](../../README.md)，规则见 [../../AGENTS.md](../../AGENTS.md)。
+- **CI 两路**（`.github/workflows/ci.yml`）：
+  - `test`：PG 16 service（`qitai/qitai_pass`）→ `pnpm install --frozen-lockfile` → 创建 `qt_app` 角色 → `prisma generate` → `bash scripts/shared/migrate-deploy.sh` → `pnpm seed && pnpm seed:dev-users` → lint、typecheck、Vitest。
+  - `build`：pnpm 安装 + prisma generate + `SKIP_ENV_VALIDATION=1 pnpm run build`，抓 RSC/构建期错误。
+- **生产拓扑**：阿里云 Linux `/opt/qt`，`qt-app.service` 以 `User=root` 在 `127.0.0.1:3000` 运行 Next start；Docker Compose 只跑 `postgres:16-alpine`（容器 `qt-postgres`，目录 `/opt/qt/docker-data/postgres`）和 MinIO（`qt-minio`，目录 `/opt/qt/docker-data/minio`，附件桶与 `qt-backups` 桶私有）。宿主机 Nginx 反代到 3000（SSE `/api/messages/stream` 关 buffering、超时 1h；文件上传 location 25m）。
+- **定时调度**：`/etc/cron.d/qt-jobs`（每次任务命令内 `set -a && . /opt/qt/.env && set +a`）每小时整点 POST `run-all`，每小时第 5 分钟跑 `cron-healthcheck.sh`，03:00 跑数据库备份并镜像 `qt-backups`，每月 1 日 04:00 跑审计归档清理，每天 09:00 跑证书到期检查。完整流程见 [../ops/deploy-current.md](../ops/deploy-current.md) 与 [../ops/operations-runbook.md](../ops/operations-runbook.md)。
+- **扩展边界**：当前缓存（用户/权限/在线参数/IP 限速）、SSE hub、AI worker 触发和单机 cron 按单实例运行设计。若未来横向扩多实例，必须外置限速/缓存、改造 SSE 跨实例广播（当前进程内 hub 不跨进程）、使用共享队列协调 worker，并把 cron 单飞与 leader 选举放到共享基础设施上；不能只加机器实例数量。

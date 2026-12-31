@@ -1,5 +1,7 @@
 # Phase 5 移动端适配 + PWA — 实现计划
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > 日期：2026-08-19
 > Spec：`docs/superpowers/specs/2026-08-18-contract-deepening-roadmap-design.md` §8
 > 前置：工作台/详情页均已单栏响应式；E2E 已有三 project 双端断点

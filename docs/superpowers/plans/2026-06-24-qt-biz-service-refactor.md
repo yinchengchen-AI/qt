@@ -1,5 +1,7 @@
 # qt-biz 五模块 service 层主题重构 Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > ⚠️ **历史注脚 (2026-06-29, v0.5.0)**：本计划为 v0.3.0 历史产物,已完整执行并合入。文中提及的 `lib/customer-status-transitions.ts` / `changeCustomerStatus` / `tests/unit/server/customer-status.test.ts` 等模块已在 v0.5.0 客户状态机下线时整体移除 (`docs/superpowers/specs/2026-06-29-customer-status-deprecation.md`), 仅作历史参考, 不再适用。本计划其它 lib (`status-machine` / `money` / `money-tolerance` / `attachment-snapshot` / `soft-delete` / `known-keys`) 仍为现行架构。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -86,7 +88,6 @@ spec 已拆 6 PR,每个 PR 自身可测试、可独立 revert。**单一 plan �
 | 6 | PR6 | 白名单自动推导 | 0.25d | 2 |
 
 并行:Task 1 / 2 / 4 / 6 可同时在 4 个 worktree 推进;Task 3 等前 3 个合入;Task 5 等前 3 个 lib 合入。
-
 
 ## Task 1: PR1 — 状态机收敛 + 角色常量
 
@@ -246,7 +247,6 @@ npx tsc --noEmit
 ```
 
 期望:0 错。
-
 
 ### Step 1.2: 重写 contract.ts 的 3 个 tryAuto* 函数
 
@@ -473,7 +473,6 @@ npx tsc --noEmit
 ```
 
 期望:0 错。`contract.ts` 中 3 个 tryAuto* 函数合计从 ~190 行降到 ~100 行。
-
 
 ### Step 1.3: 重写 customer.ts changeCustomerStatus
 
@@ -852,7 +851,6 @@ reviewLog + audit + emit):
 API 契约零变化,142 旧单测 + 20 API 集成测试零回归。"
 git push
 ```
-
 
 ## Task 2: PR2 — 金额 + 附件 + 容差去重
 
@@ -1245,7 +1243,6 @@ API 契约零变化, 142 旧单测 + 20 API 集成测试零回归。"
 git push
 ```
 
-
 ## Task 3: PR3 — service 文件拆分 (contract / customer / invoice)
 
 **Files:**
@@ -1462,7 +1459,6 @@ invoice.ts 455 → invoice/ 2 子文件 + barrel (crud ~350, action ~100)
 20 API 集成测试零回归。payment.ts / user.ts 暂时保持单文件。"
 git push
 ```
-
 
 ## Task 4: PR4 — 软删统一
 
@@ -1722,7 +1718,6 @@ git commit -m "refactor(soft-delete): 软删统一入口 (#8)
 API 契约零变化, 142 旧单测 + 20 API 集成测试零回归。"
 git push
 ```
-
 
 ## Task 5: PR5 — 状态机 / 软删 / 金额 单测
 
@@ -2419,7 +2414,6 @@ git commit -m "test(status-machine, soft-delete, money): 抽象单测 (#13)
 git push
 ```
 
-
 ## Task 6: PR6 — KNOWN_KEYS 自动推导
 
 **Files:**
@@ -2700,7 +2694,6 @@ API 契约零变化, 142 + 36 旧单测 + 20 API 集成测试零回归。"
 git push
 ```
 
-
 ---
 
 ## Self-Review
@@ -2779,7 +2772,6 @@ git push
 - ✓ 每 PR 收尾必跑 tsc + vitest + build + lint + 20 API 集成测试
 
 **Plan 完整,可执行。**
-
 
 ---
 

@@ -1,5 +1,7 @@
 # 项目文档整理与无用文件清理实施计划
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 按设计文档 `docs/superpowers/specs/2026-07-13-docs-cleanup-design.md` 整理 `docs/` 目录、清理临时/备份/损坏文件、统一命名规范，并建立文档索引。

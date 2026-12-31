@@ -1,173 +1,117 @@
-# 中文乱码排障 Runbook
+# 中文乱码与编码排障 Runbook
 
-> 适用:`qt-biz` 全栈 (Next.js 16 + Node 20 + Windows / macOS / Linux 终端)。
+> 适用：qt-biz（Next.js 16 / Node / Prisma / PostgreSQL / Excel 导出）在 Windows PowerShell、Git-Bash、VS Code、macOS、Linux 下的中文显示问题。核对日期：2026-12-31。
 
-## TL;DR
+## 1. 先判断乱码发生在哪一层
 
-源码已经全部是合法 UTF-8 (本仓库 565 个 .ts/.tsx/.js/.json/.md 已通过字节级校验)。
-如果看到"乱码",**几乎一定是终端 / 编辑器那一层把 UTF-8 字节按错编码解码**,不是应用 bug。
-先按下面三步走,90% 的情况立刻解决。
+源码与应用默认编码都是 UTF-8。看到中文乱码时先对照下表定位层级，**不要在没确认前用 GBK 重新保存源码文件**：
 
----
-
-## 1. 现象 vs. 真因
-
-| 你看到的 | 实际原因 | 修哪里 |
+| 你看到的现象 | 最可能的原因 | 去哪个章节 |
 |---|---|---|
-| PowerShell 里 `git log` / `Get-Content xxx.ts` / `npm run dev` 输出 `璁＄畻...` 这种方块 | Windows console codepage 是 936 (GB2312),把 UTF-8 字节按 GB2312 解码 | 终端 codepage (本文档 §2) |
-| VS Code 集成终端里中文乱码 | VS Code 默认跟随系统 codepage,需显式设 `terminal.integrated.env.windows` | VS Code 设置 (本文档 §3) |
-| Git-Bash (mintty) 里中文乱码 | mintty 默认不是 UTF-8,需在 options 里把 locale 改成 zh_CN.UTF-8 或 en_US.UTF-8 | mintty 设置 (本文档 §4) |
-| macOS / Linux 终端中文乱码 | 终端 app (iTerm2 / Terminal.app) 的字符编码不是 UTF-8 | 终端 app 设置 (本文档 §5) |
-| **浏览器页面里**某段中文显示 `???` / `锟斤拷` / `ä¸­æ–‡` | 真应用 bug,几乎都是某个 HTTP 头 / 数据库字段 / 文件名 metadata 没走 UTF-8 | 先按 §6 自查,复现后联系开发 |
-| 导出 .xlsx / .csv 用 Excel 打开是乱码,但浏览器里正常 | Excel 默认按系统 ANSI 解读 CSV,没识别 UTF-8 | 导出层加 UTF-8 BOM,或提醒用户用"数据 → 自文本" |
+| 终端里 `git log` / `Get-Content` / `pnpm dev` 输出 `璁＄畻`、`绯荤粺` 这类字 | 文件/程序输出的是 UTF-8 字节，被 Windows 终端 codepage `936`（GBK）按 GBK 解码 | §2 Windows |
+| Git-Bash 或 VS Code 集成终端中文变方块/`???` | mintty/集成终端 locale 不是 UTF-8，或字体缺中文字形 | §3 Git-Bash 与 VS Code |
+| macOS / Linux shell 中文异常 | `LANG`/`LC_ALL` 是 `C`/`POSIX` 或非 UTF-8 locale，或终端 App 字符集不是 UTF-8 | §4 macOS / Linux |
+| **只有浏览器页面里**某段文字显示 `???`、`锟斤拷`、`ä¸­æ–‡` | 可能是接口响应头、数据库连接/字段编码或字符串二次编码问题（`???` 往往已在写入数据库前丢失信息） | §6 浏览器与数据库 |
+| 导出的 `.xlsx` 正常，**另存/手工生成的 CSV** 用 Excel 双击打开中文乱码 | CSV 没 UTF-8 BOM，被桌面 Excel 按系统 ANSI 解码（项目内置 CSV 导出已带 BOM） | §5 Excel 与导出 |
 
----
+## 2. Windows PowerShell（最常见）
 
-## 2. PowerShell 一键修复 (推荐)
+最快一次性修复当前会话并写入用户 `$PROFILE`：
 
-打开 PowerShell,执行:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\dev\enable-utf8.ps1
+# 若当前就是 PowerShell，也可先对当前进程放行再跑脚本：
+# Set-ExecutionPolicy -Scope Process Bypass; .\scripts\dev\enable-utf8.ps1
+```
+
+`scripts/dev/enable-utf8.ps1` 做的事（源码已核对）：
+
+1. 当前会话执行 `chcp 65001`、设置 `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`、`$OutputEncoding = UTF8`、`$PSDefaultParameterValues["Out-File:Encoding"] = "utf8"`。
+2. 在 `$PROFILE` 中查找纯 ASCII 标记 `# === qt-biz terminal UTF-8 ===`；不存在则追加开始/结束标记块（块内注释为中文、以 UTF-8 追加到 profile），存在则跳过——**可重复运行不会重复追加**。卸载时从 `$PROFILE` 删除这对标记之间的整段即可。
+
+如果只想手动改当前窗口、不改 profile：
 
 ```powershell
 chcp 65001
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$PSDefaultParameterValues[''Out-File:Encoding''] = ''utf8''
+$OutputEncoding = [System.Text.Encoding]::UTF8
+git log --oneline -3
 ```
 
-立刻验证:
+其他 Windows 注意点：
 
-```powershell
-git log --oneline -3          # 提交信息里的中文应正常
-Get-Content lib/shared/i18n.ts -TotalCount 3   # 文件里的中文注释应正常
-```
+- 在 PowerShell 5.1 中不要用 `Get-Content xxx -Encoding Default` 读 UTF-8 无 BOM 文件（Default 会按 GBK 解），也不要依赖未指定编码的 `Out-File` 默认 UTF-16LE 去重定向脚本输入给要求 UTF-8 的程序。
+- 如果运行 `git log` 看到提交信息变成 `\344\270...` 八进制转义，那不是乱码，是 Git 的 `core.quotepath` 默认转义非 ASCII 路径/内容；路径转义可设 `git config --global core.quotepath false`，提交说明乱码仍优先检查终端编码。
+- **`.env` 与 shell 脚本请保存为 UTF-8 无 BOM**：Windows 记事本等工具可能写入 UTF-8 BOM（`EF BB BF`）。Node `dotenv` 和 TypeScript 能处理 BOM，但 `scripts/prod/_lib.sh` 的 preflight 用 `grep -q "^DATABASE_URL=" .env` 做行首匹配——如果 BOM 恰好落在某个被检查的 KEY 行首，会误判缺 key。项目 `.env.example` 首行是注释所以即便有 BOM 也不挡后续 KEY，但自定义 `.env` 建议无 BOM 保存。
 
-**永久生效**:把下面三行加到 PowerShell profile:
+## 3. Git-Bash（mintty）与 VS Code 集成终端
 
-```
-# === qt-biz terminal UTF-8 ===    (ASCII marker, 幂等检测用)
-chcp 65001 | Out-Null
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$PSDefaultParameterValues[''Out-File:Encoding''] = ''utf8''
-```
+- **Git-Bash**：右键标题栏 → Options → Text，把 Locale 设为 `zh_CN` 或 `en_US`、Character set 设为 `UTF-8`，重开窗口。也可在 `~/.bashrc` 加 `export LANG=C.UTF-8` 和 `export LC_ALL=C.UTF-8`。确认所选 locale 在系统已生成（Git-Bash 自带 `C.UTF-8` 最稳）。
+- **`dev-up.sh` 的 locale 兜底边界**：`scripts/dev/dev-up.sh` 写的是 `export LANG="${LANG:-C.UTF-8}"`（`LC_ALL` 同理）——**只在变量未设置或为空时补默认值**。如果你的终端已显式设了 `LANG=zh_CN.GBK`，变量非空不会被脚本改成 UTF-8；先在当前 shell 执行 `export LANG=C.UTF-8 LC_ALL=C.UTF-8` 再跑 `npm run dev:setup`。
+- **VS Code 用户设置**（`settings.json`）建议：
 
-(标记块**必须用纯 ASCII**,否则 Windows PowerShell 5.1 解析器在
-`.Contains("...")` / `Write-Host "..."` 里遇到中文字符会报
-"The string is missing the terminator" 假错误。`scripts/dev/enable-utf8.ps1`
-的标记已经按这个约定写好。)
-
-或者直接跑项目里的一键脚本 (`enable-utf8.ps1` 标记块用 ASCII,重复跑幂等):
-
-```powershell
-.\scripts\dev\enable-utf8.ps1
-```
-
-(脚本是幂等的,重复跑不会重复写入 profile。)
-
----
-
-## 3. VS Code 集成终端
-
-在 `.vscode/settings.json` (用户级或工作区级) 加入:
-
-```jsonc
+```json
 {
+  "files.encoding": "utf8",
+  "files.autoGuessEncoding": false,
   "terminal.integrated.env.windows": {
     "LANG": "C.UTF-8",
-    "LC_ALL": "C.UTF-8",
-    "PYTHONIOENCODING": "utf-8"
-  },
-  "terminal.integrated.defaultProfile.windows": "PowerShell",
-  "files.encoding": "utf8",
-  "files.autoGuessEncoding": false
+    "LC_ALL": "C.UTF-8"
+  }
 }
 ```
 
-`files.autoGuessEncoding: false` 防止 VS Code 误判已有 UTF-8 文件为 GBK 重新保存。
-本仓库已经全部是合法 UTF-8,**绝对不要让 VS Code 触发"以 GBK 重新载入"**。
+`files.autoGuessEncoding: false` 防止 VS Code 把合法 UTF-8 文件误判为 GBK 后按错误编码显示/保存。若改设置前文件已经乱码显示，先用右下角编码提示选择 **Reopen with Encoding → UTF-8** 确认内容恢复，再保存。
 
----
+## 4. macOS / Linux
 
-## 4. Git-Bash (mintty)
-
-右键标题栏 → Options → Text → Locale 改为 `zh_CN` 或 `en_US` (任一 UTF-8 版本);
-Character set 选 `UTF-8`。保存后重启 mintty。
-
-或者在 `~/.bashrc` 顶部加:
-
-```bash
-export LANG=C.UTF-8
-export LC_ALL=C.UTF-8
-```
-
-> 注:`scripts/dev/dev-up.sh` 已经在脚本内显式 `export LANG="${LANG:-C.UTF-8}"`,
-> 即使外部环境没设好,dev-up 启动的 `next dev` 进程也会拿到 UTF-8 locale。
-
----
-
-## 5. macOS / Linux
-
-终端 (Terminal.app / iTerm2 / GNOME Terminal) 的字符编码选 UTF-8。
-`~/.bashrc` / `~/.zshrc` 顶部加:
+- 终端 App（Terminal.app / iTerm2）字符编码选 UTF-8；shell 配置里设 UTF-8 locale：
 
 ```bash
 export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
+locale
 ```
 
-WSL (Ubuntu) 用户:在 `/etc/default/locale` 里设 `LANG=en_US.UTF-8`,然后 `sudo locale-gen`。
+- 如果服务器最小化安装没有 `en_US.UTF-8`，用 `locale -a` 查看可用 UTF-8 locale（常见 `C.UTF-8`），改用实际存在的值，不要设置一个不存在的 locale 导致 Perl/Git 每次打印 locale warning。
 
----
+## 5. Excel、CSV 与导出文件
 
-## 6. 如果乱码出现在**浏览器**里 (不是终端)
+- **项目 `.xlsx` 导出**：统一用 `exceljs` 生成真正的 OOXML 工作簿，中文没有 CSV 编码歧义；中文下载文件名由 `server/services/export/excel.ts` 的 `attachmentHeader()` 通过 RFC 5987 `filename*=UTF-8''<percent-encoded>`（外加 ASCII 兜底名）下发，Chrome/Edge/Safari 均可正确识别。
+- **项目内置 CSV 下载已经带 BOM**：
+  - 员工列表“导出”CSV（`app/(app)/admin/users/page.tsx`）显式在字符串前拼 `"\uFEFF"` 并以 `text/csv;charset=utf-8` 下载。
+  - 对账中心“下载完整明细 CSV”同样拼 `"\uFEFF"`（`app/(app)/payments/reconciliation/page.tsx`）。
+  - 银行流水导入解析器 `lib/reconciliation/statement-text.ts` 第一行会 `text.replace(/^\uFEFF/, "")` 去掉 BOM，因此**项目导出的带 BOM CSV 可以直接编辑后再导入，不会因 BOM 把表头变成 `﻿流水号`**。
+- **用户自己用 Excel 另存的 CSV**：Excel 不同版本“另存为 CSV UTF-8（逗号分隔）”才保证带 BOM/UTF-8；选成普通“CSV（逗号分隔）”可能按系统 ANSI 写中文。重新用“数据 → 自文本/CSV”导入并选 `65001: Unicode (UTF-8)`，或另存为 `xlsx` 后导入。
 
-按下面顺序排查,不要上来就改应用代码:
+## 6. 浏览器或数据库里乱码的排查顺序
 
-1. 打开浏览器 DevTools → Network → 选中对应 API → 看 Response Headers:
-   - `Content-Type` 必须带 `charset=utf-8` (HTML) 或 `application/json; charset=utf-8`
-   - 缺 charset 就在 `next.config.mjs` 的 `headers()` 函数里补
-2. 看 Response body → 浏览器看到的字节本身是不是 UTF-8:
-   - DevTools → Network → Response → 点 "view source",看是不是乱码
-   - 如果是,问题在 server 端 (Prisma / MinIO metadata / JSON.stringify)
-3. 浏览器 `<html>` 顶部有 `<meta charset="utf-8">` 吗?Next.js 16 默认就有,但 SSR 注入失败时要检查。
-4. 数据库里查:打开 `psql` → `\l` 看 `qt_biz` 的 `Encoding` 是不是 `UTF8`,`Collate` 是不是 `zh_CN.UTF-8`。
-   不是就 `ALTER DATABASE qt_biz SET LC_COLLATE = ''zh_CN.UTF-8'';` (需要在 initdb 时就传,事后改不动)。
+1. **看网络响应头**：DevTools → Network → 对应 API → Headers。Next `NextResponse.json()` 默认返回 `application/json; charset=utf-8`，HTML 带 charset；确认中间没有代理把响应体重编码或改成错误 `Content-Type`。
+2. **看原始字节还是 JSON 解析后错**：对比 `curl -s <接口>` 的字节（`curl ... | xxd | head`）与浏览器显示。`curl` 输出就错说明服务端/数据库源头已错；`curl` 正常只有浏览器错说明 HTML meta/前端字符串处理问题（`app/layout.tsx` 为 `<html lang="zh-CN">`，Next 默认带 UTF-8 meta）。
+3. **检查 PostgreSQL 库编码与连接**：`psql` 中执行 `\l` 看数据库 `Encoding` 是否为 `UTF8`（本地 compose `POSTGRES_DB=qt_biz` 默认 UTF8）；如果数据是 `???`，问号本身已经是 ASCII，说明写入前某处把无法表示的字符替换成了问号，必须重新录正确数据，改终端编码救不回来。不要尝试在运行中的库上直接 `ALTER DATABASE ... LC_COLLATE` 修编码（LC_COLLATE 也不能对已初始化的库这样改）。
+4. **MinIO 文件名与附件名**：`Attachment.originalName` 存在 PostgreSQL UTF-8 字段里，下载文件名由 `attachmentHeader` 编码；MinIO `objectKey` 用的是 ASCII 清洗后的 `slugFilename` + 扩展名（原始中文名不放进 objectKey），因此 MinIO 控制台看到 `file.pdf` 类 key 是**设计如此**，原中文文件名在 `originalName` 和下载响应头里。
 
-**本仓库已确认正确的点 (无需改动):**
+## 7. 自检脚本用法与已知边界
 
-- `server/services/export/excel.ts` `attachmentHeader()` 已经用 RFC 5987 的 `filename*=UTF-8''<percent-encoded>`
-  发送中文 .xlsx 文件名,Chrome / Edge / Firefox / Safari 都看 `filename*`。
-- `lib/client/upload-client.ts` 走 Next.js proxy → `/api/files/upload/[id]`,MinIO
-  PutObjectCommand 的 ContentType / Metadata 全程 UTF-8。
-- 所有 server action / route handler 走 `Response` / `NextResponse.json()`,Next 16
-  默认带 `Content-Type: application/json; charset=utf-8`。
-- Prisma 连接串没有 `?client_encoding=` 参数,走 PostgreSQL 默认 UTF8。
-
----
-
-## 7. 自检脚本
-
-本仓库提供 `scripts/dev/utf8-doctor.ps1` (Windows) 和
-`scripts/dev/utf8-doctor.sh` (macOS / Linux / Git-Bash),跑一遍能 10 秒内定位问题:
-
-```powershell
-# Windows / PowerShell
-.\scripts\dev\utf8-doctor.ps1
-```
+在**仓库根目录**执行（脚本以当前 `pwd` 为扫描根）：
 
 ```bash
 # macOS / Linux / Git-Bash
 bash scripts/dev/utf8-doctor.sh
 ```
 
-输出会告诉你:
+```powershell
+# Windows PowerShell
+.\scripts\dev\utf8-doctor.ps1
+```
 
-- 当前终端 codepage (期望 65001)
-- PowerShell `Console.OutputEncoding` (期望 UTF-8)
-- git 是否能正常输出中文提交信息
-- 仓库源码里有没有非 UTF-8 文件 (期望 0)
+`utf8-doctor.sh` 共检查 5 项：① `locale` 的 LANG 是否含 UTF-8；② 中文测试字符串输出；③ `ts/tsx/js/mjs/cjs/json/md` 源码严格 UTF-8 解码；④ `git log -3` 是否出现常见乱码特征字；⑤ `~/.bashrc` 是否配置了 UTF-8 LANG。**注意脚本末尾没有显式 `exit`，最后一条 `echo` 会让进程退出码为 0**：自动化判断要检查输出是否含 `FAIL` 或“上面标红的就是问题源”，不要只信 `$?`。其他实现细节：
 
----
+- 第 5 项只看 `~/.bashrc`：macOS 默认 zsh 读的是 `~/.zshrc`，所以即使 `.zshrc` 已正确配了 UTF-8，第 5 项仍可能黄色提示，结合自己的 shell 配置文件判断即可。
+- 它用 `command -v python` 检查 Python——如果机器只装了 `python3` 而没有 `python` 别名，源码 UTF-8 体检那项会显示**黄色跳过**（不会判红），不要以为跳过等于检查过。
+- 脚本里的“终端中文输出”测试实质是检查管道中的 UTF-8 字节与 grep 匹配，不能完全代替人眼看终端渲染；若字体缺中文字形显示方框，还需换终端字体（如 Sarasa Mono SC / Noto Sans Mono CJK SC / 系统自带中文字体）。
+- 想单独批量验证工作区文本文件严格 UTF-8，可直接跑：
 
-## 8. 修改记录
-
-- v0.9.6: 新增本文档 + `scripts/dev/enable-utf8.ps1` + `scripts/dev/utf8-doctor.ps1/.sh`;
-  `scripts/dev/dev-up.sh` 顶部追加 `export LANG/LC_ALL=C.UTF-8`。
+```bash
+node --input-type=module -e 'import fs from "node:fs"; import { execFileSync } from "node:child_process"; const files=execFileSync("git",["ls-files","*.ts","*.tsx","*.md","*.json"],{encoding:"utf8"}).trim().split("\n").filter(Boolean); let bad=0; for(const f of files){try{new TextDecoder("utf-8",{fatal:true}).decode(fs.readFileSync(f));}catch(e){bad++;console.log("BAD UTF-8",f);}} console.log("checked",files.length,"bad",bad); if(bad) process.exit(1);'
+```

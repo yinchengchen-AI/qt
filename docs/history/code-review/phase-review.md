@@ -1,11 +1,12 @@
 # 阶段验收报告
 
+> **历史档案**：本文记录特定时间点的评审、复盘、审计、测试或早期总结/提案，正文结论按当时背景保留（不为追平现状而改写）。现行规范与文档入口见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)。
+
 > P2 + P3 阶段验收报告合并归档
 
 ---
 
 ## P2 阶段验收
-
 
 #### 完成度
 
@@ -62,7 +63,6 @@
 - **i18n**：next-intl 4.13.0 已装但未启用；P3 接 en-US
 - **Vercel Cron / 外部 scheduler**：jobs API 已就绪
 - **压测报告**：200 并发列表查询 P95 < 500ms（设计目标）
-
 
 #### Round-2 修复(统计分析代码审查回归)
 
@@ -258,5 +258,4 @@ pg_restore -h localhost -U qitai -d qt_biz /var/backups/qt/qt_20260609_120000.du
 - Branch：`main`
 - Commit message：`feat: P3 完善 — 通知通道 / 公告 / RLS / 备份 / 压测`
 - Files changed：P3 新增 12 文件，修改 5 文件
-
 

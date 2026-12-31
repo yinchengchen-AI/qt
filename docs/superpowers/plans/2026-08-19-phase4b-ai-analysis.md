@@ -1,5 +1,7 @@
 # Phase 4b LLM 增强（DeepSeek）— 实现计划
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > 日期：2026-08-19
 > Spec：`docs/superpowers/specs/2026-08-18-contract-deepening-roadmap-design.md` §7.1 第二层
 > 决策：服务商 DeepSeek（用户拍板 2026-08-19），key 仅入本地 `.env`（gitignored），`lib/env.ts` 校验，不落库不前端可见

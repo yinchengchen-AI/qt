@@ -1,5 +1,7 @@
 # 系统菜单重构 Batch 1（权限与数据/任务/参数底座） Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 建立系统菜单重构的共享底座：4 个新权限 Resource 与权限矩阵丢权限修复、4 张新表迁移与权限/状态订正、SystemConfig 参数引擎、JobRun 执行器与任务注册表、cron/session 双通道任务鉴权与任务管理 API。

@@ -7,9 +7,9 @@ export const env = createEnv({
     NEXTAUTH_SECRET: z.string().min(32),
     NEXTAUTH_URL: z.string().url().optional(),
     APP_ENC_KEY_HEX: z.string().regex(/^[0-9a-fA-F]{64}$/).default("0".repeat(64)),
-    // 对外可访问的 base URL；用于站内信"查看详情"链接
-    // - 开发环境:可省略,默认回落到 NEXTAUTH_URL 或 http://localhost:3000
-    // - 生产环境:必须显式配置(启动时 fail-fast)
+    // 对外 base URL；历史用于 getPublicBaseUrl() 拼链接（该 helper 当前无调用方）
+    // - 开发环境:可省略,代码默认回落 NEXTAUTH_URL 或 http://localhost:3000
+    // - 生产环境:必须显式配置(启动期 assertProductionConfig 强制非空校验，不因 helper 无调用而免除)
     APP_PUBLIC_URL: z.string().url().optional(),
     // cron 调用的共享密钥；生产环境必须设置
     CRON_SECRET: z.string().min(16).optional(),
@@ -25,7 +25,7 @@ export const env = createEnv({
     MINIO_ACCESS_KEY: z.string().min(1).optional(),
     MINIO_SECRET_KEY: z.string().min(1).optional(),
     MINIO_BUCKET: z.string().min(1).optional(),
-    // 用于在通知/审计里拼出原始 URL;可省略(默认走 MINIO_ENDPOINT:PORT)
+    // 可选：当前仅用于 minio.ts 计算 PutBucketCors 允许的 Origin 白名单；附件下载走站内代理路径
     MINIO_PUBLIC_BASE_URL: z.string().url().optional(),
     // DeepSeek LLM (Phase 4b AI 风险分析); 留空 = 未配置, AI 端点降级 503
     // key 只在服务端使用 (spec §10), 不落库不前端可见

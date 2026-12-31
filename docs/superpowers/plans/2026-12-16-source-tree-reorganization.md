@@ -1,5 +1,7 @@
 # qt-biz 源码目录重构与过期文件清理 Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 在不改变页面 URL、API 和业务行为的前提下，按运行环境与业务领域重组源码、测试和文档，删除失效入口并妥善处理 4 个未跟踪项。迁移方面仅包含用户授权的 `CertificateExpiryNotice` 基线修复 migration，`schema.prisma` 与历史 migrations 保持不变。
@@ -782,7 +784,7 @@ git mv docs/DESIGN-messages-archive-recycle.md docs/superpowers/specs/2026-10-27
 git mv docs/encoding.md docs/reference/encoding.md
 ```
 
-将归档回收设计中的相对链接改为 `[2026-10-27-messages-v2-design.md](./2026-10-27-messages-v2-design.md)`。将 CHANGELOG 中指向 `docs/DESIGN-messages-v2.md` 的 Markdown 链接改为新路径；历史版本正文的事实叙述不重写。
+将归档回收设计中的相对链接改为 `[2026-10-27-messages-v2-design.md](../specs/2026-10-27-messages-v2-design.md)`。将 CHANGELOG 中指向 `docs/DESIGN-messages-v2.md` 的 Markdown 链接改为新路径；历史版本正文的事实叙述不重写。
 
 - [ ] **Step 2: 更新项目与脚本文档**
 

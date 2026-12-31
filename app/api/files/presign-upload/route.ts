@@ -1,6 +1,6 @@
 // POST /api/files/presign-upload
 // body: { filename, mimeType, size, contractId?, invoiceId?, isDeliverable? }
-// 鉴权 + 校验 + 创建 Attachment 记录 + 返回 PUT 预签名 URL
+// 鉴权 + 校验 + 创建 Attachment 记录 + 返回同源代理上传 URL（/api/files/upload/<id>，非 MinIO 直连 URL）
 import { ok, err } from "@/server/http/api";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { requireSession } from "@/server/auth/session";

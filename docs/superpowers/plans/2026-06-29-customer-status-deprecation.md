@@ -1,5 +1,7 @@
 # 客户状态机下线 (Customer Status Machine Deprecation) Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 完全下线 v0.4.0 上线的客户状态机体系 (5 态枚举 / 迁移表 / 4 条自动规则 / 撤销横幅 / 跨模块校验 R-02 R-13 R-13b~e), 让 `Customer` 表不再有 status 概念, 业务方后续定义新流程。

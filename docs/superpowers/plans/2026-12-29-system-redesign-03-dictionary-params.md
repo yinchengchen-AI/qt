@@ -1,5 +1,7 @@
 # 系统菜单重构 Batch 3（数据字典与业务参数） Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 重做数据字典功能（5 可维护/10 系统只读/2 历史归档三组分类、引用计数与停用保护、全量 label 解析、事务批量启停、Excel 导入导出、变更记录）与业务参数在线修改（参数 API、共享参数表单组件，并把全部 `scope=system` 参数接入真实代码消费点免重启生效）。

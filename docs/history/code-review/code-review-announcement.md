@@ -1,5 +1,7 @@
 # 代码审查报告 — 公告 / 消息 功能
 
+> **历史档案**：本文记录特定时间点的评审、复盘、审计、测试或早期总结/提案，正文结论按当时背景保留（不为追平现状而改写）。现行规范与文档入口见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)。
+
 > **注**：本审查于 2026-06-23 完成。v0.5.0(2026-06-29)起, 范围中的 `server/jobs/customer-status-suggest.ts` 随客户状态机整体下线而删除, 下文中相关条目仅作历史参考。`MessageType` enum 中 `CUSTOMER_STATUS_SUGGEST` / `CUSTOMER_STATUS_AUTO_APPLIED` / `CUSTOMER_STATUS_AUTO_REVERTED` 3 个值仍保留 (历史消息 fallback 渲染, 不再 emit)。
 >
 > 审查日期：2026-06-23

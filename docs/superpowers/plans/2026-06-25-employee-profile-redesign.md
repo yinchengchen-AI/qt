@@ -1,5 +1,7 @@
 # 员工档案功能彻底重做 Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > ⚠️ **历史注脚 (2026-06-29, v0.5.0)**：本计划为 v0.4.0 历史产物,已完整执行并合入。文中 §3.2 列举的 `MessageType` enum 含 `CUSTOMER_STATUS_SUGGEST`,v0.5.0 客户状态机下线后已停止 emit, 仅保留 enum 值以兼容历史消息渲染 (`docs/superpowers/specs/2026-06-29-customer-status-deprecation.md`)。其它 `CERTIFICATE_EXPIRING` / `CONTRACT_AUTO_*` 等仍为现行消息类型。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -695,7 +697,6 @@ git commit -m "feat(employee-profile): schema 迁移 - 5 张子表 + 字段调�
 - backup 脚本 scripts/prod/backup-pre-profile-migration.sh"
 ```
 
-
 ## Task 2: PR2 - 5 张子表 zod validator + service + CRUD API
 
 **Files:**
@@ -1065,7 +1066,6 @@ git commit -m "feat(employee-profile): 5 张子表 validator + service + CRUD AP
 - 单测覆盖 list 404 / DTO 格式 / create 审计"
 ```
 
-
 ## Task 3: PR3 - with-profile GET/PATCH 改造
 
 **Files:**
@@ -1368,7 +1368,6 @@ git commit -m "feat(employee-profile): with-profile GET/PATCH 改造 - 子表全
 - userWithProfileUpdateSchema 扩 educations/workExperiences/certificates/skills/emergencyContacts 数组
 - ERROR_CODES 新增 CONFLICT"
 ```
-
 
 ## Task 4: PR4 - 5 步向导组件 + edit-profile 编辑页
 
@@ -1794,7 +1793,6 @@ git commit -m "feat(employee-profile): 5 步向导组件 + edit-profile 编辑�
 - 敏感步骤仅 ADMIN 可见,非 ADMIN 整步 403
 - 旧 edit 页缩窄为账号信息编辑"
 ```
-
 
 ## Task 5: PR5 - 详情页 Anchor 改造
 

@@ -1,5 +1,7 @@
 # 数据字典前端页面 重设方案
 
+> **历史档案**：本文记录特定时间点的评审、复盘、审计、测试或早期总结/提案，正文结论按当时背景保留（不为追平现状而改写）。现行规范与文档入口见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)。
+
 > 状态: 草案 v0.1, 等业务拍板
 > 范围: 仅前端 (`app/(app)/admin/dictionaries/*` + `lib/dictionary-categories.ts` + 新建 `lib/dict-domain.ts`), 不动后端 / 模型 / 业务消费侧
 

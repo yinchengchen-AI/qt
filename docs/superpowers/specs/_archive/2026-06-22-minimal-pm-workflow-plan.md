@@ -1,5 +1,7 @@
 # 项目管理 + 工作流引擎最简化 (乙档) Implementation Plan
 
+> **历史快照**：本文是撰写当时的设计稿/探索记录，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../../README.md) 与 [项目 README](../../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 把 Project 5 阶段工作流引擎收敛到 2 阶段 (DO/DELIVER) + 5 项目态 + 5 任务态,删 13 个长尾字段 + ProjectProgressLog + 12 个 dead 端点;分两 PR 上线,中间可独立回滚。
@@ -18,7 +20,7 @@
 
 **Reference:**
 - 设计文档:[`docs/superpowers/specs/_archive/2026-06-22-minimal-pm-workflow-design.md`](2026-06-22-minimal-pm-workflow-design.md)
-- 字段删除回归测试模式:[`tests/milestones-removed.test.ts`](../../../../tests/milestones-removed.test.ts)
+- 字段删除回归测试模式:[`tests/milestones-removed.test.ts`](../../../../tests/unit/server/milestones-removed.test.ts)
 - 现有 5 dev 账号:`admin` / `sales` / `finance` / `ops` / `expert`,密码 `dev-only-fill`(来自 `DEV_QUICK_FILL_PASSWORD`)
 
 ---

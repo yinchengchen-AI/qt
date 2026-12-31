@@ -1,5 +1,7 @@
 # 客户状态机下线 (Customer Status Machine Deprecation)
 
+> **历史快照**：本文是撰写当时的设计稿/探索记录，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 **作者**: Codex
 **日期**: 2026-06-29
 **状态**: Design Draft (待 review)

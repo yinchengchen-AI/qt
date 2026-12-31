@@ -1,5 +1,7 @@
 # 系统菜单重构 Batch 4（回收与归档） Implementation Plan
 
+> **历史快照**：本文是撰写当时的执行计划，保留当时路径、方案与语境，**不代表当前系统规范或待办任务清单**。现行说明见 [文档地图](../../README.md) 与 [项目 README](../../../README.md)，实际行为以当前代码和迁移为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 重做回收站与消息生命周期：去掉发票/回款假入口、扩充至客户/合同/附件/公告 4 类真实软删数据；放宽"附件阻碍删合同"为可控级联软删；实现带冲突预检、编号改写、父级联动和同批子项恢复的安全事务恢复；客户信用代码软删释放与部分唯一约束；消息归档/回收权限收口 `SYSTEM_DATA` 并接入在线保留规则与手动维护。
