@@ -6,14 +6,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.30.4-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.30.5-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.30.4**(2026-12-31)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.30.5**(2026-12-31)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
-<!-- 最近更新于 2026-12-31 — 业务总览重构：区间流量与时点存量分离、应收三类互斥拆分、同源明细钻取与共享账龄未来基准日修复 -->
+<!-- 最近更新于 2026-12-31 — 统计分析总览重构：区间/时点/同群分层、多维 Top+其余对账一致、同源钻取与五表同源 Excel 导出 -->
 
 ---
 
@@ -169,7 +169,7 @@ if (sumAmt > newAmount + TOL.toNumber()) {
 ### 统计分析
 
 - **业务总览工作台** — 区间流量（新签/开票净额/回款 + 同期对比 + 趋势）与时点存量（未收发票三类互斥拆分、生效合同履约、风险行动）分离；支持自定义区间、KPI/账龄/风险同源明细钻取抽屉与「按新签/按回款」双 Top 榜
-- **总览** — 统计分析总览,统计客户数、合同额、开票额、回款额与月趋势
+- **统计分析总览** — 区间流量（新签/开票净额/回款 + 同期对比）与时点未收分离；新签合同同群转化漏斗、区域/客户多维贡献（Top + 其余行合计与总盘严格对账一致）、客户类型/规模画像与逾期四桶速览；子模块快捷导航、同源明细抽屉与 5-sheet 原生数字 Excel 导出
 - **年度总结** — 公司 / 个人年度同比、月度趋势、团队 / 客户 / 区域 / 服务类型、续签与期末逾期应收,提供三类明细对账导出和白名单 AI 解读
 - **账龄分析** — 按账龄区间统计待回款金额
 - **业绩排行** — 按员工统计业绩,支持 xlsx 导出
@@ -402,6 +402,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.30.5(2026-12-31)统计分析总览重构与五表同源导出
+
+重构「统计分析 → 总览」（`/statistics/overview`，即工作台「统计报表」按钮与 `/statistics` 的默认落点；年度总结、账龄分析、业绩排行、异常数据四个专项子页保持原有专项设计并由顶部快捷入口互联）：统一默认本月区间，修复旧版「无参数时 KPI 全期、趋势近 365 天、新增客户误显示为全部客户」的不一致与非法日期 500 问题；KPI 区分区间流量（含同期对比）与时点未收发票余额；新增新签合同同群转化漏斗（避免区间流量相除误导）、区域/客户双维 Top+其余精确对账排行（点击即开同源明细抽屉）、类型/规模客户画像与逾期四桶速览。`GET /api/statistics/overview` 与 `export?type=overview` 共用同一采集与聚合，导出升级为 5 个 sheet 且合计与页面严格一致（移除误导「未回款额」行、原生数字单元格、截断时以其余行保合计）。钻取支持客户/区域过滤并新增 `/api/statistics/drilldown`。**DB schema / migrations、auth、storage 无变化**。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### v0.30.4(2026-12-31)业务总览重构与应收/账龄口径治理
 

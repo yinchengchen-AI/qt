@@ -485,7 +485,7 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
   - 同源明细抽屉：卡片、行动项、四桶点击均打开同源钻取抽屉（`GET /api/dashboard/drilldown`），复用同一 where 构造与分类纯函数，服务端返回未分页 `totalCount` / `totalAmount` + 分页 `items`（行链接直达单据详情），保证抽屉合计等于卡片数字。
   - 权限与范围：`SALES`/`EXPERT` 为 `PERSONAL`（`ownerEq` / `ownerViaContract` 行级范围），其余为 `COMPANY`；前端所有入口按 `session.user.permissions`（`hasPermissionInList`）判断目标资源 `READ`；`page.tsx` 为 Server Component 注入 session 用户，数据仍由客户端 SWR 拉取 summary。跨期切换中 `periodMismatch` 明确标注并降透明显示旧区间数据，此时钻取仍按屏幕 `data.period` 请求；AI 卡片默认收起并跟随屏幕已加载的 `period.key`。
   - 废弃展示：移除 Dashboard 上的静态镇街客户分布（与区间无关且漏掉未填镇街客户造成总数不一致）、混入草稿/待审/计划单的状态金额合计饼图/列表（与上方 KPI 冲突）以及顶部常驻 AI 大卡。
-- 统计总览页（`/statistics/overview`）保留原 `getOverview` 汇总与月趋势；导出接口不变。
+- **统计分析总览（`/statistics/overview`，v0.30.5 重构）**：`/statistics` 默认重定向到此页。保留年度总结、账龄分析、业绩排行、异常数据四个专项子页不变，顶部提供四子模块快捷入口。统一区间语义（默认本月，支持 `preset` 或 `from/to`，自定义支持 `YYYY-MM-DD` 东八区自然日与带时区 ISO）；KPI 区分区间流量与时点未收；新增同群转化 `conversion`、区域全量分组与 Top10+精确「其余」客户榜（每个指标下展示行之和严格等于区间流量，页面显示「合计对账一致」）、客户画像（仅 `byScale`/`byType`）与同源钻取抽屉。
 - **行政人员（OPS）金额可见性（v0.30.4 文档对齐）**：现行代码权限矩阵与统计/列表 service 并未隐藏 OPS 金额（旧文“无金额”描述已过时），持 `STATISTICS:READ` 即可查看 Dashboard 与统计页金额；本次不额外发明局部遮蔽，同步修正文档描述。
 - 导出：`exceljs@4.4.0` 流式生成；权限跟随 `EXPORT`；文件名按 type 区分（总览/Top 客户/区域统计/员工业绩/合同列表/客户列表/回款列表/开票列表）+ 时间戳后缀（如 `区域统计_2026-06-28.xlsx`）；中文文件名通过 `server/services/export/excel.ts` `attachmentHeader()` 走 RFC 5987 双形式（`filename=ASCII_fallback; filename*=UTF-8''<percent-encoded>`），避免 Node `Headers` 拒绝非 ASCII 抛 500。
 - **导出行数兜底**:路由统一调用 `exportMaxRows()`(env `EXPORT_MAX_ROWS`,默认 5000,硬上限 10000)切到 `rows.slice(0, MAX_ROWS)`,防止员工/客户全量导出 OOM。
@@ -584,9 +584,11 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 - `POST /:id/confirm|reconcile|refund|cancel|allocate`
 
 ### 9.7 统计
-- `GET /api/statistics/overview?from&to&groupBy=month|customer|sales`
-  - 响应 `customers: { total, newInRange }`(旧字段 `newThisMonth` 已废弃)
-  - 响应 `distribution: { byScale, byType, byStatus }`,每项含 `{ key, label, count }`
+- `GET /api/statistics/overview?preset=month|quarter|year` 或 `?range=...`（别名）或 `?from&to`（v0.30.5 重构）
+  - 需登录 + `STATISTICS:READ`。`preset` 与 `range` 同时传入不同值、`from`/`to` 非法或倒序均返回 **400 `VALIDATION_FAILED`**（不再抛普通 Error 落到 500）；`from`/`to` 支持 `YYYY-MM-DD`（东八区自然日起止）或带时区 ISO；无参数默认本月。
+  - 新结构化响应：`meta { generatedAt, asOf, scope, scopeLabel, rowRestricted }`、`period`（与 Dashboard 同结构）、`granularityLabel`、`flow { contract, invoice: FlowKpi & { negativeCount }, payment }`、`receivables`（截至 `period.to` 的三类互斥拆分）、`conversion`（同群新签合同转化：`contractCount, contractAmount, invoicedAmount, paidAmount, invoiceCoverageRate, paymentAchievementRate, invoicedPaymentRatio, asOf, note`）、`customers { total, newInRange }`、`trendGranularity`、`trend`、`breakdown { regions: RegionBreakdownItem[]（全量区域行，合计=flow）, customerRankings: { contract, invoice, payment }（各为 Top 10 + 若有剩余时的其余汇总行，按各自指标值合计=flow） }`、`customerProfile { total, byScale, byType }`（切片 count 之和 = `customers.total`）。
+  - 向后兼容保留 legacy 字段：`overview`（数值公式与 `getOverview` 完全一致，页面不消费其跨期比值）、`series`（按月汇总且合计等于 flow）、`distribution: { byScale, byType }`（每项 `{ key, label, count }`，不再虚构不存在的 `byStatus`）、`townDistribution`、`customers { total, newInRange }`（`newInRange` 默认本月新增，不再退化为客户总数）。
+  - **默认行为修正（上线需知）**：旧版无参数时 KPI 用全期、趋势退化为近 365 天、`newInRange` 等于全部客户；v0.30.5 起默认明确为本月 `preset:month`，KPI、趋势、新增客户、导出与 AI 解读统一同一区间。外部脚本若需全期请显式传覆盖全期的 `from/to`。
 - `GET /api/statistics/invoice-aging?basis=issue|due&customerId=&ownerUserId=&contractId=&buckets=0-30,31-60&minAmount=&page=1&pageSize=20|50|100&sort=daysOverdue:desc|amount:desc|customerName:asc`
   - 账龄基准 `basis`: `issue` 走 `Invoice.actualIssueDate`;`due` 走 `Invoice.dueDate`(回退到 `actualIssueDate`)。
     ISHCN 发票 SQL 回填 `dueDate = actualIssueDate + 30 天`,非 ISSUED 状态保持 NULL。
@@ -615,6 +617,8 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
   - 需 `STATISTICS:EXPORT` 权限;单次最多 `exportMaxRows()` 行
   - `type=aging` 时额外接受账龄专属参数(basis / customerId / ownerUserId / contractId / buckets / minAmount),
     文件名 `账龄分析_<basis>_<YYYY-MM-DD>.xlsx`
+  - `type=overview`（v0.30.5 重构）：接受 `preset` 或 `from/to`（同 overview API 规则），需 `STATISTICS:EXPORT`；与 `/api/statistics/overview` 共用 `collectStatisticsOverviewBase` + `aggregateOverview`，输出 5 个 sheet：`核心指标`、`趋势明细`（含合计行）、`区域分析`（含合计行）、`客户贡献`（含合计行）、`客户画像`。金额为原生数字单元格，百分比行 `单位` 列为 `%`（不再混入金额列），不再导出误导性的「未回款额/区间开票率」行；超出 `exportMaxRows()` 时通过追加「其余合计」行保证导出列合计仍等于 KPI 总盘。文件名仍为 `总览_<YYYY-MM-DD_HHmm>.xlsx`。
+  - 路由末尾补了未知类型兜底 `throw ApiError(400)`，消除隐式 `undefined` 返回。
 - `GET /api/dashboard/summary?range=month|quarter|year` 或 `from=<ISO>&to=<ISO>`（v0.30.4 重构内部 BFF）
   - 需登录 + `STATISTICS:READ`；预设优先于 `from/to`，自定义时 `from > to` 返回 400 `VALIDATION_FAILED`。
   - 响应 `DashboardSummary`：`{ meta: { generatedAt, scope: "COMPANY"|"PERSONAL", scopeLabel, rowRestricted, basis: "due" }, period: { key, preset, from, to, previousFrom, previousTo, comparisonLabel }, flow: { contract, invoice: FlowKpi & { negativeCount }, payment }, customers: { total, newInRange }, receivables, fulfillment, actions, trendGranularity, trend, topCustomers: { byContract, byPayment } }`。
@@ -623,6 +627,7 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
   - 参数：`type ∈ { contract-sign, invoice-issued, payment-received, active-contract, receivable, invoice-pending-review, contract-overdue, contract-expiring, contract-uninvoiced }`；区间类可传 `range` 或 `from/to`；`type=receivable` 时可传 `bucket ∈ { all, overdue, not-due, dq, 0-30, 31-60, 61-90, 90+ }`（非应收类型传 `bucket` 返回 400）；`page >= 1`（默认 1），`pageSize` 1..50（默认 10）。
   - 权限：需 `STATISTICS:READ` 及目标资源 `READ`（合同类 `CONTRACT`、发票/应收类 `INVOICE`、回款类 `PAYMENT`），数据范围同 summary 的 `ownerEq`/`ownerViaContract`。
   - 响应 `{ type, bucket, title, basisText, scopeLabel, range, asOf, totalCount, totalAmount, amountLabel, page, pageSize, items }`。`totalCount`/`totalAmount` 为分页前全量合计（`amountLabel` 区分合同总额/开票净额/回款金额/未收余额/申请金额），与 summary 对应卡片完全相等；`items` 含 `id, href, code, title, customerName, contractNo, amount, faceAmount, date, status, statusDomain, daysOverdue, daysUntilDue, invoicedAmount, paidAmount`，`href` 直达对应单据详情。
+  - v0.30.5 增强：抽取共享校验 `lib/validators/drilldown.ts`（`drilldownQuerySchema`），同时挂载于 `GET /api/dashboard/drilldown` 与新增 `GET /api/statistics/drilldown`（统计分析页使用后者路径）。区间流量三类 `type ∈ {contract-sign, invoice-issued, payment-received}` 新增可选过滤参数 `customerId`（指定客户）或 `district`+`town`（指定客户区域，空串表示未填；`customerId` 与区域参数互斥、非区间流量类型传过滤参数均返回 400）；`from/to` 同时支持 `YYYY-MM-DD` 与带时区 ISO。应收 `type=receivable` 的统计时点改为 `resolved.to`（预设等于当前时刻，自定义历史区间等于区间末），保证区间末应收卡与抽屉一致。
 
 
 ### 9.8 消息/公告

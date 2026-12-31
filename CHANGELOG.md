@@ -2,6 +2,45 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.30.5(2026-12-31)统计分析总览重构：区间/时点/同群分层、多维对账与五表同源导出
+
+重构「统计分析 → 总览」（`/statistics/overview`，即左侧菜单「统计分析」入口 `/statistics` 与 v0.30.4 工作台右上角「统计报表」按钮的共同落点，页面标题即为「统计分析」）。旧页存在明显口径分裂：无参数时 KPI 调用 `getOverview({})` 统计**全期累计**，下方 `getTimeSeries` 却退化为**近 365 天**趋势，而副行 `newInRange` 退化为全部客户数，显示成「152 家新增」；页面不显示具体日期；副标题指向已并入业绩排行的旧菜单「区域统计」；接口算了 `townDistribution`/`distribution` 却未渲染；非法 `from` 日期走普通 `Error` 返回 500；导出把跨期差额写成「未回款额」并把百分比放进「金额」列。本轮在不改动年度总结、账龄分析、业绩排行、异常数据四个成熟专项子页的前提下，重做总览与其 API、钻取、Excel 导出。**DB schema / migrations、auth、storage 均无变化**（不新增迁移、不改 `prisma/schema.prisma`、不改写任何已提交迁移）。
+
+### 行为与契约说明（上线与外部脚本需知）
+
+- **`GET /api/statistics/overview` 默认区间行为修正（上线需知）**：查询参数改为支持 `preset=month|quarter|year`（推荐，另兼容别名 `range`；两者同时传不同值返回 400）与 `from`/`to`（同时支持 `YYYY-MM-DD` 东八区自然日起止与带时区 ISO datetime）。**无参数默认明确为本月（`period.preset = "month"`、`period.key = "preset:month"`）**，KPI、趋势、新增客户、导出与 AI 解读统一同一 `[from, to]` 区间；外部脚本若需全期请显式传覆盖全期的 `from/to`。
+  - 参数校验修正：`from`/`to` 非法字符串（如 `not-a-date`、`2026-13-45`）或 `from > to` 返回 **400 `VALIDATION_FAILED`**（旧版 `parseDateRangeQuery` 抛普通 `Error` 导致 **500**）；未登录 401；无 `STATISTICS:READ` 403。
+  - 响应**增量扩展并保留 legacy 字段**：新增结构化字段 `meta { generatedAt, asOf, scope, scopeLabel, rowRestricted }`、`period`（与 Dashboard 同结构）、`granularityLabel`、`flow { contract, invoice: FlowKpi & { negativeCount }, payment }`、`receivables`（截至 `period.to` 的三类互斥拆分）、`conversion`（同群转化）、`breakdown { regions, customerRankings }`、`customerProfile { total, byScale, byType }`、`trendGranularity`、`trend` 等；保留 `overview`（字段公式与 `getOverview` 完全一致，`toEqual` 级对账）、`series`（按月汇总且合计=flow）、`customers { total, newInRange }`、`distribution: { byScale, byType }`（`{ key, label, count }`）、`townDistribution`。**文档修正**：旧 DESIGN 写的 `distribution.byStatus` 实际从未由代码返回（客户状态字段早已下线），本次文档与类型同步移除该虚构字段；页面不展示跨期比值 `overview.invoiceRate/paymentRate` 或区间差额 `overview.unpaidAmount`。
+- **新增 `GET /api/statistics/drilldown` 与钻取过滤参数扩展**：
+  - 抽取共享校验 `lib/validators/drilldown.ts`（`drilldownQuerySchema`），`GET /api/dashboard/drilldown` 与新增 `GET /api/statistics/drilldown` 使用同一校验与 `getDashboardDrilldown` service。
+  - 区间流量三类 `type ∈ { contract-sign, invoice-issued, payment-received }` 新增可选过滤：`customerId`（指定客户）或 `district`+`town`（指定客户区域，空串代表未填，区域空值归一化后与分组严格一一对应）。`customerId` 与区域参数互斥、非上述三类传过滤参数、`from`/`to` 非法均返回 400。
+  - 应收 `type=receivable` 统计时点统一为 `resolved.to`（预设即当前时刻，自定义历史区间为区间末），保证区间末应收卡与抽屉合计一致。
+- **Excel `type=overview` 同源 5-sheet 重构（需 `STATISTICS:EXPORT`）**：
+  - `type=overview` 分支移到通用 `parseDateRangeQuery` 之前执行，与 `/api/statistics/overview` 共用 `collectStatisticsOverviewBase` + `aggregateOverview`，非法日期同样返回 400。
+  - 输出 5 个工作表：`核心指标`（列：类别/指标/数值/单位/口径与说明；含区间说明元信息行）、`趋势明细`（末行合计）、`区域分析`（全量区域行，末行合计）、`客户贡献`（末行合计）、`客户画像`（规模/类型切片及占比）。
+  - 金额与数量为 **Excel 原生数字单元格**（`#,##0.00` / `#,##0` 格式），百分比数值单位列标 `%`（不再放在「金额」列下）；**删除误导性的「未回款额」「区间开票率/回款率」导出行**；所有明细 sheet 的合计行与页面对应 KPI 严格相等，超出 `exportMaxRows()` 时按「其余合计」行汇总剩余项，保证导出列合计不因截断而偏离总盘。文件名保持 `总览_<YYYY-MM-DD_HHmm>.xlsx` 兼容下载习惯。
+- **`/api/statistics/export` 兜底契约**：路由末尾补 `throw ApiError(VALIDATION_FAILED, "不支持的导出类型", 400)`，消除函数隐式返回 `undefined` 的路径（对所有正常 `type` 分支行为不变）。
+
+### 变更
+
+- **feat(statistics)** 新同群转化与多维聚合服务：`server/services/statistics/overview-analysis.ts`（纯函数聚合，可独立单测）与 `overview-service.ts`（DB 采集，两波并发常数次轻量查询，无 N+1）。**同群转化 `conversion`** 只追踪本区间新签的这批合同集合（`contractId` 来自有效新签合同集）截至 `period.to` 的累计已开票净额与累计回款，给出开票覆盖率、回款达成率与已开票回款占比（分母为 0 返回 `null`），与区间流量形成清晰区分。全量区域分组按客户 `district/town` 归一化归桶（缺失客户信息或空镇街归入「未填写区域」，不静默丢金额）；各指标客户排行服务端直接计算 Top 10 + 「其余 N 家客户合计」行（含负数净额处理），保证每个指标下展示行之和严格等于 `flow` 总盘。
+- **feat(statistics)** 现代浅色统计分析总览 UI（`_components/` 模块化拆分 + CSS Module）：顶部四宫格快捷入口直达年度总结/账龄分析/业绩排行/异常数据；四张 KPI（流量三张带 sparkline 与同期 chip，时点未收一张带三类构成条）；主趋势 `Line`（G2 原生 `axis.y.labelFormatter` 万/亿刻度、`axis.x.labelOverlap` 防重叠、固定配色 domain/range、千分位精确 tooltip）；新签合同同群转化三阶视觉漏斗；多维经营贡献（区域/客户 × 合同额/开票额/回款额切换，「其余」行合并显示且绿色 **「合计对账一致」** 徽标实测行和=总盘）；客户结构画像（类型/规模堆叠条 + 分类列表）；逾期账龄四桶速览（点击进入同源钻取或「进入账龄分析」）；AI 经营解读跟随屏幕 `data.period` 的精确 `from/to` 生成。
+- **feat(statistics)** 同源钻取抽屉升级为共享组件 `components/statistics/drilldown-drawer.tsx`（`endpoint` 参数支持 `/api/dashboard/drilldown` 与 `/api/statistics/drilldown`），并修复抽屉 portal 到 body 后原 CSS 变量不在继承链上导致汇总条底色/文字变量失效的问题（改为在 Drawer 自身根节点注入 `token` CSS 变量）。Dashboard 抽屉改为薄封装，行为与样式同步受益。
+- **refactor(statistics)** 抽取跨页面共享纯模块，消除重复实现：`lib/statistics/display.ts`（金额/单位/增长率/区间标签/sparkline）、`lib/statistics/period-trend.ts`（纯整数分累加分桶汇总，无时区漂移且无 Prisma runtime 依赖）、`lib/statistics/drilldown.ts`（钻取 URL/权限标签判断）、`server/services/statistics/period.ts`（通用区间与同期解析）、`server/services/statistics/flow-queries.ts`（统一 flow where 构造与区域空值过滤）。Dashboard 原模块改为转发/别名导出，外部导入路径与行为保持不变。
+- **fix(statistics)** 权限与空值细节：导出按钮按 `hasPermissionInList(user.permissions, STATISTICS, EXPORT)` 精确渲染（SALES 默认无 EXPORT 直接不显示按钮，不再点了才弹 403 toast；实测 SALES 默认仍保留统计与钻取）；多维「其余」汇总行可能大于单项第一名，条形宽度基准改为含「其余」行的最大展示值并 clamp 100%（单测抓出并修复潜在超宽）；手机端子模块导航为 2×2 紧凑网格，首屏可见全部四张 KPI 主体；页面改 Server Component 注入 `session.user`、客户端 SWR 获取数据，跨期陈旧数据防误读逻辑与 Dashboard 一致。
+
+### 验证
+
+- `npm run typecheck`：PASS（0 error，`tsc --noEmit`）；`npm run lint`：PASS（0 error / 0 warning，`eslint .`）。
+- 隔离库 `/qt_biz_ci_test` 全量 Vitest（`node /tmp/qt-sdd-scripts/with-ci-db.mjs npm test`）：PASS，**250 个测试文件、1963 个用例全部通过（0 failed）**，Vitest `Duration 63.66s`（较 v0.30.4 的 247 文件 / 1952 用例净增 3 个测试文件、11 条用例：纯聚合守恒与截断单测、视图模型单测、真实 PG 总览 API/导出/钻取过滤集成测试）。Dashboard 全量 API 测试随全量套件一并回归通过。跑完核查本次夹具前缀 `TSO-` 的残留用户/客户均为 **0**。
+- CI 同款生产构建冒烟 `SKIP_ENV_VALIDATION=1 npm run build`：PASS；`.next/app-path-routes-manifest.json` 确认含 `ƒ /statistics/overview`、`/api/statistics/overview`、`/api/statistics/drilldown`、`/api/dashboard/drilldown`。
+- Playwright 连隔离库 `qt_biz_ci_test`（先暂停上一轮为用户启动的 3000 端口 dev server，由测试 `webServer` 独占 3000 端口并连隔离库，跑完后恢复，避免 `.next` 并发与误连开发库）：
+  - **最终代码下**新增 `tests/e2e/28-statistics-overview.spec.ts`（6 用例）+ `tests/e2e/22-ai-business-report.spec.ts`（2 用例）在 `chromium` / `ipad-portrait` / `iphone-13` 各 **8/8 通过（合计 24/24、0 failed）**。覆盖 `/statistics` 重定向与首屏、子模块导航、预设/自定义区间切换与无横向溢出、真实接口钻取抽屉与卡片/多维行/四桶一致、页面内 `ExcelJS` 解析 5-sheet 导出合计与 API 一致与 UI 下载成功提示（Chromium 与 WebKit 双引擎均通过）、canvas 非空像素与三指标切换「合计对账一致」、首次 500 重试、跨期延迟钻取仍按旧区间查询、SALES 隐藏导出但保留统计与钻取。
+  - 同轮回归通过：`01-admin-full-flow` 的 `01.9 统计页加载`、`03-finance-flow` 的 `03.4 FINANCE 访问统计总览`（验证 `.ant-pro-card` 锚点兼容）、`21-dashboard.spec.ts` chromium **7/7**（验证共享抽屉/分桶/查询重构对 Dashboard 零回归）、`99-performance-region.spec.ts` **2/2**（区域下钻与客户列表跳转、业绩导出与权限 403 正常）。按任务边界未重跑全仓未改动模块的全量 E2E。
+- 真实浏览器视觉与交互验收（独立 3100 端口 dev server 连隔离库 + 高保真多量级 fixture）：桌面 `1440×900`、iPad `820×1180`、iPhone `390×844` 下 KPI 卡互不重叠、数值宽度在卡片内、主页面/抽屉/自定义日历弹层均无横向溢出，**图表 hover tooltip 实测渲染带千分位与两位小数的精确金额**（如 `¥21,200,000.00`）且全程 `pageErrors` 为空；已目检桌面首屏、hover 图、多维贡献面板、抽屉与手机首屏/抽屉/日历截图（`/tmp/qt-shots/stats-*`）。
+- 数据安全只读核实：本地开发库 `/qt_biz` 前后计数逐项一致（客户 152；合同 ACTIVE/CLOSED/DRAFT = 77/8/7；发票 DRAFT/ISSUED/PENDING_FINANCE/REJECTED = 1/6/26/1；回款 CONFIRMED/PLANNED = 2/2），**开发库零测试写入**。`prisma/schema.prisma` 与 `prisma/migrations` git diff 为空。
+- 发布边界：沿用上一轮用户明确选择的边界，本次执行到本地验证、文档、`npm version` 提交与 tag 为止；**未执行 `git push`、未执行生产部署、未运行 `release:publish`**。后续确认上线时执行 `git push` 与 `./scripts/prod/remote-deploy.sh` 即可。
+
 ## v0.30.4(2026-12-31)业务总览重构：区间流量与时点存量分离、同源钻取与账龄口径修正
 
 重建工作台「业务总览」（`/dashboard`），解决旧版「表达不生动」背后的深层口径误导：区间流量与时点存量混算（本地真实数据曾出现真实未收发票 `¥65,050` 而 KPI 副文案「未回款」仅 `2,050`、「开票率」按区间开票÷区间新签显示 `0.02%`）、同屏分组合计与 KPI 对不上（草稿/计划单混入状态合计；26 张 `PENDING_FINANCE` 因 `actualIssueDate` 为空进不了按开票日过滤的状态分布）、未到期发票因负天数被实时账龄归入 `90+`、静态镇街分布漏掉未填镇街客户导致与总数不一致、下钻到列表页既不预填状态也不保持统计行级范围。**DB schema / migrations、auth、storage 均无变化**（不新增迁移、不改 `prisma/schema.prisma`、不改写任何已提交迁移）。
