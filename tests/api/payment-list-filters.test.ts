@@ -251,4 +251,15 @@ describe("method / customerId / 到账日范围", () => {
       errorCode: ERROR_CODES.VALIDATION_FAILED
     });
   }));
+
+  it("外形合法但不存在的日历日 2026-02-30 → 400 (不得被 Date 静默进位)", guard(async () => {
+    await expect(listIds({ receivedAtFrom: "2026-02-30" })).rejects.toMatchObject({
+      errorCode: ERROR_CODES.VALIDATION_FAILED,
+      status: 400
+    });
+    await expect(listIds({ receivedAtTo: "2026-02-30" })).rejects.toMatchObject({
+      errorCode: ERROR_CODES.VALIDATION_FAILED,
+      status: 400
+    });
+  }));
 });

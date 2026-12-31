@@ -88,6 +88,8 @@ export async function listInvoices(
       OR: [
         { invoiceNo: { contains: keyword, mode: "insensitive" } },
         { applicationNo: { contains: keyword, mode: "insensitive" } },
+        // 合同号命中 (简报要求"按合同号搜索"; 与导出同源, 列表/导出一致)
+        { contract: { contractNo: { contains: keyword, mode: "insensitive" } } },
         { customerName: { contains: keyword, mode: "insensitive" } },
         { contract: { customer: { name: { contains: keyword, mode: "insensitive" }, deletedAt: null } } },
       ],

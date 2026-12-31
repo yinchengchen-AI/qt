@@ -17,6 +17,7 @@ let adminUser: { id: string; employeeNo: string; name: string; email: string; ro
 let testCustomerId: string | null = null;
 let testContractId: string | null = null;
 const createdInvoiceIds: string[] = [];
+const createdContractIds: string[] = [];
 const ids: Record<string, string> = {};
 
 beforeAll(async () => {
@@ -73,13 +74,41 @@ beforeAll(async () => {
     }
   });
   testContractId = contract.id;
+  createdContractIds.push(contract.id);
+
+  // 第二份合同: 合同号含独特子串 ZZONLY, 用于"关键词按合同号命中"测试
+  // (该子串不出现在任何发票号/申请单号/客户名里)
+  const contract2 = await prisma.contract.create({
+    data: {
+      contractNo: `${TAG}-ZZONLY-HT2`,
+      customerId: cust.id,
+      customerName: `${TAG}-客户`,
+      title: `${TAG}-合同2`,
+      serviceType: "OTHER",
+      signDate: new Date("2026-01-01T00:00:00Z"),
+      startDate: new Date("2026-01-01T00:00:00Z"),
+      endDate: new Date("2026-12-31T00:00:00Z"),
+      totalAmount: "50000",
+      taxRate: "0.06",
+      taxAmount: "0",
+      amountExcludingTax: "0",
+      paymentMethod: "LUMP_SUM",
+      status: "ACTIVE",
+      ownerUserId: adminUser.id,
+      signerId: adminUser.id,
+      attachments: [],
+      createdById: adminUser.id,
+      updatedById: adminUser.id
+    }
+  });
+  createdContractIds.push(contract2.id);
 
   // actualIssueDate 统一取 UTC 04:00 (= 东八区当天中午 12:00), 避开时区边界歧义
-  const mk = async (key: string, invoiceType: string, actualIssueDate: string | null) => {
+  const mk = async (key: string, invoiceType: string, actualIssueDate: string | null, contractId?: string) => {
     const inv = await prisma.invoice.create({
       data: {
         applicationNo: `${TAG}-APP-${key}`,
-        contractId: contract.id,
+        contractId: contractId ?? contract.id,
         customerId: cust.id,
         customerName: `${TAG}-客户`,
         invoiceType,
@@ -104,6 +133,7 @@ beforeAll(async () => {
   await mk("DRAFT-GENERAL", "VAT_GENERAL", null);
   await mk("ELEC-FEB", "VAT_ELECTRONIC", "2026-02-15");
   await mk("SPECIAL-MAR", "VAT_SPECIAL", "2026-03-01");
+  await mk("SECOND-HT", "VAT_GENERAL", null, contract2.id);
 });
 
 afterAll(async () => {
@@ -122,7 +152,9 @@ afterAll(async () => {
       : Promise.resolve()
   );
   await step(() =>
-    testContractId ? prisma.contract.deleteMany({ where: { id: testContractId } }) : Promise.resolve()
+    createdContractIds.length > 0
+      ? prisma.contract.deleteMany({ where: { id: { in: createdContractIds } } })
+      : Promise.resolve()
   );
   await step(() =>
     testCustomerId ? prisma.customer.deleteMany({ where: { id: testCustomerId } }) : Promise.resolve()
@@ -193,5 +225,44 @@ describe("actualIssueDate 范围筛选", () => {
     await expect(listIds({ actualIssueDateFrom: "not-a-date" })).rejects.toMatchObject({
       errorCode: ERROR_CODES.VALIDATION_FAILED
     });
+  }));
+
+  it("外形合法但不存在的日历日 2026-02-30 → 400 (不得被 Date 静默进位)", guard(async () => {
+    await expect(listIds({ actualIssueDateTo: "2026-02-30" })).rejects.toMatchObject({
+      errorCode: ERROR_CODES.VALIDATION_FAILED,
+      status: 400
+    });
+  }));
+});
+
+describe("关键词按合同号命中", () => {
+  it("用第二份合同号的独特子串搜索 → 只命中该合同下的发票", guard(async () => {
+    const { list } = await listInvoices(admin(), {
+      page: 1,
+      pageSize: 100,
+      customerId: testCustomerId!,
+      keyword: "ZZONLY"
+    } as Parameters<typeof listInvoices>[1]);
+    const got = list.map((r) => r.id);
+    expect(got).toContain(ids["SECOND-HT"]);
+    expect(got).not.toContain(ids["DRAFT-GENERAL"]);
+    expect(got).not.toContain(ids["ELEC-FEB"]);
+    expect(got).not.toContain(ids["SPECIAL-MAR"]);
+  }));
+
+  it("用第一份合同号的子串搜索 → 命中其 3 张发票, 不误中第二份合同的发票", guard(async () => {
+    const firstNo = `${TAG}-HT`;
+    const { list } = await listInvoices(admin(), {
+      page: 1,
+      pageSize: 100,
+      customerId: testCustomerId!,
+      keyword: firstNo
+    } as Parameters<typeof listInvoices>[1]);
+    const got = list.map((r) => r.id);
+    expect(got).toContain(ids["DRAFT-GENERAL"]);
+    expect(got).toContain(ids["ELEC-FEB"]);
+    expect(got).toContain(ids["SPECIAL-MAR"]);
+    // 第二份合同号是 `${TAG}-ZZONLY-HT2`, 不含 `${TAG}-HT` 连续子串, 不应误中
+    expect(got).not.toContain(ids["SECOND-HT"]);
   }));
 });

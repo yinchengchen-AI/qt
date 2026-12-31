@@ -40,6 +40,12 @@ function timeOfBusinessDayMs(date: Date): number {
 /** 解析 YYYY-MM-DD（东八区自然日起止）或 ISO datetime；非法输入抛 400 ApiError（绝不落到 500）。 */
 export function parseFlexibleBoundary(raw: string, isEnd: boolean): Date {
   const trimmed = raw.trim();
+  // 外形是 YYYY-MM-DD 开头 (纯日期或带时间/时区) 但日期本身不存在 (如 2026-02-30):
+  // 直接 400, 禁止落到 new Date() 被静默进位成 3 月 2 日 (列表/导出筛选"非法日期 400"约定)
+  const datePrefix = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  if (datePrefix && !parseIsoDateOnly(`${datePrefix[1]}-${datePrefix[2]}-${datePrefix[3]}`)) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `无效的日期参数: ${raw}`, 400);
+  }
   const ymd = parseIsoDateOnly(trimmed);
   if (ymd) return isEnd ? businessDayEnd(ymd.year, ymd.month, ymd.day) : businessDayStart(ymd.year, ymd.month, ymd.day);
   const d = new Date(trimmed);
