@@ -2,6 +2,35 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.31.1(2026-12-31)消息归档 qt_app GRANT 权限回填热修
+
+v0.31.0 上线后巡检发现并确认一个上线前即存在的生产数据库表级权限缺陷：`MessageArchive` 表自 `20260801132739_message_archive` 建表以来漏了对应用运行时账号 `qt_app` 授权，导致定时消息归档与管理端消息归档查询报 `42501`。本版仅新增一个幂等 `GRANT` 回填迁移修复权限，**不改写任何已提交迁移，不改表结构、业务数据、认证或存储，也不触碰 `Role.permissions`**。
+
+### 根因与线上影响（来自 v0.31.0 上线后只读巡检）
+
+- 历史迁移 `prisma/migrations/20260801132739_message_archive/migration.sql` 执行了 `CREATE TABLE "MessageArchive"` 与索引，但没有 `GRANT ... TO qt_app;`。`qt_app` 是 `BYPASSRLS` 运行时角色，**只旁路 RLS 不旁路表级 GRANT**。
+- 生产实测 `has_table_privilege('qt_app', 'public."MessageArchive"', ...)` 的 `SELECT`/`INSERT`/`DELETE` 均为 `false`；`JobRun` 与 journal 中 `message-archive` 每小时整点及部署自检 `run-all` 均报 `Invalid prisma.messageArchive.createMany() ... Code: 42501, permission denied for table MessageArchive`。
+- 安全影响：归档任务的 `$transaction`（`messageArchive.createMany` 失败后中止）**完整回滚**，不会半截删除 `Message` 主表行，业务数据零丢失；超 90 天已读消息暂未归档，管理员后台 `listArchivedMessages` 查询 `MessageArchive` 同样因缺 `SELECT` 权限不可用。其余 JobRun 在 `run-all` 自检中均成功，无其他表缺权限。
+
+### 变更（migration / 权限显式说明）
+
+- 新增 `prisma/migrations/202612311210_message_archive_grant_qt_app/migration.sql`：
+  - `BEGIN; SET LOCAL lock_timeout = '5s';` 短事务执行，避免长时间等锁。
+  - 带 `IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qt_app')` 保护（与 `20261228` 系列迁移同风格），内部执行 `GRANT ALL ON TABLE "MessageArchive" TO qt_app;`（PG `GRANT` 天然幂等，重复执行无副作用）；`COMMIT;` 结束。
+  - 无 `DROP`/`TRUNCATE`/`DELETE` 或 `Role.permissions` 更新；纯权限回填，**无表结构 schema 变化**。
+- 历史迁移 `20260801132739_message_archive` 保持字节级原样（测试以 SHA-256 锁定），排序位于全部已提交迁移之后（12 位时间戳 `202612311210` > `202612290001`）。
+- 新增 `tests/unit/server/message-archive-grant-migration.test.ts` 锁定目录唯一且排最后、GRANT 语句与保护存在、无破坏性 SQL、历史文件 SHA-256 不变。
+
+### 验证
+
+- 真实 PG 迁移前后对照（本地两个独立测试库 `qt_biz_msg_test`、`qt_biz_ci_test`，均预置 `qt_app` 角色且原本权限 `sel/ins/del = false`）：
+  - 经 `bash scripts/shared/migrate-deploy.sh` 从 65 个迁移正常升级到 **66 个迁移**；新迁移 SQL 另用 `prisma db execute` 直接重放一次验证幂等，退出码 0。
+  - 迁移后两个库 `has_table_privilege('qt_app', 'public."MessageArchive"', ...)` 的 `SELECT`/`INSERT`/`DELETE` **全部变为 `true`**；在 `BEGIN READ ONLY` 事务内 `SET LOCAL ROLE qt_app` 实际以运行时角色 `SELECT` `MessageArchive` 正常执行（无 `42501`），随后 `ROLLBACK` 零残留写入。
+- `npm run typecheck`：PASS（0 error）；`npm run lint`：PASS（0 error / 0 warning）。
+- 全量 `npm test`（在已应用 66 个迁移的隔离库 `qt_biz_ci_test` 上）：**264 个测试文件、2018 个用例全部通过（0 failed）**，`Duration 68.54s`（较 v0.31.0 净增 1 个测试文件、3 个用例）。
+- 生产构建冒烟（`SKIP_ENV_VALIDATION=1 npm run build`，独立 worktree）：PASS（9.0s 编译成功，142 个静态页全部生成）。线上部署后将实测 `qt_app` 权限、手动触发 `message-archive` JobRun `SUCCESS` 及历史 `AppRelease` 条目补齐结果并在汇报中确认。
+- 发布流程：按用户明确要求执行非强制 `git push`（`main` 与 tag `v0.31.1`）并立即通过 `./scripts/prod/remote-deploy.sh` 部署到生产。
+
 ## v0.31.0(2026-12-31)通知中心重构：统一实时与已读状态流、自适应消息流与公告阅读闭环
 
 重构 `/messages` 通知中心页、顶部铃铛通知抽屉与公告 Tab/详情页。保留 v0.25.15 明确收敛的四页签产品契约（**全部 / 未读 / 已读 / 公告**，不加回订阅设置、高级筛选、批量勾选、清空已读或归档/回收站用户入口），重做展示组件、客户端数据流、SSE 协调与公告阅读体验。**DB schema / migrations、auth、storage 均无变化**（不改 `prisma/schema.prisma`、不新增或改写任何迁移、不改权限矩阵）。

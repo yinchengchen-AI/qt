@@ -6,12 +6,12 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.31.0-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.31.1-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.31.0**(2026-12-31)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.31.1**(2026-12-31)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
 <!-- 最近更新于 2026-12-31 — 统计分析总览重构：区间/时点/同群分层、多维 Top+其余对账一致、同源钻取与五表同源 Excel 导出 -->
 
@@ -405,6 +405,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.31.1(2026-12-31)消息归档 qt_app GRANT 权限回填热修
+
+上线后巡检发现 `MessageArchive` 历史建表迁移漏授运行账号 `qt_app` 表级权限，导致每小时消息归档与后台消息归档查询报 `42501 permission denied`（数据因事务回滚无丢失）。新增幂等 `GRANT ALL ON TABLE "MessageArchive" TO qt_app` 迁移补齐权限，不修改任何已提交历史迁移、不改表结构或业务数据。验证详情见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### v0.31.0(2026-12-31)通知中心重构：统一实时与已读状态流、自适应消息流与公告阅读闭环
 
