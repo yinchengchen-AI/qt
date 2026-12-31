@@ -410,7 +410,8 @@ export default function EditContractPage() {
                   max={Math.max(1, 5 - (data.attachments ?? []).length)}
                   fieldProps={{
                     name: "file",
-                    customRequest: proCustomRequest({ contractId: id })
+                    // 先传 tmp/，保存表单成功后才由后端绑定并写入 JSON 快照；取消编辑不产生孤儿绑定
+                    customRequest: proCustomRequest({ contractId: null })
                   }}
                 />
               )}

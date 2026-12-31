@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => {
       create: vi.fn(),
       update: vi.fn(),
     },
+    $queryRaw: vi.fn(async () => []),
   };
   return {
     tx,

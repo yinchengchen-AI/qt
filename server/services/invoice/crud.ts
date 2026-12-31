@@ -9,8 +9,47 @@ import { Prisma } from "@prisma/client";
 import { assertRecordWritable, parseStatusList } from "@/server/auth/ownership";
 import { calcTaxBreakdown } from "@/lib/shared/money";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
-import { computeRemainingPayableAmount, INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice/amounts";
-import { resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
+import {
+  computeRemainingPayableAmount,
+  computeUnpaidInvoiceAmount,
+  INVOICE_LIMIT_COUNTED_STATUSES,
+} from "@/lib/invoice/amounts";
+import { assertTrustedLegacyAttachments, resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
+import { manualPlannedPaymentWhere } from "@/lib/payment/policy";
+import { audit } from "@/server/audit";
+
+const INVOICE_AUDIT_FIELDS = [
+  "invoiceType", "titleType", "titleName", "amount", "taxRate", "taxAmount",
+  "amountExcludingTax", "applyDate", "expectedIssueDate", "dueDate", "taxNo",
+  "bankName", "bankAccount", "address", "phone", "remark", "attachments",
+] as const;
+
+function toAuditJson(v: unknown): Prisma.InputJsonValue {
+  return JSON.parse(JSON.stringify(v ?? null));
+}
+
+function buildInvoiceDiff(before: Record<string, unknown>, after: Record<string, unknown>) {
+  const b: Record<string, unknown> = {};
+  const a: Record<string, unknown> = {};
+  for (const f of INVOICE_AUDIT_FIELDS) {
+    const bv = toAuditJson(before[f]);
+    const av = toAuditJson(after[f]);
+    if (JSON.stringify(bv) !== JSON.stringify(av)) {
+      // 税号/银行账号仅记录“是否变更”，不在审计 JSON 中复制完整敏感串
+      const mask = f === "taxNo" || f === "bankAccount";
+      b[f] = mask ? (before[f] ? "***" : null) : bv;
+      a[f] = mask ? (after[f] ? "***" : null) : av;
+    }
+  }
+  return Object.keys(a).length > 0 ? { b, a } : null;
+}
+
+function nullableText(v: string | null | undefined): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  const t = v.trim();
+  return t === "" ? null : t;
+}
 
 export async function listInvoices(
   user: SessionUser,
@@ -24,21 +63,33 @@ export async function listInvoices(
     ...(statusList ? { status: { in: statusList } } : {}),
     ...(contractId ? { contractId } : {}),
     ...(customerId ? { customerId } : {}),
-    ...(keyword ? { OR: [{ invoiceNo: { contains: keyword, mode: "insensitive" } }, { customerName: { contains: keyword, mode: "insensitive" } }] } : {}),
+    ...(keyword ? {
+      OR: [
+        { invoiceNo: { contains: keyword, mode: "insensitive" } },
+        { customerName: { contains: keyword, mode: "insensitive" } },
+        { contract: { customer: { name: { contains: keyword, mode: "insensitive" }, deletedAt: null } } },
+      ],
+    } : {}),
   };
   const [rows, total] = await Promise.all([
     prisma.invoice.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * pageSize, take: pageSize }),
     prisma.invoice.count({ where })
   ]);
   const occupiedByInvoice = await loadPaymentOccupiedByInvoice(rows.map((r) => r.id));
+  const contractIds = [...new Set(rows.map((r) => r.contractId))];
+  const contracts = contractIds.length
+    ? await prisma.contract.findMany({ where: { id: { in: contractIds } }, select: { id: true, contractNo: true } })
+    : [];
+  const contractNoMap = new Map(contracts.map((c) => [c.id, c.contractNo]));
   const list = rows.map((r) => ({
     ...r,
+    contractNo: contractNoMap.get(r.contractId) ?? "",
     remainingPayableAmount: computeRemainingPayableAmount(r.amount, occupiedByInvoice.get(r.id) ?? 0),
   }));
   return { list, total, page, pageSize };
 }
 
-async function loadPaymentOccupiedByInvoice(invoiceIds: string[]): Promise<Map<string, number>> {
+async function loadPaymentOccupiedByInvoice(invoiceIds: string[]): Promise<Map<string, Prisma.Decimal>> {
   if (invoiceIds.length === 0) return new Map();
   const agg = await prisma.payment.groupBy({
     by: ["invoiceId"],
@@ -47,12 +98,26 @@ async function loadPaymentOccupiedByInvoice(invoiceIds: string[]): Promise<Map<s
       deletedAt: null,
       OR: [
         { status: { in: ["CONFIRMED", "RECONCILED"] } },
-        { status: "PLANNED", paymentNo: { not: { endsWith: "-PLANNED" } } },
+        manualPlannedPaymentWhere(),
       ],
     },
     _sum: { amount: true },
   });
-  return new Map(agg.map((r) => [String(r.invoiceId), Number(r._sum.amount ?? 0)]));
+  return new Map(agg.map((r) => [String(r.invoiceId), new Prisma.Decimal(r._sum.amount ?? 0)]));
+}
+
+async function loadConfirmedPaidByInvoice(invoiceIds: string[]): Promise<Map<string, Prisma.Decimal>> {
+  if (invoiceIds.length === 0) return new Map();
+  const agg = await prisma.payment.groupBy({
+    by: ["invoiceId"],
+    where: {
+      invoiceId: { in: invoiceIds },
+      deletedAt: null,
+      status: { in: ["CONFIRMED", "RECONCILED"] },
+    },
+    _sum: { amount: true },
+  });
+  return new Map(agg.map((r) => [String(r.invoiceId), new Prisma.Decimal(r._sum.amount ?? 0)]));
 }
 
 
@@ -60,18 +125,49 @@ export async function getInvoice(user: SessionUser, id: string) {
   requirePermission(user.roleCode, RESOURCE.INVOICE, ACTION.READ);
   const inv = await prisma.invoice.findFirst({
     where: { id, deletedAt: null },
-    include: { contract: { select: { contractNo: true, ownerUserId: true } } }
+    include: {
+      contract: { select: { contractNo: true, ownerUserId: true } },
+      linkedInvoice: { select: { id: true, invoiceNo: true, amount: true, status: true } },
+      redFlushInverse: { select: { id: true, invoiceNo: true, amount: true, status: true } },
+      payments: {
+        where: { deletedAt: null },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 100,
+        select: {
+          id: true, paymentNo: true, amount: true, status: true, receivedAt: true,
+          method: true, bankRefNo: true, recorderUserId: true, createdAt: true,
+        },
+      },
+      auditLogs: { orderBy: [{ at: "desc" }, { id: "desc" }], take: 50 },
+    }
   });
   if (!inv) throw new ApiError(ERROR_CODES.NOT_FOUND, "发票不存在", 404);
   // 平铺合同编号:Invoice 表只有 contractId,前端编辑页"合同编号"需要 contractNo 展示;
   // 同时带出 contract.ownerUserId,供前端对 SALES/EXPERT 做编辑/提交入口的 owner 判定 (与后端 assertRecordWritable 同口径)
   const { contract, ...rest } = inv;
   const occupied = await loadPaymentOccupiedByInvoice([inv.id]);
+  const confirmedPaid = await loadConfirmedPaidByInvoice([inv.id]);
+  const paidDec = confirmedPaid.get(inv.id) ?? new Prisma.Decimal(0);
+  const actorIds = [...new Set(inv.auditLogs.map((l) => l.actorId))];
+  const actors = actorIds.length
+    ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })
+    : [];
+  const actorNameById = new Map(actors.map((u) => [u.id, u.name]));
   return {
     ...rest,
     remainingPayableAmount: computeRemainingPayableAmount(inv.amount, occupied.get(inv.id) ?? 0),
+    confirmedPaidAmount: paidDec.toDecimalPlaces(2).toNumber(),
+    unpaidAmount: computeUnpaidInvoiceAmount(inv.amount, paidDec),
     contractNo: contract.contractNo,
-    contract: { contractNo: contract.contractNo, ownerUserId: contract.ownerUserId }
+    contract: { contractNo: contract.contractNo, ownerUserId: contract.ownerUserId },
+    auditLogs: inv.auditLogs.map((l) => ({
+      id: l.id,
+      action: l.action,
+      comment: l.comment,
+      at: l.at.toISOString(),
+      actorId: l.actorId,
+      actorName: actorNameById.get(l.actorId) ?? "",
+    })),
   };
 }
 
@@ -82,6 +178,10 @@ export async function createInvoice(
   options?: { force?: boolean; forceReason?: string },
 ) {
   requirePermission(user.roleCode, RESOURCE.INVOICE, ACTION.CREATE);
+  if (input.invoiceType === "VAT_SPECIAL" && input.titleType === "PERSONAL") {
+    throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "个人抬头不可开增值税专用发票", 422);
+  }
+  assertTrustedLegacyAttachments(input.attachments ?? [], null);
   // 完结补录旁路: 仅 ADMIN/FINANCE 可用, 用于 CLOSED 合同上补开发票
   // (与 createPayment 的 force 旁路同口径; 服务端二次校验角色, 防前端伪造 force=true)
   if (options?.force && user.roleCode !== "ADMIN" && user.roleCode !== "FINANCE") {
@@ -183,22 +283,51 @@ export async function createInvoice(
     });
     // force 补开写 InvoiceAuditLog (审计真源, remark 里的 FORCE_BACKFILL 标记只是展示层冗余,
     // remark 可被编辑而审计日志不可变; 模式同 action.ts 的 RED_FLUSH)
-    if (options?.force === true) {
-      await tx.invoiceAuditLog.create({
-        data: {
-          invoiceId: invoice.id,
-          actorId: user.id,
-          action: "FORCE_BACKFILL_CREATE",
-          comment: options.forceReason?.trim().slice(0, 500)
-        }
-      });
-    }
+    await tx.invoiceAuditLog.create({
+      data: {
+        invoiceId: invoice.id,
+        actorId: user.id,
+        action: options?.force === true ? "FORCE_BACKFILL_CREATE" : "CREATE",
+        after: toAuditJson({
+          invoiceNo: invoice.invoiceNo,
+          contractId: invoice.contractId,
+          invoiceType: invoice.invoiceType,
+          amount: invoice.amount.toString(),
+          taxRate: invoice.taxRate.toString(),
+          status: invoice.status,
+          titleName: invoice.titleName,
+        }),
+        comment: options?.force === true ? options.forceReason?.trim().slice(0, 500) : null
+      }
+    });
     // 解析附件: 内部已把临时附件 updateMany 绑到 invoiceId (Attachment.invoiceId 关系)
     // 同时把真实记录写回 JSON 快照, 详情页直接读 invoice.attachments
-    const attachments = await resolveAttachmentSnapshots(input.attachments ?? [], "Invoice", invoice.id, tx);
+    const attachments = await resolveAttachmentSnapshots(input.attachments ?? [], "Invoice", invoice.id, tx, user.id);
     if ((input.attachments ?? []).length > 0) {
       await tx.invoice.update({ where: { id: invoice.id }, data: { attachments } });
     }
+    await audit(tx, {
+      actorId: user.id,
+      action: "INVOICE_CREATE",
+      entity: "Invoice",
+      entityId: invoice.id,
+      after: toAuditJson({
+        invoiceNo: invoice.invoiceNo,
+        contractId: invoice.contractId,
+        customerId: invoice.customerId,
+        invoiceType: invoice.invoiceType,
+        amount: invoice.amount,
+        taxRate: invoice.taxRate,
+        taxAmount: invoice.taxAmount,
+        amountExcludingTax: invoice.amountExcludingTax,
+        status: invoice.status,
+        titleType: invoice.titleType,
+        titleName: invoice.titleName,
+        dueDate: invoice.dueDate,
+        force: options?.force === true,
+        forceReason: options?.force === true ? options.forceReason?.trim().slice(0, 500) : undefined,
+      }),
+    });
     return tx.invoice.findUnique({ where: { id: invoice.id } });
   });
 }
@@ -206,53 +335,58 @@ export async function createInvoice(
 
 export async function updateInvoice(user: SessionUser, id: string, input: InvoiceUpdateInput) {
   requirePermission(user.roleCode, RESOURCE.INVOICE, ACTION.UPDATE);
-  // 无条件查找: 读放开后越权写必须显式 403 (而非 owner 过滤出 404 掩盖存在性)
+  // 事务外预检只用于快速反馈；权威状态、归属、金额门控都在事务内行锁后重读。
   const inv = await prisma.invoice.findFirst({
     where: { id, deletedAt: null },
     include: { contract: { select: { ownerUserId: true } } }
   });
   if (!inv) throw new ApiError(ERROR_CODES.NOT_FOUND, "发票不存在", 404);
-  // 写守门: SALES/EXPERT 只能改自己合同下的发票 (非受限角色直接放行)
   assertRecordWritable(user, inv.contract?.ownerUserId, "发票");
-  // 状态机门控: admin 任意态可改; 非 admin 仅 DRAFT 可改 (与 server/services/contract/crud.ts:248 一致)
-  if (user.roleCode !== "ADMIN" && inv.status !== "DRAFT" && inv.status !== "REJECTED") {
-    throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, "当前状态不可修改", 403);
+  if (inv.status !== "DRAFT" && inv.status !== "REJECTED") {
+    throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, "仅草稿或已驳回发票可编辑；已开票发票请走红冲，待审发票请先撤回", 403);
   }
 
-  // 防御: 即使 schema 允许 partial(), service 层也显式丢弃不可更新字段, 防止 spread 时写进 DB
-  const safeInput = { ...input } as Record<string, unknown>;
-  delete safeInput.contractId;
-  delete safeInput.invoiceNo;
-  delete safeInput.status;
-  delete safeInput.customerId;
-  delete safeInput.customerName;
-  delete safeInput.applicantUserId;
-  delete safeInput.createdById;
-  delete safeInput.updatedById;
-
-  let taxAmount = inv.taxAmount;
-  let amountExcludingTax = inv.amountExcludingTax;
-  const newAmount = safeInput.amount as number | undefined;
-  const newTaxRate = safeInput.taxRate as number | undefined;
-  if (newAmount !== undefined || newTaxRate !== undefined) {
-    const r = calcTaxBreakdown(newAmount ?? inv.amount, newTaxRate ?? inv.taxRate);
-    taxAmount = r.taxAmount;
-    amountExcludingTax = r.amountExcludingTax;
+  if (input.invoiceType === "VAT_SPECIAL" && input.titleType === "PERSONAL") {
+    throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "个人抬头不可开增值税专用发票", 422);
   }
+
+  const newAmount = input.amount;
+  const newTaxRate = input.taxRate;
 
   return prisma.$transaction(async (tx) => {
-    // P1-1: 改 amount 时重新跑 R-08, 防止"DRAFT 100 → 改 1000000 → 提交 → 财务开票"绕过合同总额
+    // 锁顺序与 createInvoice / confirmPayment 一致：先合同、后发票，避免并发反向死锁。
+    const contracts = await tx.$queryRaw<Array<{ totalAmount: Prisma.Decimal }>>`
+      SELECT "totalAmount" FROM "Contract" WHERE id = ${inv.contractId} AND "deletedAt" IS NULL FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${id} AND "deletedAt" IS NULL FOR UPDATE`;
+    const contract = contracts[0];
+    if (!contract) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
+
+    const current = await tx.invoice.findFirst({
+      where: { id, deletedAt: null },
+      include: { contract: { select: { ownerUserId: true } } },
+    });
+    if (!current) throw new ApiError(ERROR_CODES.NOT_FOUND, "发票不存在", 404);
+    assertRecordWritable(user, current.contract?.ownerUserId, "发票");
+    if (current.status !== "DRAFT" && current.status !== "REJECTED") {
+      throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, "仅草稿或已驳回发票可编辑；已开票发票请走红冲，待审发票请先撤回", 403);
+    }
+
+    const effectiveType = input.invoiceType ?? current.invoiceType;
+    const effectiveTitleType = input.titleType ?? current.titleType;
+    if (effectiveType === "VAT_SPECIAL" && effectiveTitleType === "PERSONAL") {
+      throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "个人抬头不可开增值税专用发票", 422);
+    }
+
+    const r = newAmount !== undefined || newTaxRate !== undefined
+      ? calcTaxBreakdown(newAmount ?? current.amount, newTaxRate ?? current.taxRate)
+      : { taxAmount: current.taxAmount, amountExcludingTax: current.amountExcludingTax };
+    const taxAmount = r.taxAmount;
+    const amountExcludingTax = r.amountExcludingTax;
+
     if (newAmount !== undefined) {
-      // 先锁合同行 (FOR UPDATE), 与 createInvoice / assertWithinContractLimit 同一序列化点,
-      // 消除并发改金额的复检窗口
-      const contracts = await tx.$queryRaw<Array<{ totalAmount: Prisma.Decimal }>>`
-        SELECT "totalAmount" FROM "Contract" WHERE id = ${inv.contractId} FOR UPDATE`;
-      const contract = contracts[0];
-      if (!contract) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
-      // R-08 口径与 createInvoice 对齐 (含 PENDING_FINANCE), 排除自身
       const issued = await tx.invoice.aggregate({
         where: {
-          contractId: inv.contractId,
+          contractId: current.contractId,
           status: { in: [...INVOICE_LIMIT_COUNTED_STATUSES] },
           deletedAt: null,
           NOT: { id }
@@ -269,21 +403,15 @@ export async function updateInvoice(user: SessionUser, id: string, input: Invoic
           422
         );
       }
-      // P0-1: 改小金额时复检 R-11(per-invoice 累计回款 ≤ 发票金额)
-      // 仅当 newAmount < inv.amount 时需要校验(升额时原回款 ≤ oldAmount < newAmount, R-11 自动满足)
-      // 复检范围: 该发票关联的 PLANNED(手工, 排除开票时系统预建 -PLANNED 后缀) +
-      //   CONFIRMED + RECONCILED; 系统预建 PLANNED 已在下方 updateMany 同步到 newAmount
-      // 复检时机: 在 autoAdjustPlannedPayment 之前, 避免回滚/二次提交
-      // TOL: 来自外层 (line 199), 统一使用 MONEY_TOLERANCE
-      if (new Prisma.Decimal(newAmount.toString()).lessThan(inv.amount.toString())) {
+      // 改小金额时复检 R-11（已确认/已对账 + 手工在途 PLANNED，不含系统预建计划）
+      if (new Prisma.Decimal(newAmount.toString()).lessThan(current.amount.toString())) {
         const paymentSum = await tx.payment.aggregate({
           where: {
             invoiceId: id,
             deletedAt: null,
             OR: [
               { status: { in: ["CONFIRMED", "RECONCILED"] } },
-              // 手工 PLANNED 计入, 系统预建 -PLANNED 不计入(下方会 updateMany 同步)
-              { status: "PLANNED", paymentNo: { not: { endsWith: "-PLANNED" } } }
+              manualPlannedPaymentWhere(),
             ]
           },
           _sum: { amount: true }
@@ -298,24 +426,34 @@ export async function updateInvoice(user: SessionUser, id: string, input: Invoic
         }
       }
     }
-    const attachments = input.attachments
-      ? await resolveAttachmentSnapshots(input.attachments, "Invoice", id, tx)
+    if (input.attachments !== undefined) assertTrustedLegacyAttachments(input.attachments, current.attachments);
+    const attachments = input.attachments !== undefined
+      ? await resolveAttachmentSnapshots(input.attachments, "Invoice", id, tx, user.id)
       : undefined;
+    const nullableDate = (v: string | null | undefined) =>
+      v === undefined ? undefined : v === null ? null : new Date(v);
+
     let updated;
     try {
       updated = await tx.invoice.update({
-        // 状态门控原子化: 事务外 :142 的读只是友好预判, 真正的门控在这里——
-        // 非 admin 带 status 条件更新, 并发下 DRAFT→他态后这里撞 P2025
-        where: user.roleCode === "ADMIN" ? { id } : { id, status: { in: ["DRAFT", "REJECTED"] } },
+        where: { id, status: { in: ["DRAFT", "REJECTED"] } },
         data: {
-          ...(safeInput as InvoiceUpdateInput),
-          applyDate: input.applyDate ? new Date(input.applyDate) : undefined,
-          expectedIssueDate: input.expectedIssueDate ? new Date(input.expectedIssueDate) : undefined,
-          dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
+          invoiceType: input.invoiceType,
+          titleType: input.titleType,
+          titleName: input.titleName,
           amount: newAmount,
           taxRate: newTaxRate,
           taxAmount,
           amountExcludingTax,
+          applyDate: input.applyDate ? new Date(input.applyDate) : undefined,
+          expectedIssueDate: nullableDate(input.expectedIssueDate),
+          dueDate: nullableDate(input.dueDate),
+          taxNo: nullableText(input.taxNo),
+          bankName: nullableText(input.bankName),
+          bankAccount: nullableText(input.bankAccount),
+          address: nullableText(input.address),
+          phone: nullableText(input.phone),
+          remark: nullableText(input.remark),
           attachments,
           updatedById: user.id
         }
@@ -326,12 +464,28 @@ export async function updateInvoice(user: SessionUser, id: string, input: Invoic
       }
       throw e;
     }
-    if (newAmount !== undefined) {
-      // 系统预建 PLANNED 回款 (issue 时按发票全额自动创建, paymentNo 以 -PLANNED 结尾) 是旧金额快照,
-      // 改金额后同步; 手工登记的 PLANNED 不动 (用户自己负责)
-      await tx.payment.updateMany({
-        where: { invoiceId: id, status: "PLANNED", paymentNo: { endsWith: "-PLANNED" }, deletedAt: null },
-        data: { amount: newAmount, updatedById: user.id }
+
+    const diff = buildInvoiceDiff(
+      current as unknown as Record<string, unknown>,
+      updated as unknown as Record<string, unknown>,
+    );
+    if (diff) {
+      await audit(tx, {
+        actorId: user.id,
+        action: "INVOICE_UPDATE",
+        entity: "Invoice",
+        entityId: id,
+        before: diff.b,
+        after: diff.a,
+      });
+      await tx.invoiceAuditLog.create({
+        data: {
+          invoiceId: id,
+          actorId: user.id,
+          action: "UPDATE",
+          before: diff.b as Prisma.InputJsonValue,
+          after: diff.a as Prisma.InputJsonValue,
+        },
       });
     }
     return updated;
@@ -339,6 +493,6 @@ export async function updateInvoice(user: SessionUser, id: string, input: Invoic
 }
 
 // 状态机：submit / issue / reject / void / red-flush
-// 主体改走 server/services/status-machine.ts:runTransitionInTx, 复杂副作用(自动建 PLANNED Payment / 自动退款)
+// 主体改走 server/services/status-machine.ts:runTransitionInTx, 复杂副作用(自动建 PLANNED Payment)
 // 在 transition 之后在同一个 tx 内执行. 5 个 arm 的状态迁移分别传 from / to, 状态不匹配保留原
 // ENTITY_IMMUTABLE 403 错误码(同原代码).

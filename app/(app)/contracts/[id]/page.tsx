@@ -9,6 +9,8 @@ import type { Contract as ContractEntity } from "@/lib/types/entities";
 import type { BillingStatus, PaymentProgressStatus } from "@/lib/types/enums";
 import useSWR from "swr";
 import { useSession } from "next-auth/react";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { businessDaysUntilEnd, isContractPastEnd } from "@/lib/contract/schedule";
 import { useState } from "react";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
@@ -184,7 +186,7 @@ export default function ContractDetailPage() {
   const goBack = useGoBack("/contracts");
   const { isMobile } = useResponsive();
   const { data: contract, error, isLoading, mutate } = useSWR<ContractEntity>(`/api/contracts/${id}`);
-  const { data: overview } = useSWR<Overview>(`/api/contracts/${id}/overview`);
+  const { data: overview, mutate: mutateOverview } = useSWR<Overview>(`/api/contracts/${id}/overview`);
   const { data: session } = useSession();
   const { run } = useActionCall({ baseUrl: `/api/contracts/${id}`, reload: () => mutate() });
   const { message: msg, modal } = AntdApp.useApp();
@@ -240,18 +242,16 @@ export default function ContractDetailPage() {
   // 阈值与 tryAutoClose 同口径 (总额 100%), 是 UI 提示不是业务门。
   const settledPreExpiry = (() => {
     if (contract.status !== "ACTIVE") return false;
-    if (!contract.endDate) return false;
-    if (new Date(contract.endDate).getTime() < Date.now()) return false;
+    if (!contract.endDate || isContractPastEnd(contract.endDate)) return false;
     const t = overview?.totals;
     if (!t) return false;
     const total = Number(t.totalAmount);
     if (!(total > 0)) return false;
-    return Number(t.invoicedAmount) >= total && Number(t.paidAmount) >= total;
+    return Number(t.invoicedAmount) + 0.01 >= total && Number(t.paidAmount) + 0.01 >= total;
   })();
   const daysUntilExpiry = (() => {
     if (!contract.endDate) return null;
-    const ms = new Date(contract.endDate).getTime() - Date.now();
-    return Math.max(0, Math.ceil(ms / 86_400_000));
+    return Math.max(0, businessDaysUntilEnd(contract.endDate));
   })();
 
   const handleClose = async () => {
@@ -315,8 +315,8 @@ export default function ContractDetailPage() {
       content: (
         <div style={{ paddingTop: 8 }}>
           <div>
-            开票 + 回款都足额时, 或合同 endDate &lt; now 时, 系统会自动完结 (reviewComment
-            记为 <code>completed</code> / <code>expired</code>), 不需要手动操作。
+            服务止期结束（东八区次日 0 点起）且开票净额、确认回款均达 100%（容差 0.01 元）时，系统才会自动完结（reviewComment
+            记为 <code>completed</code>）；过期未结清不会自动强关。
           </div>
           <div style={{ marginTop: 8 }}>
             本按钮仅在业务需要"提前终止"时使用, reviewComment 将记为 <code>terminated</code>。
@@ -330,6 +330,12 @@ export default function ContractDetailPage() {
   const isAdmin = (session?.user as { roleCode?: string })?.roleCode === "ADMIN";
   // 完结补开/补录入口仅 ADMIN/FINANCE 可见 (与开票/回款新建页的 force 旁路口径一致)
   const roleCode = (session?.user as { roleCode?: string } | undefined)?.roleCode;
+  const permissions = session?.user?.permissions ?? [];
+  const canUpdateContract = hasPermissionInList(permissions, RESOURCE.CONTRACT, ACTION.UPDATE);
+  const canDeleteContract = hasPermissionInList(permissions, RESOURCE.CONTRACT, ACTION.DELETE);
+  const canCreateInvoice = hasPermissionInList(permissions, RESOURCE.INVOICE, ACTION.CREATE);
+  const canCreatePayment = hasPermissionInList(permissions, RESOURCE.PAYMENT, ACTION.CREATE);
+  const canExportContract = hasPermissionInList(permissions, RESOURCE.CONTRACT, ACTION.EXPORT);
   const canBackfill = roleCode === "ADMIN" || roleCode === "FINANCE";
   const canManageAttachments =
     isAdmin || (!!me && (contract.ownerUserId === me || contract.signerId === me));
@@ -451,14 +457,14 @@ export default function ContractDetailPage() {
     {
       key: "deliverables",
       label: <span>交付物 ({overview?.deliverableAttachments.length ?? 0})</span>,
-      children: <DeliverablesTab id={id} contract={contract} overview={overview} onRefresh={mutate} />
+          children: <DeliverablesTab id={id} contract={contract} overview={overview} onRefresh={() => { void mutateOverview(); }} />
     },
     {
       key: "invoices",
       label: <span>开票 ({t?.invoiceCount ?? 0})</span>,
       children: (
         <ProCard>
-          {(contract.status === "ACTIVE" || (contract.status === "CLOSED" && canBackfill)) && (
+          {canCreateInvoice && (contract.status === "ACTIVE" || (contract.status === "CLOSED" && canBackfill)) && (
             <div style={{ textAlign: "right", marginBottom: 8 }}>
               <Button size="small" onClick={() => router.push(`/invoices/new?contractId=${id}`)}>
                 {contract.status === "CLOSED" ? "补开发票" : "新建开票"}
@@ -476,7 +482,7 @@ export default function ContractDetailPage() {
               sticky={isMobile}
               onRow={(r) => ({ onClick: () => router.push(`/invoices/${r.id}`), style: { cursor: "pointer" } })}
               columns={[
-                { title: "发票号", dataIndex: "invoiceNo", width: 180 },
+                { title: "发票号", dataIndex: "invoiceNo", width: 180, render: (v, r) => <Link href={`/invoices/${r.id}`} onClick={(e) => e.stopPropagation()}>{v}</Link> },
                 { title: "金额", dataIndex: "amount", width: 140, render: (_, r) => <CurrencyCell value={r.amount as string} /> },
                 { title: "申请日", dataIndex: "applyDate", width: 140, render: (_, r) => <DateTimeCell value={r.applyDate as string} /> },
                 { title: "开票日", dataIndex: "actualIssueDate", width: 140, render: (v) => v ? <DateTimeCell value={v as string} /> : "—" },
@@ -491,7 +497,7 @@ export default function ContractDetailPage() {
       label: <span>回款 ({t?.paymentCount ?? 0})</span>,
       children: (
         <ProCard>
-          {(contract.status === "ACTIVE" || (contract.status === "CLOSED" && canBackfill)) && (
+          {canCreatePayment && (contract.status === "ACTIVE" || (contract.status === "CLOSED" && canBackfill)) && (
             <div style={{ textAlign: "right", marginBottom: 8 }}>
               <Button size="small" onClick={() => router.push(`/payments/new?contractId=${id}`)}>
                 {contract.status === "CLOSED" ? "补录回款" : "登记回款"}
@@ -509,7 +515,7 @@ export default function ContractDetailPage() {
               sticky={isMobile}
               onRow={(r) => ({ onClick: () => router.push(`/payments/${r.id}`), style: { cursor: "pointer" } })}
               columns={[
-                { title: "回款单号", dataIndex: "paymentNo", width: 180 },
+                { title: "回款单号", dataIndex: "paymentNo", width: 180, render: (v, r) => <Link href={`/payments/${r.id}`} onClick={(e) => e.stopPropagation()}>{v}</Link> },
                 { title: "金额", dataIndex: "amount", width: 140, render: (_, r) => <CurrencyCell value={r.amount as string} /> },
                 { title: "到账日", dataIndex: "receiveDate", width: 140, render: (_, r) => <DateTimeCell value={r.receiveDate as string} /> },
                 { title: "状态", dataIndex: "status", width: 100, render: (_, r) => <StatusTag status={r.status as string} domain="payment" /> }
@@ -568,11 +574,11 @@ export default function ContractDetailPage() {
         }
         actions={
           <Space wrap>
-            <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/contracts/${id}/pdf`)}>导出 PDF</Button>
-            {(isAdmin || (contract.status === "DRAFT" && contract.ownerUserId === me)) && (
+            {canExportContract && <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/contracts/${id}/pdf`)}>导出 PDF</Button>}
+            {canUpdateContract && (isAdmin || (contract.status === "DRAFT" && contract.ownerUserId === me)) && (
               <Button onClick={() => router.push(`/contracts/${id}/edit`)}>编辑</Button>
             )}
-            {allowed.map((a) => (
+            {canUpdateContract && allowed.map((a) => (
               <Button
                 key={a}
                 type="primary"
@@ -585,7 +591,7 @@ export default function ContractDetailPage() {
                 {a === "check-publish" ? "检查是否可发布" : a === "close" ? "完结" : a}
               </Button>
             ))}
-            {isAdmin && (
+            {isAdmin && canDeleteContract && (
               <EntityDeleteButton
                 entity="contract"
                 id={id}

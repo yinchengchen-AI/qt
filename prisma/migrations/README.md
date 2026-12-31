@@ -6,7 +6,7 @@
 ## 1. 不可变与演进规则
 
 - **禁改历史文件**：已合并迁移改一个字节都会改变 checksum，导致其他环境 `prisma migrate deploy` 校验失败或报 drift。删字段/删表/补权限/补索引用新迁移（`ALTER TABLE ... DROP COLUMN` / `DROP TABLE` / 幂等 `GRANT` / `CREATE INDEX`）。
-- **新目录排序必须在最后**：目录名按字符串字典序执行。当前最后一个目录是 `202612311210_message_archive_grant_qt_app`；新迁移使用更大的时间戳前缀（如 `YYYYMMDDHHMM_<name>` 并保证与同批次已有目录字典序递增），不要把新迁移命名成插到历史中间的日期——下表序号也才会保持追加稳定。
+- **新目录排序必须在最后**：目录名按字符串字典序执行。新迁移使用大于当前最大目录前缀的时间戳（如 `YYYYMMDDHHMM_<name>`，同批次多个目录保持字典序递增），排在当前最后目录之后；不要把新迁移命名成插到历史中间的日期——下表序号也才会保持追加稳定。
 - **表级 GRANT 给 `qt_app`（强制）**：`qt_app` 的 `BYPASSRLS` 只旁路 RLS，不旁路表级权限。`DunningNote`（#32 建表、#33 补授权）和 `MessageArchive`（#44 建表、#66 补授权）都出过生产/任务 `42501 permission denied` 事故。所有 `CREATE TABLE` 迁移末尾必须加幂等授权，推荐带角色存在保护（兼容无 `qt_app` 的临时 dev 实例）：
 
 ```sql
@@ -38,7 +38,7 @@ END $$;
 
 3. **为什么 `scripts/prod/deploy.sh` 的日常迁移步骤不替代它**：`deploy.sh` 内联迁移只内联兜底 `20260630`（且 fallback 的 `psql` 用 `.env` 的 `DATABASE_URL`），不兜底 `20260817`。现有生产库早已越过这两个迁移所以日常无碍；全新库必须先走包装脚本引导。
 
-## 3. 迁移完整索引（当前 66 个目录）
+## 3. 迁移完整索引（序号按目录字典序递增）
 
 序号 `#` 是当前字典序位置（新增迁移排在最后时不改变旧序号）。`prisma/migrations/` 根下的 `migration_lock.toml` 指定 provider 为 `postgresql`，同样不要改。
 
@@ -109,13 +109,15 @@ END $$;
 | 63 | `202612280001_ai_usage_profiles_feedback` | AiUsageLog 补场景模型/缓存命中/推理/页数/反馈字段，AiResponseCache 补 model | `AiUsageLog`、`AiResponseCache` |
 | 64 | `202612280002_contract_ocr_ai_task` | 建 ContractOcrResult（OCR 缓存）与 AiTask 异步 AI 任务表（含 qt_app GRANT） | `ContractOcrResult`、`AiTask` |
 | 65 | `202612290001_system_menu_redesign` | 系统治理重构：建 SystemConfig / JobRun / AiUsageDailyStat / ArchiveBatch，信用代码改部分唯一，一次性幂等合并新菜单角色权限 | `SystemConfig`、`JobRun`、`AiUsageDailyStat`、`ArchiveBatch`、`Customer`、`OperationLog` 等 7 项 |
-| 66 | `202612311210_message_archive_grant_qt_app` | 短锁事务幂等回填 MessageArchive 给 qt_app 的 GRANT（当前最后一条迁移，测试锁定） | `MessageArchive` |
+| 66 | `202612311210_message_archive_grant_qt_app` | 短锁事务幂等回填 MessageArchive 给 qt_app 的 GRANT | `MessageArchive` |
+| 67 | `202612311300_finance_safety_foundation` | MessageType 增加 PAYMENT_RETURNED；Payment 增加 `origin` 并回填存量系统预建计划，建 `(origin, status)` 索引 | `MessageType` enum、`Payment` |
+| 68 | `202612311301_attachment_upload_integrity` | Attachment 增加 `uploadCompletedAt`（存量回填兼容，新 presign 行由上传代理 PUT 成功后才写入） | `Attachment` |
 
 ## 4. 三个特别需要记住的历史点
 
 - **`_Contract_status_simplify_bak`**：#20 状态简化时把旧 `Contract.status` 备份进过一张备份表；历史上代码/SQL 已不依赖它，但它是否在具体库仍存在、是否清理属于运维数据保留决策——未经授权不要 `DROP` 任何 `_bak` 表，也不要在代码里依赖它。
 - **`20260630` 的已知失败与 `resolve`**：#29 原 SQL 在 fresh DB 上的预期失败由 `scripts/shared/migrate-deploy.sh` 显式识别并补完剩余 DDL；**其他迁移即使报“已存在/缺表”也先查真实原因，不要照抄 `resolve --applied`**。
-- **下次新增迁移必改的测试耦合**：`tests/unit/server/message-archive-grant-migration.test.ts` 第一个用例明确断言 `migrationDirs[migrationDirs.length - 1]` 等于 `202612311210_message_archive_grant_qt_app`（#66）。因此**下次只要新增排序在 #66 后面的迁移目录，Vitest 就会在这里失败**。新增下一条迁移的 PR 必须同步把这句“全局最后一个”断言改为合理的相对顺序约束（例如仍断言 `targetDirs[0] > "202612290001_system_menu_redesign"`，保留 `targetDirs` 长度 1、GRANT 合同和 #44 SHA-256 断言）；**绝不要为了过测试把新迁移命名插到 #66 前面**。
+- **热修迁移测试只锁相对约束**：`tests/unit/server/message-archive-grant-migration.test.ts` 已改为校验 #66 目录唯一、排在 `202612290001_system_menu_redesign` 之后、GRANT 合同与 #44 SHA-256 不变，不再要求它位于 `migrationDirs` 末位。新增排在 #67 之后的迁移无需修改该断言，只需把新目录排在当前最后目录之后并在上表追加索引；**绝不要为了排序把新迁移命名插到历史目录中间**。
 
 ## 5. 常用只读检查命令
 

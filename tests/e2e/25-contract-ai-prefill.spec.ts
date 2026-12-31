@@ -30,8 +30,7 @@ test.beforeAll(async ({ browser }) => {
   customerName = c.name;
   for (let i = 0; i < 12; i++) {
     const att = await prisma.attachment.create({
-      data: {
-        objectKey: `${TAG}/${i}.pdf`, bucket: "e2e-mock", originalName: `${TAG}-合同-${i}.pdf`,
+      data: { uploadCompletedAt: new Date(), objectKey: `${TAG}/${i}.pdf`, bucket: "e2e-mock", originalName: `${TAG}-合同-${i}.pdf`,
         mimeType: "application/pdf", size: tinyPdf().length, uploadedById: salesId
       }
     });
@@ -49,7 +48,7 @@ test.beforeAll(async ({ browser }) => {
   });
   draftContractId = draft.id;
   const da = await prisma.attachment.create({
-    data: { objectKey: `${TAG}/draft.pdf`, bucket: "e2e-mock", originalName: `${TAG}-draft.pdf`, mimeType: "application/pdf", size: tinyPdf().length, uploadedById: salesId, contractId: draft.id }
+    data: { uploadCompletedAt: new Date(), objectKey: `${TAG}/draft.pdf`, bucket: "e2e-mock", originalName: `${TAG}-draft.pdf`, mimeType: "application/pdf", size: tinyPdf().length, uploadedById: salesId, contractId: draft.id }
   });
   draftAttachmentId = da.id;
   await prisma.contract.update({

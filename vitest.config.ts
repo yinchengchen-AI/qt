@@ -9,6 +9,7 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
+    globalSetup: ["./tests/helpers/vitest-global-setup.ts"],
     // 数据库 fixture 共享同一实例，测试文件必须串行执行。
     fileParallelism: false,
     include: ["tests/**/*.test.ts"],

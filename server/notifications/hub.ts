@@ -11,6 +11,7 @@
 // 多实例扩展(本期不做):切换 Redis pub/sub,API 形状不变。
 // 心跳 25s 避免 idle 60s nginx/proxy 切断。
 import { logger } from "@/lib/shared/logger";
+import { kickScopeStorage } from "./kick-context";
 
 export type MessageRowPayload = {
   id: string;
@@ -147,7 +148,8 @@ const pendingKickUsers = hubRuntime.pendingKickUsers;
 
 /** 将 userIds 入队等待 flush (事务内 emit 调用)。 */
 export function queueKickKick(userIds: string[]): void {
-  for (const uid of userIds) pendingKickUsers.add(uid);
+  const target = kickScopeStorage.getStore() ?? pendingKickUsers;
+  for (const uid of userIds) target.add(uid);
 }
 
 /** 将所有排队的 userIds 执行 broadcastKick 并清空队列;返回成功推送的连接总数。 */

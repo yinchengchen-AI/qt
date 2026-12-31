@@ -53,7 +53,7 @@ describe("AI 任务与 OCR 持久化 (真实 PG)", () => {
   it("软删附件在同一事务删除派生 OCR 全文, 不泄露残留缓存", async () => {
     if (!dbReachable || !userId) return;
     const att = await prisma.attachment.create({
-      data: { objectKey: `${TAG}/file.pdf`, bucket: "test", originalName: "测试合同.pdf", mimeType: "application/pdf", size: 100, uploadedById: userId }
+      data: { uploadCompletedAt: new Date(), objectKey: `${TAG}/file.pdf`, bucket: "test", originalName: "测试合同.pdf", mimeType: "application/pdf", size: 100, uploadedById: userId }
     });
     attIds.push(att.id);
     await prisma.contractOcrResult.create({

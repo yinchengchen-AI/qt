@@ -28,6 +28,17 @@ function makeMockTx(opts: { paymentSum?: number | string; updatedCount?: number 
       { totalAmount: new Prisma.Decimal(10000) } // FOR UPDATE 返回合同总额
     ]),
     invoice: {
+      findFirst: vi.fn(async () => ({
+        id: "inv-1",
+        contractId: "c-1",
+        invoiceNo: "TEST-I-001",
+        amount: new Prisma.Decimal(1000),
+        taxRate: new Prisma.Decimal(0.06),
+        taxAmount: new Prisma.Decimal("56.60"),
+        amountExcludingTax: new Prisma.Decimal("943.40"),
+        status: "DRAFT",
+        contract: { ownerUserId: "u-admin" },
+      })),
       aggregate: vi.fn(async () => ({ _sum: { amount: 0 } })),
       update: vi.fn(async () => ({
         id: "inv-1",
@@ -49,6 +60,12 @@ function makeMockTx(opts: { paymentSum?: number | string; updatedCount?: number 
     },
     attachment: {
       updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    invoiceAuditLog: {
+      create: vi.fn(async () => ({})),
+    },
+    operationLog: {
+      create: vi.fn(async () => ({})),
     },
   } as unknown as Prisma.TransactionClient;
 }

@@ -26,13 +26,20 @@ const REGISTRY: Record<string, MessageBuilder> = {
     link: { kind: "contract", id: p.contractId }
   }),
   INVOICE_OVERDUE_PAYMENT: (p) => ({
-    title: `发票 ${p.invoiceNo} 已开票 ${p.daysOverdue} 天，剩余未回款 ¥${p.remaining}`,
+    title: p.dueBased
+      ? `发票 ${p.invoiceNo} 已逾期 ${p.daysOverdue} 天，剩余未回款 ¥${p.remaining}`
+      : `发票 ${p.invoiceNo} 已开票 ${p.daysSinceIssue ?? p.daysOverdue} 天，剩余未回款 ¥${p.remaining}`,
     content: `客户：${p.customerName}`,
     link: { kind: "invoice", id: p.invoiceId }
   }),
   PAYMENT_RECEIVED: (p) => ({
     title: `客户 ${p.customerName} 回款 ¥${p.amount} 已确认`,
     content: `回款单号：${p.paymentNo}`,
+    link: { kind: "payment", id: p.paymentId }
+  }),
+  PAYMENT_RETURNED: (p) => ({
+    title: `回款单 ${p.paymentNo} 已退回重录`,
+    content: `退回原因：${p.reason ?? "-"}，请及时核对后联系财务重新确认`,
     link: { kind: "payment", id: p.paymentId }
   }),
   INVOICE_ISSUED: (p) => ({

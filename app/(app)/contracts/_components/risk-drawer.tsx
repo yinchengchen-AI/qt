@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { Button, Drawer, List, Space, Tag, Typography } from "antd";
@@ -43,11 +43,14 @@ function RiskDetailView({ contractId, contractNo, onBack }: { contractId: string
   );
 }
 
-type Props = { open: boolean; onClose: () => void };
+type Props = { open: boolean; onClose: () => void; initialContractId?: string | null };
 
 /** 风险抽屉: MEDIUM+ 风险合同列表 → 单合同风险详情 (雷达 + 趋势 + 建议) */
-export function RiskDrawer({ open, onClose }: Props) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+export function RiskDrawer({ open, onClose, initialContractId }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(initialContractId ?? null);
+  useEffect(() => {
+    if (open) setSelectedId(initialContractId ?? null);
+  }, [open, initialContractId]);
   const { data: risks = [], isLoading } = useSWR<ContractRisk[]>(
     open ? "/api/contracts/my-risk" : null,
     fetcher
@@ -81,6 +84,14 @@ export function RiskDrawer({ open, onClose }: Props) {
           renderItem={(r) => (
             <List.Item
               style={{ cursor: "pointer" }}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setSelectedId(r.contractId);
+                }
+              }}
               onClick={() => setSelectedId(r.contractId)}
               actions={[<RightOutlined key="go" style={{ fontSize: 10, color: "rgba(0,0,0,0.45)" }} />]}
             >

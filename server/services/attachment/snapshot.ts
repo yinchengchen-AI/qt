@@ -15,6 +15,29 @@ import type { Prisma } from "@prisma/client";
 const LEGACY_PREFIX = "legacy-";
 export const MAX_PER_ENTITY = 5;
 
+/**
+ * legacy-* 快照只允许保留“父单据既有快照里已经存在”的历史条目，绝不接受客户端新编一个 legacy id
+ * 来冒充附件数量（例如绕过合同自动发布的“至少 1 个附件”门槛）。
+ */
+export function assertTrustedLegacyAttachments(
+  raw: RawAttachment[],
+  existingSnapshot?: unknown,
+): void {
+  const allowed = new Set<string>();
+  if (Array.isArray(existingSnapshot)) {
+    for (const item of existingSnapshot) {
+      if (item && typeof item === "object") {
+        const id = (item as { id?: unknown }).id;
+        if (typeof id === "string" && id.startsWith(LEGACY_PREFIX)) allowed.add(id);
+      }
+    }
+  }
+  const forged = raw.find((r) => r.id.startsWith(LEGACY_PREFIX) && !allowed.has(r.id));
+  if (forged) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "无效的历史附件标识，请通过上传附件添加", 400);
+  }
+}
+
 export type AttachmentBind = "Contract" | "Invoice";
 
 export type RawAttachment = {
@@ -46,10 +69,14 @@ export async function resolveAttachmentSnapshots(
   bind: AttachmentBind,
   entityId: string,
   tx: Prisma.TransactionClient,
+  actorUserId?: string,
 ): Promise<Prisma.InputJsonValue> {
   if (raw.length === 0) return [] as unknown as Prisma.InputJsonValue;
   if (raw.length > MAX_PER_ENTITY) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `附件最多 ${MAX_PER_ENTITY} 个`, 400);
+  }
+  if (new Set(raw.map((r) => r.id)).size !== raw.length) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "附件列表存在重复项", 400);
   }
   const legacyEntries = raw.filter((r) => r.id.startsWith(LEGACY_PREFIX));
   const realEntries = raw.filter((r) => !r.id.startsWith(LEGACY_PREFIX));
@@ -62,21 +89,29 @@ export async function resolveAttachmentSnapshots(
       select: {
         id: true, originalName: true, mimeType: true, size: true,
         uploadedById: true, uploadedAt: true, contractId: true, invoiceId: true,
+        employeeProfileId: true, uploadCompletedAt: true,
       },
     });
     if (found.length !== ids.length) {
       throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "附件 id 无效或已删除", 400);
     }
-    // 绑定到当前 entity: 没绑过 -> 绑过来
-    const toBind = found.filter((a) => !a.contractId && !a.invoiceId);
+    if (found.some((a) => !a.uploadCompletedAt)) {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "附件尚未上传完成，请等待上传成功后再保存", 422);
+    }
+    // 绑定到当前 entity: 没绑过且不属于员工档案 -> 绑过来；临时附件只能由上传者本人绑定
+    const toBind = found.filter((a) => !a.contractId && !a.invoiceId && !a.employeeProfileId);
     if (toBind.length > 0) {
+      if (actorUserId && toBind.some((a) => a.uploadedById !== actorUserId)) {
+        throw new ApiError(ERROR_CODES.FORBIDDEN, "不能绑定他人上传的临时附件", 403);
+      }
       await tx.attachment.updateMany({
-        where: { id: { in: toBind.map((a) => a.id) }, contractId: null, invoiceId: null },
+        where: { id: { in: toBind.map((a) => a.id) }, contractId: null, invoiceId: null, employeeProfileId: null },
         data: bind === "Contract" ? { contractId: entityId } : { invoiceId: entityId },
       });
     }
     // 已绑当前 entity -> 放过; 已绑其它 -> 拒绝
     const isConflict = (a: typeof found[number]): boolean => {
+      if (a.employeeProfileId) return true;
       if (bind === "Contract") {
         if (a.invoiceId) return true;
         if (a.contractId && a.contractId !== entityId) return true;

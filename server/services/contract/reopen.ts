@@ -5,7 +5,7 @@ import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { ownerEq } from "@/server/auth/ownership";
-import { audit } from "@/server/audit";
+import { runTransitionInTx } from "@/server/services/status-machine";
 
 /**
  * 合同重新打开的原因枚举. 用于 reopenContract 接口, 写进 ContractReviewLog.comment
@@ -59,47 +59,36 @@ export async function reopenContract(
   }
 
   return prisma.$transaction(async (tx) => {
-    // 用 ownerEq 跟其它 service 一致; ADMIN 是全可见, 这里不影响行为但保持统一
-    const c = await tx.contract.findFirst({
-      where: { id, deletedAt: null, ...ownerEq(user) },
-      select: { id: true, status: true, contractNo: true, totalAmount: true, endDate: true, ownerUserId: true },
-    });
-    if (!c) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
-    if (c.status !== "CLOSED") {
-      throw new ApiError(
-        ERROR_CODES.ENTITY_IMMUTABLE,
-        `当前状态 ${c.status} 不可重新打开（须 CLOSED）`,
-        403,
-      );
-    }
-
-    const before = { status: c.status };
     const noteSuffix = reasonNote?.trim() ? `:${reasonNote.trim().slice(0, 200)}` : "";
-    const updated = await tx.contract.update({
-      where: { id },
-      data: {
-        status: "ACTIVE",
+    const result = await runTransitionInTx(tx, {
+      entity: "Contract",
+      loadInTx: (t) => t.contract.findFirst({
+        where: { id, deletedAt: null, ...ownerEq(user) },
+      }),
+      from: ["CLOSED"],
+      to: "ACTIVE",
+      extraData: () => ({
         // 用 "reopened:<reason>" 前缀作为审计标记, 后续查询/统计可识别
         reviewComment: `reopened:${reason}${noteSuffix}`,
         updatedById: user.id,
-      },
-    });
-    await tx.contractReviewLog.create({
-      data: {
-        contractId: id,
+      }),
+      reviewLog: () => ({
         reviewerId: user.id,
         action: "MANUAL_REOPEN",
         comment: `数据修复:从 CLOSED 重新打开为 ACTIVE. reason=${reason}${reasonNote ? ` (${reasonNote})` : ""}`,
+      }),
+      audit: (c) => ({
+        actorId: user.id,
+        action: "CONTRACT_MANUAL_REOPEN",
+        before: { status: c.status },
+        after: { status: "ACTIVE", reason, reasonNote: reasonNote ?? null },
+      }),
+      mismatchError: {
+        code: ERROR_CODES.ENTITY_IMMUTABLE,
+        status: 403,
+        message: (c) => `当前状态 ${c.status} 不可重新打开（须 CLOSED）`,
       },
     });
-    await audit(tx, {
-      actorId: user.id,
-      action: "CONTRACT_MANUAL_REOPEN",
-      entity: "Contract",
-      entityId: id,
-      before,
-      after: { status: "ACTIVE", reason, reasonNote: reasonNote ?? null },
-    });
-    return updated;
+    return result.updated!;
   });
 }

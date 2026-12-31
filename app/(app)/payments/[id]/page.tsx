@@ -1,9 +1,10 @@
 
 "use client";
 import { ProCard, ProDescriptions } from "@ant-design/pro-components";
-import { App, Button, DatePicker, Form, Input, Modal, Select, Space } from "antd";
+import { Alert, App, Button, DatePicker, Form, Input, Modal, Select, Space, Table, Tag } from "antd";
 import { FilePdfOutlined } from "@ant-design/icons";
 import { useParams} from "next/navigation";
+import Link from "next/link";
 import { useGoBack } from "@/lib/client/navigation";
 import type { Payment as PaymentEntity } from "@/lib/types/entities";
 import useSWR from "swr";
@@ -13,6 +14,7 @@ import dayjs from "dayjs";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
+import { ErrorBox } from "@/components/ui/callout";
 import { StatusTag } from "@/components/ui/status-tag";
 import { useActionCall } from "@/lib/client/use-action-call";
 import { openPrintWindow } from "@/lib/client/print-client";
@@ -21,6 +23,16 @@ import { CurrencyCell, DateTimeCell } from "@/components/ui/table-cells";
 import { METHOD_MAP, PAYMENT_METHOD_MAP, serviceTypeLabel } from "@/lib/shared/enum-maps";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { formatDateTime } from "@/lib/shared/format";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
+
+const BANK_MATCH_LABEL: Record<string, string> = {
+  UNMATCHED: "待匹配",
+  AUTO_MATCHED: "自动匹配待确认",
+  CONFIRMED_MATCHED: "已确认匹配",
+  MANUAL_MATCHED: "手工匹配",
+  IGNORED: "已忽略",
+};
+type BankRow = NonNullable<PaymentEntity["bankTransactions"]>[number];
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 
@@ -31,7 +43,7 @@ export default function PaymentDetailPage() {
   const goBack = useGoBack("/payments");
   const { isMobile: _isMobile } = useResponsive();
   const { data: session } = useSession();
-  const { data, isLoading, mutate } = useSWR<PaymentEntity>(`/api/payments/${id}`);
+  const { data, isLoading, error, mutate } = useSWR<PaymentEntity>(`/api/payments/${id}`);
   const payment = data;
   const { message } = App.useApp();
   type ModalKind = "confirm" | "return" | "refund" | null;
@@ -50,6 +62,16 @@ export default function PaymentDetailPage() {
   const recorderName = useUserName(payment?.recorderUserId ?? null, "—");
   const reconcileName = useUserName(payment?.reconcileUserId ?? null, "—");
 
+  if (error) {
+    return (
+      <Page>
+        <PageHeader back={goBack} title="回款详情" />
+        <ErrorBox title="回款加载失败" action={<Button size="small" onClick={() => void mutate()}>重试</Button>}>
+          {(error as Error).message}
+        </ErrorBox>
+      </Page>
+    );
+  }
   if (isLoading || !payment) {
     return (
       <Page>
@@ -62,7 +84,13 @@ export default function PaymentDetailPage() {
   const userId = session?.user?.id;
   const isFinance = roleCode === "FINANCE" || roleCode === "ADMIN";
   const status = payment.status;
-  const canCancel = status === "PLANNED" && (payment.recorderUserId === userId || roleCode === "ADMIN" || roleCode === "FINANCE");
+  const permissions = session?.user?.permissions ?? [];
+  const canPayUpdate = isFinance && hasPermissionInList(permissions, RESOURCE.PAYMENT, ACTION.UPDATE);
+  const canPayExport = hasPermissionInList(permissions, RESOURCE.PAYMENT, ACTION.EXPORT);
+  const canPayCreate = hasPermissionInList(permissions, RESOURCE.PAYMENT, ACTION.CREATE);
+  const canCancel = status === "PLANNED" && canPayCreate && (payment.recorderUserId === userId || roleCode === "ADMIN" || roleCode === "FINANCE");
+  const originLabel = payment.origin === "SYSTEM_INVOICE_PLAN" ? "开票自动计划" : payment.origin === "FORCE_BACKFILL" ? "补录确认" : "手工登记";
+  const bankRows = payment.bankTransactions ?? [];
 
   const openActionModal = (kind: Exclude<ModalKind, null>) => {
     setModalKind(kind);
@@ -107,12 +135,17 @@ export default function PaymentDetailPage() {
         back={goBack}
         title={`回款 ${payment.paymentNo}`}
         subtitle={`到账日：${payment.receivedAt ? formatDateTime(payment.receivedAt) : "—"}`}
-        meta={<StatusTag status={payment.status} domain="payment" />}
+        meta={
+          <Space size={6}>
+            <StatusTag status={payment.status} domain="payment" />
+            {payment.origin === "SYSTEM_INVOICE_PLAN" && <Tag>系统预建计划</Tag>}
+          </Space>
+        }
         actions={
           <Space wrap>
-            <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/payments/${id}/pdf`)}>导出 PDF</Button>
-            {status === "PLANNED" && <Button type="primary" onClick={() => openActionModal("confirm")} disabled={!isFinance}>财务确认</Button>}
-            {status === "CONFIRMED" && isFinance && (
+            {canPayExport && <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/payments/${id}/pdf`)}>导出 PDF</Button>}
+            {status === "PLANNED" && canPayUpdate && <Button type="primary" onClick={() => openActionModal("confirm")}>财务确认</Button>}
+            {status === "CONFIRMED" && canPayUpdate && (
               <>
                 <Button onClick={() => run("reconcile")}>对账</Button>
                 <Button onClick={() => openActionModal("return")}>退回重录</Button>
@@ -126,6 +159,7 @@ export default function PaymentDetailPage() {
       <ProCard>
         <ProDescriptions column={DESC_COL} dataSource={payment} columns={[
           { title: "回款号", dataIndex: "paymentNo" },
+          { title: "记录来源", dataIndex: "origin", render: () => originLabel },
           { title: "金额", dataIndex: "amount", render: (v) => <CurrencyCell value={v as string} /> },
           { title: "方式", dataIndex: "method", render: (v) => METHOD_MAP[v as string] ?? v },
           { title: "到账日", dataIndex: "receivedAt", render: (v) => <DateTimeCell value={v as string} /> },
@@ -137,6 +171,26 @@ export default function PaymentDetailPage() {
           { title: "备注", dataIndex: "remark" }
         ]} />
       </ProCard>
+      {bankRows.length > 0 && (
+        <>
+          <PageHeader level="section" title="关联银行流水" />
+          <ProCard>
+            <Table<BankRow>
+              rowKey="id"
+              size="small"
+              dataSource={bankRows}
+              pagination={false}
+              scroll={{ x: "max-content" }}
+              columns={[
+                { title: "银行流水号", dataIndex: "bankRefNo", width: 200, render: (v: string, r) => <Link href={`/payments/reconciliation?txId=${r.id}`}>{v}</Link> },
+                { title: "流水金额", dataIndex: "amount", width: 130, align: "right" as const, render: (v: string) => <CurrencyCell value={v} /> },
+                { title: "交易日期", dataIndex: "transactionDate", width: 170, render: (v: string) => <DateTimeCell value={v} /> },
+                { title: "匹配状态", dataIndex: "matchStatus", width: 130, render: (v: string) => BANK_MATCH_LABEL[v] ?? v },
+              ]}
+            />
+          </ProCard>
+        </>
+      )}
       {payment.invoice && (
         <>
           <PageHeader level="section" title="关联发票" />
@@ -175,6 +229,14 @@ export default function PaymentDetailPage() {
         maskClosable={!submittingAction}
         destroyOnHidden
       >
+        {modalKind === "refund" && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="退款会将该笔实收从合同/发票已回款口径扣除，请确认资金已实际退回客户。"
+          />
+        )}
         <Form<ModalValues>
           key={modalKind ?? "closed"}
           form={actionForm}
@@ -228,7 +290,7 @@ export default function PaymentDetailPage() {
                 maxLength={500}
                 placeholder={
                   modalKind === "return"
-                    ? "请填写退回原因（金额/流水号/到账日录错等），业务员可见"
+                  ? "请填写退回原因（如流水号/到账日/方式录错）。退回后金额不可改，金额错误请取消重登。"
                     : "请填写退款原因，将记入操作记录"
                 }
               />

@@ -2,6 +2,8 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { Button } from "antd";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
 import { FormPageSkeleton } from "@/components/ui/form-page-skeleton";
@@ -15,10 +17,29 @@ export default function EditCustomerPage() {
   const id = String(params.id);
   const router = useRouter();
   const goBack = useGoBack("/customers");
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const me = (session?.user as { id?: string } | undefined)?.id;
   const isAdmin = (session?.user as { roleCode?: string } | undefined)?.roleCode === "ADMIN";
-  const { data, isLoading } = useSWR<CustomerFormValues & { code: string }>(`/api/customers/${id}`);
+  const { data, isLoading, error, mutate } = useSWR<CustomerFormValues & { code: string }>(`/api/customers/${id}`);
+
+  if (error) {
+    return (
+      <Page compact>
+        <PageHeader back={goBack} title="编辑客户" />
+        <ErrorBox title="客户加载失败" action={<Button size="small" onClick={() => void mutate()}>重试</Button>}>
+          {(error as Error).message}
+        </ErrorBox>
+      </Page>
+    );
+  }
+  if (sessionStatus !== "loading" && !hasPermissionInList(session?.user?.permissions, RESOURCE.CUSTOMER, ACTION.UPDATE)) {
+    return (
+      <Page compact>
+        <PageHeader back={goBack} title="编辑客户" />
+        <ErrorBox title="无权限">当前账号没有 CUSTOMER.UPDATE 权限，仅可查看客户资料。</ErrorBox>
+      </Page>
+    );
+  }
 
   if (!isLoading && data && !isAdmin && data.ownerUserId !== me) {
     return (

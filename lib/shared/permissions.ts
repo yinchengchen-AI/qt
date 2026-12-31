@@ -106,8 +106,9 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     { resource: RESOURCE.ANNOUNCEMENT, actions: CRUD },
     { resource: RESOURCE.APP_RELEASE, actions: R },
   ],
-  // 技术专家: 类似销售跟进自己的客户/合同 (行级隔离同 SALES), 但不管钱 —
-  // 发票/回款只读+导出; 商业发起归 SALES/财务.
+  // 技术专家: 客户/合同写权限按本人归属收紧（同 SALES）；商业发起（开票/回款创建）归 SALES/财务。
+  // 按当前读开放矩阵，发票/回款默认可跨 owner 查看与导出，银行流水默认 RECONCILIATION.READ；
+  // 若需收紧特定环境的资金可见面，管理员可在角色页撤销 EXPORT 或 RECONCILIATION.READ（service 实时按权限拦截）。
   EXPERT: [
     { resource: RESOURCE.DEPARTMENT, actions: R },
     { resource: RESOURCE.USER, actions: R },
@@ -117,7 +118,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     // EXPERT 仅查看开票以了解商务进度, 不创建/改/删; 商业发起统一走 SALES.
     // 仍保留 EXPORT 以便交付完成后能让 EXPERT 拉对账数据.
     { resource: RESOURCE.INVOICE, actions: [...R, ACTION.EXPORT] },
-    // 回款: 仅查看/导出自己合同的对账进度; 登记回款归 SALES/财务.
+    // 回款: 默认只读+导出（登记归 SALES/财务）；读开放列表按 PAYMENT.READ 控制。
     { resource: RESOURCE.PAYMENT, actions: [...R, ACTION.EXPORT] },
     { resource: RESOURCE.STATISTICS, actions: R },
     { resource: RESOURCE.RECONCILIATION, actions: R },

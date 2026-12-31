@@ -24,17 +24,16 @@ import { emit, listAdminUserIds } from "@/server/events/bus";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import type { JobResult } from "./runner";
-
-const DAY_MS = 86_400_000;
+import { businessDayDiff, businessIsoDate, startOfBusinessDay } from "@/lib/shared/business-date";
 
 export async function tickStaleContracts(now: Date): Promise<JobResult> {
   const t0 = Date.now();
-  const todayStart = new Date(now);
-  todayStart.setHours(0, 0, 0, 0);
+  const todayStart = startOfBusinessDay(now);
+  const dayKey = businessIsoDate(now).replace(/-/g, "");
 
-  // 1) 找出所有 endDate < now 且 ACTIVE 的合同 (含 unpriced)
+  // 1) 找出已过东八区服务止期（次日 0 点起算）且 ACTIVE 的合同
   const candidates = await prisma.contract.findMany({
-    where: { status: "ACTIVE", endDate: { lt: now }, deletedAt: null },
+    where: { status: "ACTIVE", endDate: { lt: todayStart }, deletedAt: null },
     select: { id: true, contractNo: true, totalAmount: true, endDate: true, ownerUserId: true }
   });
   if (candidates.length === 0) {
@@ -104,7 +103,7 @@ export async function tickStaleContracts(now: Date): Promise<JobResult> {
     const total = new Prisma.Decimal(c.totalAmount.toString());
     const effectiveThreshold = total.minus(MONEY_TOLERANCE);
     const paid = paidByContract.get(c.id) ?? new Prisma.Decimal(0);
-    const daysOverdue = Math.floor((now.getTime() - new Date(c.endDate).getTime()) / DAY_MS);
+    const daysOverdue = businessDayDiff(now, new Date(c.endDate));
 
     if (paid.greaterThanOrEqualTo(effectiveThreshold)) {
       // 分支 B: 钱已收齐 — 开票也足额则走 tryAutoClose 自动关, 不通知;
@@ -112,7 +111,7 @@ export async function tickStaleContracts(now: Date): Promise<JobResult> {
       const invoiced = invoicedByContract.get(c.id) ?? new Prisma.Decimal(0);
       if (invoiced.greaterThanOrEqualTo(effectiveThreshold)) continue;
       if (sentInvoicePendingIds.has(c.id)) continue;
-      await emit(prisma, {
+      const inserted = await emit(prisma, {
         type: "CONTRACT_PAID_INVOICE_PENDING",
         payload: {
           contractId: c.id,
@@ -123,16 +122,16 @@ export async function tickStaleContracts(now: Date): Promise<JobResult> {
           invoicedAmount: invoiced.toFixed(2),
           remaining: total.minus(invoiced).toFixed(2)
         },
-        entityKey: `CONTRACT_PAID_INVOICE_PENDING:${c.id}`,
+        entityKey: `CONTRACT_PAID_INVOICE_PENDING:${c.id}:${dayKey}`,
         receivers: Array.from(new Set([c.ownerUserId, ...admins]))
       });
-      created++;
+      if (inserted > 0) created++;
       continue;
     }
 
     // 分支 A: 回款未足额 → 跟进回款
     if (sentUnpaidIds.has(c.id)) continue;
-    await emit(prisma, {
+    const inserted = await emit(prisma, {
       type: "CONTRACT_EXPIRED_UNPAID",
       payload: {
         contractId: c.id,
@@ -142,10 +141,10 @@ export async function tickStaleContracts(now: Date): Promise<JobResult> {
         totalAmount: total.toNumber(),
         remaining: total.minus(paid).toFixed(2)
       },
-      entityKey: `CONTRACT_EXPIRED_UNPAID:${c.id}`,
+      entityKey: `CONTRACT_EXPIRED_UNPAID:${c.id}:${dayKey}`,
       receivers: Array.from(new Set([c.ownerUserId, ...admins]))
     });
-    created++;
+    if (inserted > 0) created++;
   }
   return {
     job: "contract-stale-notify",

@@ -3,6 +3,8 @@ import { ProTable, type ProFormInstance } from "@ant-design/pro-components";
 import { Button, App as AntdApp } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useRef } from "react";
 import { Page } from "@/components/ui/page";
@@ -38,6 +40,9 @@ export default function InvoicesPage() {
   const searchRef = useRef<Record<string, unknown>>({});
   const formRef = useRef<ProFormInstance>(undefined);
   const { message } = AntdApp.useApp();
+  const { data: session } = useSession();
+  const canExport = hasPermissionInList(session?.user?.permissions, RESOURCE.INVOICE, ACTION.EXPORT);
+  const canCreate = hasPermissionInList(session?.user?.permissions, RESOURCE.INVOICE, ACTION.CREATE);
   useKeywordUrlSync(initialKeyword, formRef);
 
   const handleExport = async () => {
@@ -61,12 +66,16 @@ export default function InvoicesPage() {
         subtitle="管理开票申请、审核、实际开票与红冲；支持按状态、客户、合同筛选"
         actions={
           <>
-            <Button key="export" icon={<DownloadOutlined />} onClick={handleExport}>
-              导出 Excel
-            </Button>
-            <Button key="add" type="primary" onClick={() => router.push("/invoices/new")}>
-              新建开票
-            </Button>
+            {canExport && (
+              <Button key="export" icon={<DownloadOutlined />} onClick={handleExport}>
+                导出 Excel
+              </Button>
+            )}
+            {canCreate && (
+              <Button key="add" type="primary" onClick={() => router.push("/invoices/new")}>
+                新建开票
+              </Button>
+            )}
           </>
         }
       />

@@ -154,7 +154,7 @@ export function RenewalModal({ sourceContractId, onClose, onSuccess }: Props) {
       ) : (
         <>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            客户与服务类型沿源合同：{source.customerName}；创建后源合同由既有自动完结/强关流程收尾
+            客户与服务类型沿源合同：{source.customerName}；新合同保存后为草稿，补传附件后自动发布，源合同按自身规则完结
           </Text>
           <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
             <Form.Item

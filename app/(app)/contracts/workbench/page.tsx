@@ -23,6 +23,8 @@ import { DateCell, CurrencyCell } from "@/components/ui/table-cells";
 import { makeListRequest } from "@/lib/client/use-list-request";
 import { useStatusValueEnum } from "@/lib/client/use-status-enum";
 import { useResponsive } from "@/lib/client/use-breakpoint";
+import { useSession } from "next-auth/react";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { ContractRisk } from "@/server/services/contract/risk-score";
 
 type MyStats = {
@@ -55,8 +57,11 @@ const fetcher = async <T,>(url: string): Promise<T> => {
 export default function ContractWorkbenchPage() {
   const router = useRouter();
   const { isMobile } = useResponsive();
+  const { data: session } = useSession();
+  const canCreateContract = hasPermissionInList(session?.user?.permissions, RESOURCE.CONTRACT, ACTION.CREATE);
   const statusEnum = useStatusValueEnum("contract");
   const [riskDrawerOpen, setRiskDrawerOpen] = useState(false);
+  const [riskContractId, setRiskContractId] = useState<string | null>(null);
   const [renewSourceId, setRenewSourceId] = useState<string | null>(null);
   const { data: stats, isLoading: statsLoading } = useSWR<MyStats>(
     "/api/contracts/my-stats",
@@ -75,11 +80,11 @@ export default function ContractWorkbenchPage() {
       <PageHeader
         title="合同工作台"
         subtitle="我的合同概览与待办：到期预警、逾期跟进、生效未开票提醒"
-        actions={
+        actions={canCreateContract ? (
           <Button type="primary" onClick={() => router.push("/contracts/new")}>
             新建合同
           </Button>
-        }
+        ) : undefined}
       />
       <StatGrid
         loading={statsLoading}
@@ -109,7 +114,7 @@ export default function ContractWorkbenchPage() {
             icon: <CheckCircleOutlined />,
             tooltip: "我的活跃合同中风险等级为高/严重的数量（实时计算）",
             description: (
-              <Button type="link" size="small" style={{ padding: 0, height: "auto", fontSize: 12 }} onClick={() => setRiskDrawerOpen(true)}>
+              <Button type="link" size="small" style={{ padding: 0, height: "auto", fontSize: 12 }} onClick={() => { setRiskContractId(null); setRiskDrawerOpen(true); }}>
                 查看风险合同 ›
               </Button>
             )
@@ -195,7 +200,7 @@ export default function ContractWorkbenchPage() {
                   type="text"
                   size="small"
                   style={{ padding: 0 }}
-                  onClick={() => setRiskDrawerOpen(true)}
+                  onClick={() => { setRiskContractId(r.id); setRiskDrawerOpen(true); }}
                 >
                   <RiskTag level={risk.level} score={risk.score} />
                 </Button>
@@ -204,7 +209,7 @@ export default function ContractWorkbenchPage() {
           }
         ]}
       />
-      <RiskDrawer open={riskDrawerOpen} onClose={() => setRiskDrawerOpen(false)} />
+      <RiskDrawer open={riskDrawerOpen} onClose={() => setRiskDrawerOpen(false)} initialContractId={riskContractId} />
       <RenewalModal
         sourceContractId={renewSourceId}
         onClose={() => setRenewSourceId(null)}

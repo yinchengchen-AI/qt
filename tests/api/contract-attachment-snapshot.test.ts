@@ -87,7 +87,7 @@ async function mkContractWithAttachments() {
         originalName: `${TAG}-${suffix1}.txt`,
         mimeType: "text/plain",
         size: 10,
-        uploadedById: adminUser.id
+        uploadedById: adminUser.id, uploadCompletedAt: new Date()
       }
     }),
     prisma.attachment.create({
@@ -97,7 +97,7 @@ async function mkContractWithAttachments() {
         originalName: `${TAG}-${suffix2}.txt`,
         mimeType: "text/plain",
         size: 10,
-        uploadedById: adminUser.id
+        uploadedById: adminUser.id, uploadCompletedAt: new Date()
       }
     })
   ]);

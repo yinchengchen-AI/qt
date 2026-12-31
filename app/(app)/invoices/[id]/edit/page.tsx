@@ -6,9 +6,10 @@ import {
   ProFormSelect,
   ProFormDatePicker
 } from "@ant-design/pro-components";
-import { App as AntdApp, Space, Tag, Typography } from "antd";
+import { App as AntdApp, Button, Space, Tag, Typography } from "antd";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { ErrorBox } from "@/components/ui/callout";
 import useSWR from "swr";
 import { useEffect, useRef, useState } from "react";
 import dayjs from "dayjs";
@@ -22,7 +23,7 @@ import { AttachmentList, type AttachmentItem } from "@/components/file/attachmen
 import type { AttachmentSnapshot } from "@/lib/types/entities";
 import type { Invoice as InvoiceEntity } from "@/lib/types/entities";
 import { useGoBack } from "@/lib/client/navigation";
-import { hasPermission, RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { StatusTag } from "@/components/ui/status-tag";
 import { applyApiFormError } from "@/lib/client/form-error";
 
@@ -41,7 +42,7 @@ const TITLE_TYPE_OPTIONS = [
 ];
 
 export default function EditInvoicePage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const params = useParams();
   const id = String(params.id);
   const router = useRouter();
@@ -51,7 +52,7 @@ export default function EditInvoicePage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const formRef = useRef<any>(null);
   const [form] = ProForm.useForm();
-  const { data, isLoading, mutate } = useSWR<InvoiceEntity>(`/api/invoices/${id}`);
+  const { data, isLoading, error: loadError, mutate } = useSWR<InvoiceEntity>(`/api/invoices/${id}`);
   // 抬头类型 state — 所有 hooks 必须在 early return 之前, 否则违反 rules-of-hooks
   const [titleType, setTitleType] = useState<"COMPANY" | "PERSONAL">("COMPANY");
   const [submitting, setSubmitting] = useState(false);
@@ -61,7 +62,17 @@ export default function EditInvoicePage() {
     }
   }, [data?.titleType]);
 
-  if (isLoading || !data) {
+  if (loadError) {
+    return (
+      <Page compact>
+        <PageHeader back={goBack} title="编辑开票" />
+        <ErrorBox title="发票加载失败" action={<Button size="small" onClick={() => void mutate()}>重试</Button>}>
+          {(loadError as Error).message}
+        </ErrorBox>
+      </Page>
+    );
+  }
+  if (isLoading || !data || sessionStatus === "loading") {
     return (
       <Page compact>
         <PageHeader back={goBack} title="编辑开票" />
@@ -72,14 +83,10 @@ export default function EditInvoicePage() {
 
   // 服务端 resolveAttachmentSnapshots 会按 id 回查 DB 并重写 uploadedBy / uploadedAt,
   // 这里仍然把原值带上, 与 contracts/[id]/edit 对齐, 避免 snapshot 与 DB 失同步
-  // 权限: SALES/FINANCE/ADMIN 都有 INVOICE UPDATE (DRAFT 或 admin); EXPERT 只读+导出;
-  // OPS 没有. EXPERT 不可改开票, 见 lib/shared/permissions.ts
-  // roleCode 在 session 未就绪时为 undefined, 用 ?? 兜底, OPS 兜底成 "" 后 hasPermission 返回 false
-  const roleCode = (session?.user?.roleCode ?? "") as Parameters<typeof hasPermission>[0];
-  const isAdmin = roleCode === "ADMIN";
+  const roleCode = session?.user?.roleCode ?? "";
   const me = (session?.user as { id?: string } | undefined)?.id;
   const isRestricted = roleCode === "SALES" || roleCode === "EXPERT";
-  const canUpdate = hasPermission(roleCode, RESOURCE.INVOICE, ACTION.UPDATE);
+  const canUpdate = hasPermissionInList(session?.user?.permissions, RESOURCE.INVOICE, ACTION.UPDATE);
   if (!canUpdate) {
     return (
       <Page compact>
@@ -101,8 +108,8 @@ export default function EditInvoicePage() {
       </Page>
     );
   }
-  // 非 admin 撞上非 DRAFT: 直接挡住, 与后端 updateInvoice 守卫一致
-  if (!isAdmin && data.status !== "DRAFT" && data.status !== "REJECTED") {
+  // 所有角色（含 ADMIN）仅草稿/已驳回可编辑票面，与后端事务内守卫一致
+  if (data.status !== "DRAFT" && data.status !== "REJECTED") {
     return (
       <Page compact>
         <PageHeader
@@ -112,7 +119,7 @@ export default function EditInvoicePage() {
         />
         <FormCard>
           <Text type="warning">
-            当前状态 <StatusTag status={data.status} domain="invoice" /> 不可编辑;仅 草稿 / 已驳回 可改。
+            当前状态 <StatusTag status={data.status} domain="invoice" /> 不可编辑；仅草稿 / 已驳回可改，待审请先撤回，已开票请走红冲。
           </Text>
         </FormCard>
       </Page>
@@ -195,11 +202,18 @@ export default function EditInvoicePage() {
             }
             setSubmitting(true);
             try {
+            const optionalText = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
             const payload = {
               ...values,
               applyDate: values.applyDate ? dayjs(values.applyDate).toISOString() : undefined,
-              expectedIssueDate: values.expectedIssueDate ? dayjs(values.expectedIssueDate).toISOString() : undefined,
-              dueDate: values.dueDate ? dayjs(values.dueDate).toISOString() : undefined,
+              expectedIssueDate: values.expectedIssueDate ? dayjs(values.expectedIssueDate).toISOString() : null,
+              dueDate: values.dueDate ? dayjs(values.dueDate).toISOString() : null,
+              taxNo: optionalText(values.taxNo),
+              bankName: optionalText(values.bankName),
+              bankAccount: optionalText(values.bankAccount),
+              address: optionalText(values.address),
+              phone: optionalText(values.phone),
+              remark: optionalText(values.remark),
               attachments: merged
             };
             delete (payload as Record<string, unknown>).attachments_uploads;
@@ -266,7 +280,13 @@ export default function EditInvoicePage() {
                 rules={[{ required: true, message: "请选择抬头类型(必填)" }]}
                 fieldProps={{
                   size: "large",
-                  onChange: (v) => setTitleType((v as "COMPANY" | "PERSONAL") ?? "COMPANY")
+                  onChange: (v) => {
+                    const next = (v as "COMPANY" | "PERSONAL") ?? "COMPANY";
+                    setTitleType(next);
+                    if (next === "PERSONAL" && form.getFieldValue("invoiceType") === "VAT_SPECIAL") {
+                      form.setFieldValue("invoiceType", "VAT_GENERAL");
+                    }
+                  }
                 }}
               />
             </FormGrid>
@@ -368,8 +388,8 @@ export default function EditInvoicePage() {
                 max={5}
                 fieldProps={{
                   name: "file",
-                  // 编辑阶段 invoiceId 已存在,直传绑到该发票
-                  customRequest: proCustomRequest({ invoiceId: id })
+                  // 与合同编辑一致：先传 tmp/，保存表单时再绑定并写快照，取消保存不遗留孤儿绑定
+                  customRequest: proCustomRequest({ invoiceId: null })
                 }}
               />
             </FormGrid>

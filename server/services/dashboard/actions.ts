@@ -1,8 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { isNoInvoiceOverdue } from "@/server/services/contract/linkage-checks";
+import { isContractExpiringSoon, isContractPastEnd } from "@/lib/contract/schedule";
 
-const DAY_MS = 86_400_000;
 const EXPIRING_WINDOW_DAYS = 7;
 
 export type ContractActionCategory = "contract-overdue" | "contract-expiring" | "contract-uninvoiced";
@@ -26,11 +26,10 @@ export function classifyContractActionCategory(
   now: Date
 ): ContractActionCategory | null {
   const renewed = renewedSourceIds.has(source.id);
-  if (!renewed && source.endDate && source.endDate.getTime() < now.getTime()) {
+  if (!renewed && isContractPastEnd(source.endDate, now)) {
     return "contract-overdue";
   }
-  const in7Days = now.getTime() + EXPIRING_WINDOW_DAYS * DAY_MS;
-  if (!renewed && source.endDate && source.endDate.getTime() >= now.getTime() && source.endDate.getTime() <= in7Days) {
+  if (!renewed && isContractExpiringSoon(source.endDate, now, EXPIRING_WINDOW_DAYS)) {
     return "contract-expiring";
   }
   const netInvoiced = new Prisma.Decimal(source.invoicedAmount);

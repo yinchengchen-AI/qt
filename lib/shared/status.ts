@@ -44,6 +44,7 @@ const MESSAGE: Record<string, StatusMeta> = {
   CONTRACT_EXPIRING:         { label: "合同到期", tone: "warning" },
   INVOICE_OVERDUE_PAYMENT:   { label: "开票超期", tone: "danger" },
   PAYMENT_RECEIVED:          { label: "回款",     tone: "success" },
+  PAYMENT_RETURNED:          { label: "回款退回", tone: "warning" },
   CONTRACT_AUTO_EXECUTED:    { label: "自动执行", tone: "processing" },
   CONTRACT_AUTO_COMPLETED:   { label: "自动结清", tone: "success" },
   CONTRACT_AUTO_EXPIRED:     { label: "自动到期", tone: "default" },

@@ -1,10 +1,19 @@
 import type { Prisma } from "@prisma/client";
+import { Prisma as PrismaNS } from "@prisma/client";
 import { audit } from "@/server/audit";
+import { isSystemPlanPayment } from "@/lib/payment/policy";
 
-export function computeAutoPlannedTarget(invoiceAmount: number, confirmedPaid: number, otherManualPlanned: number): number {
-  if (!Number.isFinite(invoiceAmount) || invoiceAmount <= 0) return 0;
-  const target = invoiceAmount - Math.max(0, confirmedPaid) - Math.max(0, otherManualPlanned);
-  return Math.max(0, Math.round((target + Number.EPSILON) * 100) / 100);
+export function computeAutoPlannedTarget(
+  invoiceAmount: PrismaNS.Decimal.Value,
+  confirmedPaid: PrismaNS.Decimal.Value,
+  otherManualPlanned: PrismaNS.Decimal.Value,
+): number {
+  const invoice = new PrismaNS.Decimal(invoiceAmount);
+  if (!invoice.isFinite() || invoice.lessThanOrEqualTo(0)) return 0;
+  const confirmed = PrismaNS.Decimal.max(0, new PrismaNS.Decimal(confirmedPaid));
+  const manual = PrismaNS.Decimal.max(0, new PrismaNS.Decimal(otherManualPlanned));
+  const target = invoice.minus(confirmed).minus(manual);
+  return (target.greaterThan(0) ? target : new PrismaNS.Decimal(0)).toDecimalPlaces(2).toNumber();
 }
 
 /**
@@ -24,20 +33,20 @@ export async function syncAutoPlannedPaymentsForInvoice(
 
   const payments = await tx.payment.findMany({
     where: { invoiceId, deletedAt: null },
-    select: { id: true, amount: true, status: true, paymentNo: true },
+    select: { id: true, amount: true, status: true, paymentNo: true, origin: true },
     orderBy: { createdAt: "asc" }
   });
 
-  let confirmedSum = 0;
-  let manualPlannedSum = 0;
-  const autoPlanned = payments.filter((p) => p.status === "PLANNED" && p.paymentNo.endsWith("-PLANNED"));
+  let confirmedSum = new PrismaNS.Decimal(0);
+  let manualPlannedSum = new PrismaNS.Decimal(0);
+  const autoPlanned = payments.filter((p) => p.status === "PLANNED" && isSystemPlanPayment(p));
   for (const p of payments) {
-    const amt = Number(p.amount);
-    if (p.status === "CONFIRMED" || p.status === "RECONCILED") confirmedSum += amt;
-    else if (p.status === "PLANNED" && !p.paymentNo.endsWith("-PLANNED")) manualPlannedSum += amt;
+    const amt = new PrismaNS.Decimal(p.amount);
+    if (p.status === "CONFIRMED" || p.status === "RECONCILED") confirmedSum = confirmedSum.plus(amt);
+    else if (p.status === "PLANNED" && !isSystemPlanPayment(p)) manualPlannedSum = manualPlannedSum.plus(amt);
   }
 
-  const target = computeAutoPlannedTarget(Number(inv.amount), confirmedSum, manualPlannedSum);
+  const target = computeAutoPlannedTarget(inv.amount, confirmedSum, manualPlannedSum);
   for (let i = 0; i < autoPlanned.length; i++) {
     const row = autoPlanned[i]!;
     const nextAmount = i === 0 ? target : 0;

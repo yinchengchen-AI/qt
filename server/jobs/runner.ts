@@ -4,6 +4,9 @@ import { prisma } from "@/server/db/prisma";
 import { emit } from "@/server/events/bus";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
+import { businessDayDiff, businessIsoDate, startOfBusinessDay } from "@/lib/shared/business-date";
+import { isContractPastEnd } from "@/lib/contract/schedule";
+import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
 
 /**
  * 单个 job 一次执行的统计。
@@ -25,11 +28,7 @@ export type JobResult = {
 
 // cron 任务的去重查询都按 "今日 (type + entityId + receiverUserId)" 维度
 // 返回的 entityId 集合供调用方在 JS 里做 O(1) 查表
-const todayStart = (now: Date) => {
-  const t = new Date(now);
-  t.setHours(0, 0, 0, 0);
-  return t;
-};
+const todayStart = (now: Date) => startOfBusinessDay(now);
 
 export async function runAllJobs(
   now = new Date(),
@@ -52,23 +51,18 @@ export async function contractExpiringJob(now: Date, admins?: { id: string }[]):
   const adminList = admins ?? await prisma.user.findMany({ where: { role: { code: "ADMIN" }, deletedAt: null, status: "ACTIVE", isSystem: false }, select: { id: true } });
   const adminIds = adminList.map((a) => a.id);
   const today = todayStart(now);
+  const dayKey = businessIsoDate(now).replace(/-/g, "");
 
   let created = 0;
   let scanned = 0;
   for (const days of targets) {
-    // 找 endDate 落在 (today + days) 这一整天的合同
-    //   target = today 00:00 + days
-    //   dayEnd = target + 1 day
-    // 修复:P0-pre (review 时才发现) 之前 dayEnd 误算成 dayStart + 1,导致 30/7/1 三个窗口全部空,通知从未发出去
-    const dayStart = new Date(now);
-    dayStart.setHours(0, 0, 0, 0);
-    const target = new Date(dayStart);
-    target.setDate(target.getDate() + days);
-    const dayEnd = new Date(target);
-    dayEnd.setDate(dayEnd.getDate() + 1);
+    // 按东八区业务日窗口匹配 endDate，避免服务器 TZ 漂移与本地零点时间戳错位
+    const target = new Date(today.getTime() + days * 86_400_000);
+    const dayEnd = new Date(target.getTime() + 86_400_000);
     const candidates = await prisma.contract.findMany({
       where: {
         status: "ACTIVE",
+        deletedAt: null,
         endDate: { gte: target, lt: dayEnd }
       },
       select: { id: true, contractNo: true, endDate: true, ownerUserId: true }
@@ -76,15 +70,11 @@ export async function contractExpiringJob(now: Date, admins?: { id: string }[]):
     scanned += candidates.length;
     if (candidates.length === 0) continue;
 
-    // 一次 findMany 拿今天"该 type 涉及到的 owner"的所有消息,
-    // 再在 JS 里按 (entityId, owner) 二元组做去重判断。
-    // Prisma 的 JsonFilter 不支持 in 路径查询,所以走"拉全量 + JS 过滤"。
-    // 每天每 type 的消息量是几十量级,这一步的代价远低于 N 次单查。
+    // 按东八区今日去重（不按 receiver 过滤，避免 owner 退订导致管理员消息被漏判而重复广播）
     const candidateIds = new Set(candidates.map((c) => c.id));
     const alreadySent = await prisma.message.findMany({
       where: {
         type: "CONTRACT_EXPIRING",
-        receiverUserId: { in: candidates.map((c) => c.ownerUserId) },
         createdAt: { gte: today }
       },
       select: { receiverUserId: true, link: true }
@@ -93,34 +83,36 @@ export async function contractExpiringJob(now: Date, admins?: { id: string }[]):
       alreadySent
         .map((m) => {
           const link = m.link as { id?: string } | null;
-          return link?.id && candidateIds.has(link.id) ? `${link.id}:${m.receiverUserId}` : null;
+          return link?.id && candidateIds.has(link.id) ? link.id : null;
         })
         .filter((k): k is string => k !== null)
     );
 
     for (const c of candidates) {
-      if (sentSet.has(`${c.id}:${c.ownerUserId}`)) continue;
-      await emit(prisma, {
+      if (sentSet.has(c.id)) continue;
+      const inserted = await emit(prisma, {
         type: "CONTRACT_EXPIRING",
         payload: { contractId: c.id, contractNo: c.contractNo, endDate: c.endDate, daysLeft: days },
-        entityKey: `CONTRACT_EXPIRING:${c.id}:${days}`,
+        // entityKey 含东八区日期：同日由 DB 唯一约束兜底防重，跨日可再次提醒
+        entityKey: `CONTRACT_EXPIRING:${c.id}:${days}:${dayKey}`,
         receivers: Array.from(new Set([c.ownerUserId, ...adminIds]))
       });
-      created++;
+      if (inserted > 0) created++;
     }
   }
   return { job: "contract-expiring", created, scanned, durationMs: Date.now() - t0 };
 }
 
-// INVOICE_OVERDUE_PAYMENT: actualIssueDate + 配置天数(默认 30 天)，未全额回款
+// INVOICE_OVERDUE_PAYMENT: 有 dueDate 按到期日逾期；无 dueDate 回退 actualIssueDate + 配置天数
 // 去重按 (type + entityId + 今日),与 receiverUserId 无关 (一张发票可能同时通知 owner + 多 admin + 财务,
 // 实体层面"今天已经发过"就跳过整次广播)
 export async function invoiceOverdueJob(now: Date, admins?: { id: string }[]): Promise<JobResult> {
   await ensureConfigFresh();
   const t0 = Date.now();
-  const cutoff = new Date(now);
-  cutoff.setDate(cutoff.getDate() - getConfig<number>("invoice.overdueRemindDays"));
+  const remindDays = getConfig<number>("invoice.overdueRemindDays");
+  const cutoff = new Date(startOfBusinessDay(now).getTime() - remindDays * 86_400_000);
   const today = todayStart(now);
+  const dayKey = businessIsoDate(now).replace(/-/g, "");
   const adminList = admins ?? await prisma.user.findMany({ where: { role: { code: "ADMIN" }, deletedAt: null, status: "ACTIVE", isSystem: false }, select: { id: true } });
   const adminIds = adminList.map((a) => a.id);
   // finance 列表在循环外一次性拉,所有候选共享
@@ -131,22 +123,32 @@ export async function invoiceOverdueJob(now: Date, admins?: { id: string }[]): P
     where: {
       status: "ISSUED",
       deletedAt: null,
-      actualIssueDate: { lte: cutoff }
+      OR: [
+        { dueDate: { lt: startOfBusinessDay(now) } },
+        { dueDate: null, actualIssueDate: { lte: cutoff } },
+      ],
     },
     include: {
       contract: { select: { ownerUserId: true } }
     }
   });
-  const scanned = candidates.length;
-  if (candidates.length === 0) {
-    return { job: "invoice-overdue", created: 0, scanned: 0, durationMs: Date.now() - t0 };
+  // JS 二次复核（防 mock/历史脏数据/时区边界漏判）
+  const dueCandidates = candidates.filter((inv) => {
+    if (inv.dueDate) return isContractPastEnd(inv.dueDate, now);
+    return Boolean(inv.actualIssueDate && inv.actualIssueDate.getTime() <= cutoff.getTime());
+  });
+  const dqMap = await getOpenAgingExcludedIssues(dueCandidates.map((i) => i.id));
+  const eligible = dueCandidates.filter((inv) => !(dqMap.get(inv.id) ?? []).includes("NO_INVOICE_REQUIRED"));
+  const scanned = eligible.length;
+  if (eligible.length === 0) {
+    return { job: "invoice-overdue", created: 0, scanned, durationMs: Date.now() - t0 };
   }
 
   // 一次 groupBy 拿所有候选发票的"已确认回款"合计
-  const invoiceIds = candidates.map((inv) => inv.id);
+  const invoiceIds = eligible.map((inv) => inv.id);
   const paidAgg = await prisma.payment.groupBy({
     by: ["invoiceId"],
-    where: { invoiceId: { in: invoiceIds }, status: { in: ["CONFIRMED", "RECONCILED"] } },
+    where: { invoiceId: { in: invoiceIds }, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null },
     _sum: { amount: true }
   });
   const paidByInvoice = new Map(
@@ -167,19 +169,29 @@ export async function invoiceOverdueJob(now: Date, admins?: { id: string }[]): P
   );
 
   let created = 0;
-  for (const inv of candidates) {
+  for (const inv of eligible) {
     if (sentInvoiceIds.has(inv.id)) continue;
     const paid = paidByInvoice.get(inv.id) ?? new Prisma.Decimal(0);
     const remaining = new Prisma.Decimal(inv.amount).minus(paid);
     if (remaining.lte(MONEY_TOLERANCE)) continue;
-    const daysOverdue = Math.floor((now.getTime() - new Date(inv.actualIssueDate!).getTime()) / 86400_000);
-    await emit(prisma, {
+    const issueDate = inv.actualIssueDate ?? inv.applyDate;
+    const daysSinceIssue = businessDayDiff(now, issueDate);
+    const daysOverdue = inv.dueDate ? businessDayDiff(now, inv.dueDate) : daysSinceIssue;
+    const inserted = await emit(prisma, {
       type: "INVOICE_OVERDUE_PAYMENT",
-      payload: { invoiceId: inv.id, invoiceNo: inv.invoiceNo, customerName: inv.customerName, daysOverdue, remaining: remaining.toFixed(2) },
-      entityKey: `INVOICE_OVERDUE_PAYMENT:${inv.id}`,
+      payload: {
+        invoiceId: inv.id,
+        invoiceNo: inv.invoiceNo,
+        customerName: inv.customerName,
+        dueBased: Boolean(inv.dueDate),
+        daysOverdue,
+        daysSinceIssue,
+        remaining: remaining.toFixed(2),
+      },
+      entityKey: `INVOICE_OVERDUE_PAYMENT:${inv.id}:${dayKey}`,
       receivers: Array.from(new Set([inv.contract.ownerUserId, ...adminIds, ...financeIds]))
     });
-    created++;
+    if (inserted > 0) created++;
   }
   return { job: "invoice-overdue", created, scanned, durationMs: Date.now() - t0 };
 }

@@ -12,9 +12,8 @@ const readTargetSql = () => {
   return readFileSync(path.join(base, targetDirs[0]!, "migration.sql"), "utf8");
 };
 describe("MessageArchive qt_app GRANT 回填迁移合同", () => {
-  it("迁移目录唯一且排在全部已提交迁移之后", () => {
+  it("迁移目录唯一且排在 system_menu_redesign 之后（后续业务迁移排在其后属正常）", () => {
     expect(targetDirs).toHaveLength(1);
-    expect(migrationDirs[migrationDirs.length - 1]).toBe(targetDirs[0]);
     expect(targetDirs[0]! > "202612290001_system_menu_redesign").toBe(true);
   });
   it("含幂等 GRANT、角色存在保护、lock_timeout 短事务且无破坏性 DDL/DML", () => {

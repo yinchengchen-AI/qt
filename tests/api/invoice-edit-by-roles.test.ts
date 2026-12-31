@@ -207,17 +207,21 @@ describe("非 admin 撞非 DRAFT (P1-3 客户侧)", () => {
   }));
 });
 
-describe("ADMIN 跨状态编辑 (P1-3 admin 侧)", () => {
-  it("ADMIN 改 PENDING_FINANCE 发票写入成功", guard(async () => {
+describe("ADMIN 状态门控（与全员一致，待审先撤回）", () => {
+  it("ADMIN 改 PENDING_FINANCE 票面被拒；撤回为 DRAFT 后可改并写双审计", guard(async () => {
     const c = await mkContract("10000.00", "ADMIN-CROSS");
     const inv = await mkDraft(c.id, "ADMIN-CROSS", 100);
     await prisma.invoice.update({ where: { id: inv.id }, data: { status: "PENDING_FINANCE" } });
-    const updated = await updateInvoice(buildAdmin(), inv.id, {
-      titleName: "ADMIN 跨状态改的抬头"
-    });
-    expect(updated.titleName).toBe("ADMIN 跨状态改的抬头");
-    // status 不应该被 PATCH 改回去
-    expect(updated.status).toBe("PENDING_FINANCE");
+    await expect(
+      updateInvoice(buildAdmin(), inv.id, { titleName: "ADMIN 跨状态改的抬头" })
+    ).rejects.toMatchObject({ errorCode: ERROR_CODES.ENTITY_IMMUTABLE, status: 403 });
+
+    await invoiceAction(buildAdmin(), inv.id, { action: "withdraw" });
+    const updated = await updateInvoice(buildAdmin(), inv.id, { titleName: "ADMIN 撤回后改的抬头" });
+    expect(updated.titleName).toBe("ADMIN 撤回后改的抬头");
+    expect(updated.status).toBe("DRAFT");
+    expect(await prisma.operationLog.count({ where: { entity: "Invoice", entityId: inv.id, action: "INVOICE_UPDATE" } })).toBeGreaterThanOrEqual(1);
+    expect(await prisma.invoiceAuditLog.count({ where: { invoiceId: inv.id, action: "UPDATE" } })).toBeGreaterThanOrEqual(1);
   }));
 });
 

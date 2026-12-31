@@ -17,14 +17,14 @@ export const paymentCreateSchema = z.object({
     .refine((v) => /^\d+(\.\d{1,2})?$/.test(v.toString()), "金额最多 2 位小数"),
   receivedAt: isoDate.refine(notFuture, "到账日不得为未来日期"),
   method: methodEnum,
-  bankRefNo: z.string().max(50).optional(),
+  bankRefNo: z.string().trim().max(50).optional(),
   bankName: z.string().max(50).optional(),
   remark: z.string().max(500).optional()
 });
 
 export const paymentActionSchema = z.object({
   action: z.enum(["confirm", "reconcile", "refund", "cancel", "return"]),
-  bankRefNo: z.string().max(50).optional(),
+  bankRefNo: z.string().trim().max(50).optional(),
   reason: z.string().max(500).optional(),
   // confirm 时可选更正实际到账日 / 收款方式 (预建 PLANNED 的 receivedAt 是开票时间快照)
   receivedAt: isoDate.refine(notFuture, "到账日不得为未来日期").optional(),

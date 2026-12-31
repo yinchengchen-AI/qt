@@ -22,7 +22,7 @@
 | 工作台与全局搜索 | 区间合同/开票净额/回款流量与同期对比、时点应收三类拆分、履约与风险行动、明细钻取；跨客户/合同/发票/回款关键词与自然语言条件搜索 |
 | 客户管理 | 客户 CRUD、负责人转移（ADMIN）、统一社会信用代码校验与未删行唯一、地区/行业/来源筛选、客户 360° 概览、Excel/PDF 导出、软删与回收站恢复 |
 | 合同管理 | 3 态状态机（`DRAFT` / `ACTIVE` / `CLOSED`）、自动发布与完结、合同工作台与续签、五维风险评分、交付物与附件、AI 原件预填与研判、PDF 导出 |
-| 开票与回款 | 发票 6 态流转（提交/撤回/重提/开票/驳回/24 小时内作废/红冲）、回款 5 态流转（确认/对账/退回重录/退款/取消）、金额与流水号并发校验 |
+| 开票与回款 | 发票 6 态流转（提交/撤回/重提/开票/驳回/精确开票后 24 小时内作废/红冲）、票面编辑仅限草稿/已驳回（含 ADMIN）、作废/红冲不自动改写已确认实收、回款 5 态流转、金额与流水号并发校验 |
 | 对账中心 | 银行流水 Excel/CSV 导入、候选评分与自动/建议匹配、确认/手工匹配、取消匹配回滚、忽略与差异处理（写操作限 FINANCE/ADMIN） |
 | 统计分析 | 总览、年度总结、账龄分析（到期日/开票日双基准、快照趋势、未开票合同）、业绩排行（员工/签约人/区域）、异常数据台账；Excel 与打印 PDF 导出 |
 | 通知与发布记录 | `/messages` 四页签（全部/未读/已读/公告）、SSE 实时推送、抽屉游标加载、公告已读回执与归属管理；头像菜单查看 `AppRelease` 更新日志 |
@@ -130,7 +130,7 @@ npm run dev
 
 ### Vitest 必须连隔离库
 
-`vitest.config.ts` 设置 `fileParallelism: false`，且包含真实 PostgreSQL 写入测试。只有部分测试接入 `tests/helpers/test-db-guard.ts`（仅允许 `/qt_biz_ci_test` 或 GitHub Actions 本机临时库），其他未接入守卫的用例可能直接读写 `.env` 的库。**不要在日常开发库 `/qt_biz` 上直接跑全量 `npm test`**：
+`vitest.config.ts` 设置 `fileParallelism: false`，且包含真实 PostgreSQL 写入测试。自本版本起，`vitest.config.ts` 的全局 `globalSetup`（`tests/helpers/vitest-global-setup.ts`）会在**所有测试运行前**强制执行 `test-db-guard.ts`：只允许 `/qt_biz_ci_test` 或 `GITHUB_ACTIONS=true` 的本机临时库，指向 `.env` 日常 `/qt_biz` 会直接拒绝启动。**仍必须在命令环境中显式覆盖 `DATABASE_URL`**，不要依赖 `.env`：
 
 ```bash
 export TEST_DATABASE_URL='postgresql://qitai:qitai_pass@localhost:5432/qt_biz_ci_test?schema=public'

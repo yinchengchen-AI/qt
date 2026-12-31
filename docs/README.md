@@ -40,7 +40,7 @@
 - [../scripts/README.md](../scripts/README.md)：npm scripts 与 `scripts/` 各 CLI 参数、dry-run/apply 和危险级别。
 - [../ops/README.md](../ops/README.md)：`ops/` 下 systemd、cron、Nginx 模板清单、安装位置与同步方式。
 - [../ops/legacy/README.md](../ops/legacy/README.md)：2026-06 FineUI 迁移归档与历史脚本限制。
-- [../prisma/migrations/README.md](../prisma/migrations/README.md)：66 个迁移完整索引、已知雷区与新增迁移规则。
+- [../prisma/migrations/README.md](../prisma/migrations/README.md)：全部迁移完整索引、已知雷区与新增迁移规则。
 - [../.env.example](../.env.example)：环境变量模板与逐项注释（提交前不含真实密钥）。
 
 ## 2. 历史档案（不随代码同步改写）

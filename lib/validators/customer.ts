@@ -27,7 +27,7 @@ export const customerCreateSchema = z.object({
   contactTitle: z.string().max(50).optional(),
   contactPhone: z.string().min(5, "请输入联系电话").max(20),
   sourceChannel: z.string().max(50).optional(),
-  ownerUserId: z.string().optional()
+  ownerUserId: z.string().trim().min(1, "负责人不能为空").max(64).optional()
 });
 
 export const customerUpdateSchema = customerCreateSchema.partial();

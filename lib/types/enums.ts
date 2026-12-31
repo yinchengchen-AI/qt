@@ -129,6 +129,8 @@ export const MESSAGE_TYPE = [
   "LINKAGE_INVOICE_PAYMENT_GAP",
   // 经营周报定时推送 (weekly-business-report job, 每周一 09:00; PG enum 迁移 20261021_message_type_business_weekly_report)
   "BUSINESS_WEEKLY_REPORT",
+  // 回款退回重录通知登记人（PG enum 迁移 202612311300_finance_safety_foundation）
+  "PAYMENT_RETURNED",
 ] as const;
 
 // 5 个内置角色

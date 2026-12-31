@@ -21,6 +21,7 @@ const mockState = vi.hoisted(() => ({
     customerName: string;
     amount: number | { toString(): string };
     actualIssueDate: Date;
+    dueDate?: Date | null;
     status: string;
     deletedAt: Date | null;
     contract: { ownerUserId: string };
@@ -114,7 +115,8 @@ vi.mock("@/server/db/prisma", () => {
             .map((u) => ({ id: u.id }));
         })
       },
-      systemConfig: { findMany: vi.fn(async () => []) }
+      systemConfig: { findMany: vi.fn(async () => []) },
+      invoiceDataQualityIssue: { findMany: vi.fn(async () => []) }
     }
   };
 });
@@ -217,6 +219,7 @@ describe("invoiceOverdueJob", () => {
       customerName: "客户 X",
       amount,
       actualIssueDate: issue,
+      dueDate: null,
       status: "ISSUED",
       deletedAt: null,
       contract: { ownerUserId }

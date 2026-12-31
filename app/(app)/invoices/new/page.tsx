@@ -9,6 +9,8 @@ import {
 import { App as AntdApp, Alert, Button, Space, Tag, Typography } from "antd";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { ErrorBox } from "@/components/ui/callout";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { useGoBack } from "@/lib/client/navigation";
 import { useEffect, useRef, useState } from "react";
 import dayjs from "dayjs";
@@ -54,12 +56,13 @@ export default function NewInvoicePage() {
   // 合同详情页"新建开票/补开发票"入口带 ?contractId= 预置 (与 payments/new 同模式)
   const presetContract = search.get("contractId") ?? undefined;
   const { message, modal } = AntdApp.useApp();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const me = session?.user?.id;
   const roleCode = session?.user?.roleCode ?? "";
   const isRestricted = roleCode === "SALES" || roleCode === "EXPERT";
   // 完结补录: 仅 ADMIN/FINANCE 可在 CLOSED 合同上补开发票 (与回款登记页同口径, 服务端二次校验)
   const canBackfill = roleCode === "ADMIN" || roleCode === "FINANCE";
+  const canCreateInvoice = hasPermissionInList(session?.user?.permissions, RESOURCE.INVOICE, ACTION.CREATE);
   // ProForm 的 ProFormRef 类型未导出,用 any 承载动态表单引用
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const formRef = useRef<any>(null);
@@ -114,6 +117,15 @@ export default function NewInvoicePage() {
       cancelled = true;
     };
   }, [presetContract, form]);
+
+  if (sessionStatus !== "loading" && !canCreateInvoice) {
+    return (
+      <Page compact>
+        <PageHeader back={goBack} title="新建开票" />
+        <ErrorBox title="无开票申请权限">当前账号没有 INVOICE.CREATE 权限，无法创建开票申请。</ErrorBox>
+      </Page>
+    );
+  }
 
   return (
     <Page compact>
@@ -336,7 +348,7 @@ export default function NewInvoicePage() {
               <ProFormSelect
                 name="invoiceType"
                 label="发票类型"
-                options={INVOICE_TYPE_OPTIONS}
+                options={titleType === "PERSONAL" ? INVOICE_TYPE_OPTIONS.filter((o) => o.value !== "VAT_SPECIAL") : INVOICE_TYPE_OPTIONS}
                 rules={[{ required: true, message: "请选择发票类型（必填）" }]}
                 fieldProps={{ size: "large" }}
               />
@@ -347,7 +359,13 @@ export default function NewInvoicePage() {
                 rules={[{ required: true, message: "请选择抬头类型（必填）" }]}
                 fieldProps={{
                   size: "large",
-                  onChange: (v) => setTitleType(v as "COMPANY" | "PERSONAL")
+                  onChange: (v) => {
+                    const next = v as "COMPANY" | "PERSONAL";
+                    setTitleType(next);
+                    if (next === "PERSONAL" && form.getFieldValue("invoiceType") === "VAT_SPECIAL") {
+                      form.setFieldValue("invoiceType", "VAT_GENERAL");
+                    }
+                  }
                 }}
               />
             </FormGrid>

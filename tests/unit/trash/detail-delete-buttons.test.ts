@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { EntityDeleteButton, type EntityDeleteButtonProps } from '@/components/business/entity-delete-button';
 import { AttachmentList } from '@/components/file/attachment-list';
 import { HookHarness, findByType } from '@/tests/helpers/hook-harness';
+import { ROLE_PERMISSIONS } from '@/lib/shared/permissions';
 import ContractDetailPage from '@/app/(app)/contracts/[id]/page';
 import CustomerDetailPage from '@/app/(app)/customers/[id]/page';
 
@@ -216,7 +217,7 @@ describe('合同与客户详情页 EntityDeleteButton 接入', () => {
     swrState.mutate.mockClear();
     sessionState.id = 'admin-1';
     sessionState.roleCode = 'ADMIN';
-    sessionState.permissions = [];
+    sessionState.permissions = ROLE_PERMISSIONS.ADMIN;
     swrState.dataByKey = {
       '/api/contracts/contract-1': makeContractFixture(),
       '/api/contracts/contract-1/overview': makeContractOverview(),
@@ -376,6 +377,14 @@ describe('合同与客户详情页 EntityDeleteButton 接入', () => {
         permissions: [{ resource: 'CUSTOMER', actions: ['DELETE'] }],
         expected: false,
       },
+      {
+        label: '负责人具备 EXPORT/UPDATE 时显示 PDF 与编辑',
+        roleCode: 'SALES',
+        userId: 'sales-1',
+        ownerUserId: 'sales-1',
+        permissions: [{ resource: 'CUSTOMER', actions: ['READ', 'EXPORT', 'UPDATE'] }],
+        expected: false,
+      },
     ];
 
     for (const item of cases) {
@@ -400,9 +409,11 @@ describe('合同与客户详情页 EntityDeleteButton 接入', () => {
       }
 
       const texts = findByType(actions, Button).map((el) => textOf(el.props.children));
-      expect(texts).toContain('导出 PDF');
+      const hasPerm = (resource: string, action: string) =>
+        item.permissions.some((p) => p.resource === resource && p.actions.includes(action));
+      expect(texts.includes('导出 PDF')).toBe(hasPerm('CUSTOMER', 'EXPORT'));
       expect(texts.includes('编辑')).toBe(
-        item.roleCode === 'ADMIN' || item.ownerUserId === item.userId,
+        hasPerm('CUSTOMER', 'UPDATE') && (item.roleCode === 'ADMIN' || item.ownerUserId === item.userId),
       );
       harness.unmount();
     }

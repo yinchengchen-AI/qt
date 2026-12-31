@@ -41,7 +41,7 @@ npm run db:snapshot      # 生成 gitignored 的 docs/db-schema-snapshot.sql
 
 ## 测试规则（防污染开发库）
 
-- Vitest 包含真实数据库读写集成测试，`fileParallelism: false`。`tests/helpers/test-db-guard.ts` 只允许 `/qt_biz_ci_test` 或 GitHub Actions 本机临时库，**但并非所有测试文件都接入了该守卫**。
+- Vitest 包含真实数据库读写集成测试，`fileParallelism: false`。`tests/helpers/test-db-guard.ts` 只允许 `/qt_biz_ci_test` 或 GitHub Actions 本机临时库，并已通过 `vitest.config.ts` 的 `globalSetup`（`tests/helpers/vitest-global-setup.ts`）在测试启动前**全局强制校验** `process.env.DATABASE_URL`（非隔离库直接拒绝运行）。
 - 本地跑全量 `npm test` 必须在命令环境中显式覆盖 `DATABASE_URL` 指向 `/qt_biz_ci_test`，并提前在该库跑完 `migrate-deploy.sh`、`seed`、`seed:dev-users`；不要直接复用 `.env` 的日常 `/qt_biz` 库。
 - 部分旧测试在 DB 不可达时会静默 skip。汇报测试结论时以实际 pass 数与失败数为准，不把 skip 当成覆盖。
 - Playwright：`chromium` 用本机 Chrome channel，`ipad-portrait`/`iphone-13` 走 WebKit，`workers: 1`；`reuseExistingServer: true`，会复用已在 `:3000` 运行的服务。E2E 同样会写库，需指向测试环境。
@@ -85,7 +85,7 @@ npm run db:snapshot      # 生成 gitignored 的 docs/db-schema-snapshot.sql
 
 5. **drift 处理**：本地缺 DB 已应用的迁移文件时，按 `docs/ops/db-bootstrap.md` 用 `git log --all -- <path>` 和 `git show` 恢复原文件；禁止凭空 `migrate resolve --applied` 掩盖 drift。
 6. **部分索引与手写 DDL**：部分唯一索引、触发器、PG enum 等 Prisma schema 表达不了的对象写在 migration SQL 中；改 schema 时检查 `schema.prisma` 与 SQL 注释一致，并用 `migrate status` + 隔离库完整重放验证。
-7. **下次新增迁移有一个必改测试耦合**：`tests/unit/server/message-archive-grant-migration.test.ts` 当前硬断言 `migrationDirs[migrationDirs.length - 1] === "202612311210_message_archive_grant_qt_app"`（要求 #66 是最后一个目录）。当你新增排序在 #66 之后的迁移时，**必须在同一 PR 更新这条断言**（改为只校验该热修目录排在 `202612290001_system_menu_redesign` 之后等相对约束，保留目录唯一、GRANT 合同与旧 #44 SHA-256 断言）；不要为了过测试把新迁移命名插到 #66 前面。
+7. **热修迁移测试只锁相对约束**：`tests/unit/server/message-archive-grant-migration.test.ts` 已改为校验 #66 目录唯一、排在 `202612290001_system_menu_redesign` 之后、GRANT 合同与 #44 SHA-256 不变，不再断言它是全局最后一个目录。新增排序在 #66 之后的迁移**无需再改该断言**；新目录必须使用大于当前最大前缀的时间戳排在末尾，不得插到 #66 或任何已发布历史迁移前面。
 
 ## 字典、参数与 seed 陷阱
 

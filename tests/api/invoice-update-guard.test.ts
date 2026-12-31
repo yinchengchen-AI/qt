@@ -121,7 +121,7 @@ async function mkAttachment() {
       bucket: "qt-biz",
       mimeType: "application/pdf",
       size: 1024,
-      uploadedById: adminUser.id,
+      uploadedById: adminUser.id, uploadCompletedAt: new Date(),
       invoiceId: null,
       contractId: null
     }

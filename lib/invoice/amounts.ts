@@ -1,4 +1,5 @@
 // 发票"占用合同开票额度"的状态口径 (R-08) — 唯一权威定义。
+import { Prisma } from "@prisma/client";
 //
 // 背景: 此前 invoice/crud.ts、contract/crud.ts 各自硬编码 ["DRAFT","ISSUED","RED_FLUSHED"],
 // 漏了 PENDING_FINANCE, 导致发票一旦提交(DRAFT→PENDING_FINANCE)就从额度校验中"隐身",
@@ -23,10 +24,23 @@ export const INVOICE_ISSUED_AMOUNT_STATUSES = [
   "RED_FLUSHED",
 ] as const;
 
-/** 新回款可挂金额 = 票面金额 - (已确认/已对账 + 非系统预建的 PLANNED) 占用，下限 0。 */
+/**
+ * 新回款「可再登记额度」 = 票面金额 - (已确认/已对账 + 手工在途 PLANNED) 占用，下限 0。
+ * 注意：这不是「未收余额」；未收余额只减已确认/已对账实收，不含在途计划。
+ */
 export function computeRemainingPayableAmount(invoiceAmount: unknown, occupiedPaymentAmount: unknown): number {
-  const invoice = Number(invoiceAmount);
-  const occupied = Number(occupiedPaymentAmount ?? 0);
-  if (!Number.isFinite(invoice) || !Number.isFinite(occupied)) return 0;
-  return Math.max(0, Math.round((invoice - occupied + Number.EPSILON) * 100) / 100);
+  const invoice = new Prisma.Decimal(String(invoiceAmount ?? 0));
+  const occupied = new Prisma.Decimal(String(occupiedPaymentAmount ?? 0));
+  if (!invoice.isFinite() || !occupied.isFinite()) return 0;
+  const remaining = invoice.minus(occupied);
+  return (remaining.greaterThan(0) ? remaining : new Prisma.Decimal(0)).toDecimalPlaces(2).toNumber();
+}
+
+/** 发票真实未收余额 = 票面金额 - 已确认/已对账实收（不含任何 PLANNED 计划），下限 0。 */
+export function computeUnpaidInvoiceAmount(invoiceAmount: unknown, confirmedPaidAmount: unknown): number {
+  const invoice = new Prisma.Decimal(String(invoiceAmount ?? 0));
+  const paid = new Prisma.Decimal(String(confirmedPaidAmount ?? 0));
+  if (!invoice.isFinite() || !paid.isFinite()) return 0;
+  const unpaid = invoice.minus(paid);
+  return (unpaid.greaterThan(0) ? unpaid : new Prisma.Decimal(0)).toDecimalPlaces(2).toNumber();
 }

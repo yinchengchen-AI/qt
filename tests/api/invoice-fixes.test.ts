@@ -281,8 +281,8 @@ describe("#8 作废时 PLANNED 回款批量取消写审计", () => {
   }));
 });
 
-describe("#9 admin 改 ISSUED 票金额同步系统预建 PLANNED", () => {
-  it("改金额后 -PLANNED 后缀的回款同步新金额; 手工 PLANNED 不动", guard(async () => {
+describe("#9 已开票票面防改（含 ADMIN）", () => {
+  it("ADMIN 改 ISSUED 票金额被 403 拒绝，票面与计划金额均保持不变", guard(async () => {
     const c = await mkContract("100.00", "SYNC-PLANNED");
     const inv = await mkDraftInvoice(c.id, 50, "SP-1");
     await issueInvoice(inv.id, `${TAG}SP1`);
@@ -309,12 +309,17 @@ describe("#9 admin 改 ISSUED 票金额同步系统预建 PLANNED", () => {
     });
     createdPaymentIds.push(manual.id);
 
-    await updateInvoice(buildAdmin(), inv.id, { amount: 60 });
+    await expect(updateInvoice(buildAdmin(), inv.id, { amount: 60 })).rejects.toMatchObject({
+      errorCode: ERROR_CODES.ENTITY_IMMUTABLE,
+      status: 403,
+    });
 
     const autoAfter = await prisma.payment.findUniqueOrThrow({ where: { id: autoPlanned.id } });
     const manualAfter = await prisma.payment.findUniqueOrThrow({ where: { id: manual.id } });
-    expect(Number(autoAfter.amount)).toBe(60);
+    expect(Number(autoAfter.amount)).toBe(50);
     expect(Number(manualAfter.amount)).toBe(10);
+    expect(Number((await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } })).amount)).toBe(50);
+    expect(await prisma.operationLog.count({ where: { entity: "Invoice", entityId: inv.id, action: "INVOICE_UPDATE" } })).toBe(0);
   }));
 });
 

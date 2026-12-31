@@ -1,5 +1,5 @@
 "use client";
-import { useCallback } from "react";
+import { useCallback, useRef, useState } from "react";
 import { App as AntdApp } from "antd";
 
 export type UseActionCallOptions = {
@@ -21,9 +21,14 @@ export type RunResult = boolean;
  */
 export function useActionCall(options: UseActionCallOptions) {
   const { message } = AntdApp.useApp();
+  const inFlightRef = useRef(false);
+  const [loading, setLoading] = useState(false);
 
   const run = useCallback(
     async (action: string, body: unknown = {}): Promise<RunResult> => {
+      if (inFlightRef.current) return false;
+      inFlightRef.current = true;
+      setLoading(true);
       try {
         const res = await fetch(`${options.baseUrl}/${action}`, {
           method: "POST",
@@ -52,10 +57,13 @@ export function useActionCall(options: UseActionCallOptions) {
       } catch (e) {
         message.error((e as Error).message);
         return false;
+      } finally {
+        inFlightRef.current = false;
+        setLoading(false);
       }
     },
     [options, message]
   );
 
-  return { run };
+  return { run, loading };
 }

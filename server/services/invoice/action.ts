@@ -11,10 +11,10 @@ import { audit } from "@/server/audit";
 
 import {assertRecordWritable} from "@/server/auth/ownership";
 import { runTransitionInTx } from "@/server/services/status-machine";
-import { flushPendingKicks } from "@/server/notifications/hub";
-import { refundPaymentInTx } from "@/server/services/payment";
+import { runWithKickScope } from "@/server/notifications/kick-scope";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { INVOICE_LIMIT_COUNTED_STATUSES } from "@/lib/invoice/amounts";
+import { PAYMENT_ORIGIN } from "@/lib/payment/policy";
 
 // R-08 复检 (DESIGN-v3.md:393 要求 submit/issue 环节执行):
 // 确认累计开票 (含本票, 本票在 DRAFT/PENDING_FINANCE 口径内) ≤ 合同总额。
@@ -90,9 +90,9 @@ async function cancelPlannedPayments(
   }
 }
 
-export async function invoiceAction(user: SessionUser, id: string, input: InvoiceActionInput) {
+export async function invoiceAction(user: SessionUser, id: string, input: InvoiceActionInput): Promise<Record<string, unknown>> {
   requirePermission(user.roleCode, RESOURCE.INVOICE, ACTION.UPDATE);
-  return prisma.$transaction(async (tx) => {
+  return runWithKickScope(() => prisma.$transaction(async (tx) => {
     const commonLoad = (t: typeof tx) => t.invoice.findFirst({
       where: { id, deletedAt: null },
       include: { contract: { select: { ownerUserId: true } } },
@@ -118,7 +118,7 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         audit: () => ({ actorId: user.id, action: "INVOICE_SUBMIT", before: { status: "DRAFT" }, after: { status: "PENDING_FINANCE" } }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 DRAFT 可提交(目标: ${to})` },
       });
-      return result.updated;
+      return result.updated as unknown as Record<string, unknown>;
     }
 
     if (input.action === "withdraw") {
@@ -135,7 +135,7 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         audit: () => ({ actorId: user.id, action: "INVOICE_WITHDRAW", before: { status: "PENDING_FINANCE" }, after: { status: "DRAFT" } }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 PENDING_FINANCE 可撤回(目标: ${to})` },
       });
-      return result.updated;
+      return result.updated as unknown as Record<string, unknown>;
     }
 
     if (input.action === "resubmit") {
@@ -154,7 +154,7 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         audit: () => ({ actorId: user.id, action: "INVOICE_RESUBMIT", before: { status: "REJECTED" }, after: { status: "PENDING_FINANCE" } }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 REJECTED 可重新提交(目标: ${to})` },
       });
-      return result.updated;
+      return result.updated as unknown as Record<string, unknown>;
     }
 
     if (input.action === "issue") {
@@ -162,21 +162,30 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
       const inv = await commonLoad(tx);
       if (!inv) throw new ApiError(ERROR_CODES.NOT_FOUND, "发票不存在", 404);
       // R-09: 电子发票号 20 位
-      const invoiceNo = input.invoiceNo || inv.invoiceNo;
+      const providedNo = input.invoiceNo?.trim();
+      if (input.invoiceNo !== undefined && !providedNo) {
+        throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "发票号不能为空", 422);
+      }
+      const invoiceNo = providedNo || inv.invoiceNo.trim();
+      if (!invoiceNo) throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "发票号不能为空", 422);
       if ((inv.invoiceType === "VAT_ELECTRONIC" || inv.invoiceType === "ELEC_NORMAL") && !/^\d{20}$/.test(invoiceNo)) {
         throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "电子发票号必须 20 位数字", 422);
       }
 
+      const issueTime = input.actualIssueDate ? new Date(input.actualIssueDate) : new Date();
+      if (Number.isNaN(issueTime.getTime()) || issueTime.getTime() > Date.now() + 30_000) {
+        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "实际开票时间不能晚于当前时间", 400);
+      }
       const data: Record<string, unknown> = {
-        actualIssueDate: input.actualIssueDate ? new Date(input.actualIssueDate) : new Date(),
+        actualIssueDate: issueTime,
         financeUserId: user.id,
         reviewComment: input.reason ?? null,
       };
-      if (input.invoiceNo && input.invoiceNo !== inv.invoiceNo) {
+      if (input.invoiceNo !== undefined && invoiceNo !== inv.invoiceNo) {
         // 改票号前做唯一性预校验 (排除自身); DB @unique 覆盖软删行, 同口径查全量
-        const dup = await tx.invoice.findFirst({ where: { invoiceNo: input.invoiceNo, NOT: { id: inv.id } } });
-        if (dup) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `发票号 ${input.invoiceNo} 已被使用`, 422);
-        data.invoiceNo = input.invoiceNo;
+        const dup = await tx.invoice.findFirst({ where: { invoiceNo, NOT: { id: inv.id } } });
+        if (dup) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `发票号 ${invoiceNo} 已被使用`, 422);
+        data.invoiceNo = invoiceNo;
       }
       const before = { status: inv.status, invoiceNo: inv.invoiceNo };
       const result = await runTransitionInTx(tx, {
@@ -200,6 +209,7 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         await tx.payment.create({
           data: {
             paymentNo: `${await nextBusinessNo("PAYMENT")}-PLANNED`,
+            origin: PAYMENT_ORIGIN.SYSTEM_INVOICE_PLAN,
             customerId: inv.customerId,
             contractId: inv.contractId,
             invoiceId: inv.id,
@@ -214,27 +224,29 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
           },
         });
       }
-      return result.updated;
+      return result.updated as unknown as Record<string, unknown>;
     }
 
     if (input.action === "reject") {
       requireFinance();
+      const reason = (input.reason ?? "").trim();
+      if (!reason) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "驳回发票需填写原因", 400);
       const result = await runTransitionInTx(tx, {
         entity: "Invoice",
         loadInTx: commonLoad,
         from: ["PENDING_FINANCE"],
         to: "REJECTED",
-        extraData: () => ({ financeUserId: user.id, reviewComment: input.reason ?? null }),
-        audit: () => ({ actorId: user.id, action: "INVOICE_REJECT", before: { status: "PENDING_FINANCE" }, after: { status: "REJECTED" } }),
+        extraData: () => ({ financeUserId: user.id, reviewComment: reason }),
+        audit: () => ({ actorId: user.id, action: "INVOICE_REJECT", before: { status: "PENDING_FINANCE" }, after: { status: "REJECTED", reason } }),
         // 站内信通知申请人: 发票被驳回 (含原因)
         event: async (current) => ({
           type: "INVOICE_REJECTED",
-          payload: { invoiceId: current.id, invoiceNo: current.invoiceNo, reason: input.reason ?? null },
+          payload: { invoiceId: current.id, invoiceNo: current.invoiceNo, reason },
           receivers: [current.applicantUserId],
         }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 PENDING_FINANCE 可驳回(目标: ${to})` },
       });
-      return result.updated;
+      return result.updated as unknown as Record<string, unknown>;
     }
 
     if (input.action === "void") {
@@ -245,7 +257,7 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
       const today = new Date();
       const issueDate = inv.actualIssueDate ?? today;
       if (today.getTime() - new Date(issueDate).getTime() > 24 * 60 * 60 * 1000) {
-        throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, "已超过当日,不可作废;请走红冲", 403);
+        throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, "距实际开票时间已超过 24 小时，不可作废；请走红冲", 403);
       }
       // P1-3: 作废需填 reason (合规要求)
       const reason = (input.reason ?? "").trim();
@@ -260,17 +272,11 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         mismatchError: { ...mismatch, message: (_c, to) => `仅 ISSUED 可作废(目标: ${to})` },
       });
       if (result.result === "DONE") {
-        // 取消 PLANNED Payment (逐笔审计)
+        // 仅取消未确认的 PLANNED 回款计划（逐笔审计）；
+        // 已 CONFIRMED/RECONCILED 的是真实已收资金，绝不能因发票作废直接改写为 REFUNDED。
         await cancelPlannedPayments(tx, id, user.id);
-        // 自动退款: CONFIRMED / RECONCILED → REFUNDED
-        const confirmed = await tx.payment.findMany({
-          where: { invoiceId: id, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null },
-        });
-        for (const cp of confirmed) {
-          await refundPaymentInTx(tx, cp, user.id, reason, "发票作废触发退款");
-        }
       }
-      return result.updated;
+      return result.updated as unknown as Record<string, unknown>;
     }
 
     if (input.action === "red-flush") {
@@ -321,25 +327,16 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         mismatchError: { ...mismatch, message: (_c, to) => `仅 ISSUED 可红冲(目标: ${to})` },
       });
       if (result.result === "DONE") {
-        // 取消原 PLANNED Payment (逐笔审计)
+        // 取消未确认的 PLANNED 回款计划；已实收资金保持不动（客户可能只需换票、款项留抵或后续重开抵扣），
+        // 若确需退款由财务在回款单上显式执行 refund 并填写实际退款原因，不能由红冲隐式抹账。
         await cancelPlannedPayments(tx, inv.id, user.id);
-        // P1-3: 自动退款已 CONFIRMED/RECONCILED 的回款
-        const confirmed = await tx.payment.findMany({
-          where: { invoiceId: inv.id, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null },
-        });
-        for (const cp of confirmed) {
-          await refundPaymentInTx(tx, cp, user.id, reason, "发票红冲触发退款");
-        }
         // 写 InvoiceAuditLog (设计文档要求的 red-flush 专用审计日志)
         await tx.invoiceAuditLog.create({ data: { invoiceId: inv.id, actorId: user.id, action: "RED_FLUSH", comment: `→ ${negative.id}` } });
       }
-      return result.updated ? { original: result.updated, redFlush: negative } : null;
+      if (result.updated) return { original: result.updated, redFlush: negative };
     }
 
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "未知动作", 400);
-  }).then((r) => {
-    flushPendingKicks();
-    return r;
-  });
+  }));
 }
 

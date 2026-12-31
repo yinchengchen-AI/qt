@@ -8,6 +8,8 @@ import {
 } from "@ant-design/pro-components";
 import { Alert, App as AntdApp, Space, Typography } from "antd";
 import { useSession } from "next-auth/react";
+import { ErrorBox } from "@/components/ui/callout";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import dayjs from "dayjs";
 import { toIsoDateTime, formatCurrency } from "@/lib/shared/format";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -55,11 +57,12 @@ export default function NewPaymentPage() {
   const presetContract = search.get("contractId") ?? undefined;
   const presetInvoice = search.get("invoiceId") ?? undefined;
   const { message, modal } = AntdApp.useApp();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const me = session?.user?.id;
   const roleCode = session?.user?.roleCode ?? "";
   // 完结补录: 仅 ADMIN/FINANCE 可在 CLOSED 合同上补录回款 (服务端二次校验同口径)
   const canBackfill = roleCode === "ADMIN" || roleCode === "FINANCE";
+  const canCreatePayment = hasPermissionInList(session?.user?.permissions, RESOURCE.PAYMENT, ACTION.CREATE);
   const isRestricted = roleCode === "SALES" || roleCode === "EXPERT";
   // ProForm 的 ProFormRef 类型未导出,用 any 承载动态表单引用
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -105,6 +108,15 @@ export default function NewPaymentPage() {
 
   // 合同已完结(CLOSED): 仅 ADMIN/FINANCE 可走 force 旁路补录回款, 其余角色拦截并提示
   const pickedClosed = pickedContract?.status === "CLOSED";
+
+  if (sessionStatus !== "loading" && !canCreatePayment) {
+    return (
+      <Page compact>
+        <PageHeader back={goBack} title="登记回款" />
+        <ErrorBox title="无回款登记权限">当前账号没有 PAYMENT.CREATE 权限，无法登记回款。</ErrorBox>
+      </Page>
+    );
+  }
 
   return (
     <Page compact>

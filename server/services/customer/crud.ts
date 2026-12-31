@@ -13,6 +13,44 @@ import { rlsTransaction } from "@/server/db/rls";
 import {assertRecordWritable, ownerEq, parseStatusList} from "@/server/auth/ownership";
 import { buildRegionWhere } from "@/lib/shared/region";
 import { softDelete } from "@/server/services/soft-delete";
+import { audit } from "@/server/audit";
+
+const CUSTOMER_AUDIT_FIELDS = [
+  "name", "shortName", "unifiedSocialCreditCode", "customerType", "industry", "scale",
+  "province", "city", "district", "town", "address", "contactName", "contactTitle",
+  "contactPhone", "sourceChannel", "ownerUserId",
+] as const;
+
+function toAuditJson(v: unknown): unknown {
+  return JSON.parse(JSON.stringify(v ?? null));
+}
+
+function buildAuditDiff(before: Record<string, unknown>, after: Record<string, unknown>) {
+  const b: Record<string, unknown> = {};
+  const a: Record<string, unknown> = {};
+  for (const f of CUSTOMER_AUDIT_FIELDS) {
+    const bv = toAuditJson(before[f]);
+    const av = toAuditJson(after[f]);
+    if (JSON.stringify(bv) !== JSON.stringify(av)) {
+      b[f] = bv;
+      a[f] = av;
+    }
+  }
+  return Object.keys(a).length > 0 ? { b, a } : null;
+}
+
+async function assertActiveOwnerTarget(
+  tx: Prisma.TransactionClient,
+  ownerUserId: string,
+): Promise<void> {
+  const target = await tx.user.findFirst({
+    where: { id: ownerUserId, deletedAt: null, status: "ACTIVE" },
+    select: { id: true },
+  });
+  if (!target) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "负责人不存在或已停用", 400);
+  }
+}
 
 export async function listCustomers(
   user: SessionUser,
@@ -143,28 +181,59 @@ async function assertCreditCodeAvailable(
 export async function createCustomer(user: SessionUser, input: CustomerCreateInput) {
   requirePermission(user.roleCode, RESOURCE.CUSTOMER, ACTION.CREATE);
   const code = await nextBusinessNo("CUSTOMER", { yyyymm: true });
-  const ownerUserId = input.ownerUserId ?? user.id;  // 默认当前用户为负责人（admin 创建时也归自己）
   return rlsTransaction(prisma, user, async (tx) => {
-    const normalizedCreditCode = await assertCreditCodeAvailable(tx, input.unifiedSocialCreditCode);
-    return tx.customer.create({
-      data: {
-        ...input,
-        code,
-        ownerUserId,
-        unifiedSocialCreditCode: normalizedCreditCode || null,
-        shortName: input.shortName || null,
-        industry: input.industry || null,
-        scale: input.scale || null,
-        address: input.address || null,
-        district: input.district || null,
-        town: input.town || null,
-        contactName: input.contactName || null,
-        contactTitle: input.contactTitle || null,
-        sourceChannel: input.sourceChannel || null,
-        createdById: user.id,
-        updatedById: user.id
+    const requestedOwner = input.ownerUserId?.trim();
+    if (requestedOwner && requestedOwner !== user.id) {
+      if (user.roleCode !== "ADMIN") {
+        throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可指定其他员工作为客户负责人", 403);
       }
-    });
+      await assertActiveOwnerTarget(tx, requestedOwner);
+    }
+    const ownerUserId = requestedOwner || user.id; // 默认当前用户为负责人（admin 创建时也归自己）
+    const normalizedCreditCode = await assertCreditCodeAvailable(tx, input.unifiedSocialCreditCode);
+    const { ownerUserId: _rawOwner, ...restInput } = input;
+    void _rawOwner;
+    try {
+      const created = await tx.customer.create({
+        data: {
+          ...restInput,
+          code,
+          ownerUserId,
+          unifiedSocialCreditCode: normalizedCreditCode || null,
+          shortName: input.shortName || null,
+          industry: input.industry || null,
+          scale: input.scale || null,
+          address: input.address || null,
+          district: input.district || null,
+          town: input.town || null,
+          contactName: input.contactName || null,
+          contactTitle: input.contactTitle || null,
+          sourceChannel: input.sourceChannel || null,
+          createdById: user.id,
+          updatedById: user.id
+        }
+      });
+      await audit(tx, {
+        actorId: user.id,
+        action: "CUSTOMER_CREATE",
+        entity: "Customer",
+        entityId: created.id,
+        after: toAuditJson({
+          name: created.name,
+          customerType: created.customerType,
+          unifiedSocialCreditCode: created.unifiedSocialCreditCode,
+          ownerUserId: created.ownerUserId,
+          province: created.province,
+          city: created.city,
+        }),
+      });
+      return created;
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "统一社会信用代码或客户编号已被使用", 422);
+      }
+      throw e;
+    }
   });
 }
 
@@ -172,26 +241,58 @@ export async function createCustomer(user: SessionUser, input: CustomerCreateInp
 export async function updateCustomer(user: SessionUser, id: string, input: CustomerUpdateInput) {
   requirePermission(user.roleCode, RESOURCE.CUSTOMER, ACTION.UPDATE);
   return prisma.$transaction(async (tx) => {
+    // 先锁客户行再读最新状态，序列化并发归属转移与信用代码修改
+    await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${id} AND "deletedAt" IS NULL FOR UPDATE`;
     // 无条件查找: 读放开后越权写必须显式 403 (而非 ownerEq 过滤出 404 掩盖存在性)
     const existing = await tx.customer.findFirst({ where: { id, deletedAt: null } });
     if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, "客户不存在", 404);
     // 写守门: SALES/EXPERT 只能改自己名下的客户 (非受限角色直接放行)
     assertRecordWritable(user, existing.ownerUserId, "客户");
-    if (
-      input.ownerUserId &&
-      input.ownerUserId !== existing.ownerUserId &&
-      user.roleCode !== "ADMIN"
-    ) {
-      throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可转移客户负责人", 403);
+    let nextOwnerId = existing.ownerUserId;
+    if (input.ownerUserId !== undefined) {
+      const trimmedOwner = input.ownerUserId.trim();
+      if (!trimmedOwner) {
+        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "负责人不能为空", 400);
+      }
+      if (trimmedOwner !== existing.ownerUserId) {
+        if (user.roleCode !== "ADMIN") {
+          throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可转移客户负责人", 403);
+        }
+        await assertActiveOwnerTarget(tx, trimmedOwner);
+        nextOwnerId = trimmedOwner;
+      }
     }
     const data = buildCustomerUpdateData(input, user.id);
+    if (input.ownerUserId !== undefined) data.ownerUserId = nextOwnerId;
     if (input.unifiedSocialCreditCode !== undefined) {
       data.unifiedSocialCreditCode = (await assertCreditCodeAvailable(tx, input.unifiedSocialCreditCode, id)) ?? null;
     }
-    return tx.customer.update({
-      where: { id },
-      data
-    });
+    try {
+      const updated = await tx.customer.update({
+        where: { id },
+        data
+      });
+      const diff = buildAuditDiff(
+        existing as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>,
+      );
+      if (diff) {
+        await audit(tx, {
+          actorId: user.id,
+          action: "CUSTOMER_UPDATE",
+          entity: "Customer",
+          entityId: id,
+          before: diff.b,
+          after: diff.a,
+        });
+      }
+      return updated;
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "统一社会信用代码已被其他客户使用", 422);
+      }
+      throw e;
+    }
   });
 }
 

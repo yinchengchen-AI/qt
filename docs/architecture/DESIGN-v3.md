@@ -175,7 +175,7 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 | 组织与认证 | `Role`（permissions JSONB）、`User`（roleVersion/sessionVersion/锁定/强制改密/软删）、`Department`（parentId 树）、`PasswordResetToken` |
 | 员工档案 | `EmployeeProfile` + 5 子表 `EmployeeEducation`、`EmployeeWorkExperience`、`EmployeeCertificate`、`EmployeeSkill`、`EmployeeEmergencyContact`；`CertificateExpiryNotice`（证书+阈值去重）；敏感字符串字段 AES-256-GCM 加密 |
 | 客户与合同 | `Customer`（无 status；省/市/区/镇街、主联系人、负责人）、`ContactPerson`（历史表）、`FollowUp`（已下线表）、`Contract`（手工合同号、3 态、金额税额、负责人/签订人、renewedFromId）、`ContractReviewLog`、`Sequence`（客户/回款编号序列） |
-| 发票与回款 | `Invoice`（手工发票号、6 态、`linkedInvoiceId` 红冲互指、`dueDate`、附件快照）、`InvoiceAuditLog`、`Payment`（5 态、可空 `invoiceId`、流水号与对账人）、`DunningNote`（保留未用表） |
+| 发票与回款 | `Invoice`（手工发票号、6 态、`linkedInvoiceId` 红冲互指、`dueDate`、附件快照）、`InvoiceAuditLog`、`Payment`（5 态、`origin` 区分 `MANUAL`/`SYSTEM_INVOICE_PLAN`/`FORCE_BACKFILL`、可空 `invoiceId`、流水号与对账人）、`DunningNote`（保留未用表） |
 | 对账与数据质量 | `BankTransaction`（流水、匹配状态/分数/原因、`paymentPrevStatus` 回滚基线）、`ReconciliationDiscrepancy`（金额差异记录与处理结果）、`InvoiceDataQualityIssue`（发票问题标记 OPEN/RESOLVED） |
 | 附件与 OCR | `Attachment`（objectKey 唯一、可空 contract/invoice/employeeProfile 外键、category、isDeliverable、软删）、`ContractOcrResult`（按内容 sha + 用途 + pipeline 版本缓存页文本） |
 | 消息与公告 | `Message`（原生 `MessageType`、`entityKey` 去重、readAt、软删 deletedAt）、`MessageArchive`（只追加归档表）、`MessagePreference`（按用户+类型启停，后端/接口在用，`/messages` 页面刻意不展示订阅设置入口）、`Announcement`、`AnnouncementRead` |
@@ -187,7 +187,7 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 
 - **软删与部分唯一**：多数业务表用 `deletedAt` 软删。`Contract.contractNo` 通过部分唯一索引只约束 `deletedAt IS NULL`；`Customer.unifiedSocialCreditCode` 在 `202612290001` 后也是仅约束非空且未软删行的部分唯一索引（可空信用代码不互相冲突）。`Invoice.invoiceNo` 是数据库全表 `@unique`，**软删行仍占号**；`Payment.paymentNo` 也是全表 `@unique`，而 `bankRefNo` 在 DB 不去重，由 service 在 CONFIRMED/RECONCILED 池查重。
 - **金额与税额**：合同/发票/回款金额为 `Decimal(18,2)`，税率 `Decimal`；创建/编辑用 `calcTaxBreakdown` 计算税额与不含税金额，比较上限统一 `MONEY_TOLERANCE = 0.01`。前端格式化不能拿 JS `number` 累计值反写业务判定。
-- **附件双表示**：`Attachment` 关系表是对象存储索引和 ACL 真源；`Contract.attachments` 与 `Invoice.attachments` 还保存一份 JSON 快照供表单/详情快速渲染。`resolveAttachmentSnapshots` 负责把上传后的 tmp 附件绑定到父单据并写快照；附件软删时 `removeAttachmentFrom...Snapshot` 会清掉快照项。直接 SQL 改 `Attachment` 不会自动同步 JSON 快照，绕过 service 需谨慎。
+- **附件双表示**：`Attachment` 关系表是对象存储索引和 ACL 真源；`Contract.attachments` 与 `Invoice.attachments` 还保存一份 JSON 快照供表单/详情快速渲染。`resolveAttachmentSnapshots` 只绑定 `uploadCompletedAt` 非空（代理 PUT 写 MinIO 成功后才落时间）且属于上传者本人的未绑 tmp 附件（员工档案附件不可重绑，伪造 `legacy-*` 条目被拒绝；既有历史 `legacy-*` 仅允许原样保留），同时写快照；附件软删时 `removeAttachmentFrom...Snapshot` 会清掉快照项。编辑页上传也先落 `tmp/`，取消表单保存不会提前改绑或漏写快照。
 - **审计脱敏与加密区别**：`EmployeeProfile` 的 `idCard`、`bankAccount`、`socialSecurityAccount`、`providentFundAccount` 以 AES-256-GCM 加密落库（密钥 `APP_ENC_KEY_HEX`）；身份证号因随机 IV 密文不同，查重在应用层解密比对。发票 `taxNo` **不是加密列**，但在 `OperationLog.diff` 中会被 `server/audit.ts` 列入敏感键打码。
 
 ## 6. 状态机与核心业务规则
@@ -198,14 +198,14 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 DRAFT ──[自动：字段齐备 + attachments ≥ 1]──▶ ACTIVE
   │                                           │
   └──[API 手动发布：仅 ADMIN]────────────────▶│
-                                              ├──[自动：endDate < now 且开票净额、确认回款双足额]──▶ CLOSED
+                                              ├──[自动：已过东八区止期(次日0点) 且开票净额、确认回款双足额]──▶ CLOSED
                                               └──[手动完结：仅 ADMIN]─────────────────────────────▶ CLOSED
 CLOSED ──[手动 reopen：仅 ADMIN]──▶ ACTIVE
 ```
 
 - **自动发布 `tryAutoPublish`**：新建或编辑保存时在事务内评估，随后每小时 `contract-auto-publish` 再扫。`checkPublishable` 检查客户、合同号、标题、服务类型、签订/起止日期、`totalAmount > 0`、`taxRate >= 0`、负责人、签订人以及 `attachments.length >= 1`。不满足时静默 `SKIPPED`，不写迁移；补齐后保存或下一小时任务自动发布。
 - **手动发布 API 的边界**：`POST /api/contracts/[id]/publish` 调用 `publishContract`，仅 ADMIN 且当前为 DRAFT，代码只检查状态、**不复查 `checkPublishable` 字段/附件门槛**。当前详情页按钮只提供“检查是否可发布”（调用 `publish-eligibility` 展示缺项），不直接调强制发布；调用方直接打 API 时需知此差异。
-- **自动完结 `tryAutoClose`**：必须同时满足 `endDate < now`、有效开票净额 `≥ totalAmount - 0.01`、确认回款（`CONFIRMED + RECONCILED`）`≥ totalAmount - 0.01`。schema 中 `completionInvoiceRatio`（默认 0.95）字段仍在，但现行自动完结固定按 100% 足额减 0.01 容差判断，不读取该字段。
+- **自动完结 `tryAutoClose`**：必须同时满足已过东八区服务止期（`endDate` 所在业务日结束，即次日 `00:00+08:00` 起；`lib/contract/schedule.ts#isContractPastEnd`）、有效开票净额 `≥ totalAmount - 0.01`、确认回款（`CONFIRMED + RECONCILED`）`≥ totalAmount - 0.01`。schema 中 `completionInvoiceRatio`（默认 0.95）字段仍在，但现行自动完结固定按 100% 足额减 0.01 容差判断，不读取该字段。手动 `publish/close/reopen` 也统一走 `runTransitionInTx` 原子状态更新。
 - **过期未结清不强关**：宽限期自动强关（`tryAutoCloseOnOverdue`）早已移除；过期且钱/票未齐的合同保持 `ACTIVE`，由 `contract-stale-notify` 发提醒。历史 `reviewComment = overdue_terminated` 和消息枚举仅用于历史兼容。
 - **手动完结与重开**：详情页只对 ADMIN 暴露状态操作按钮——DRAFT 显示只读的“检查是否可发布”，ACTIVE 显示“完结”（提交 `reason="terminated"` 业务终止；service/API 另接受 `completed | expired` 供受控调用）。重开 `POST /api/contracts/[id]/reopen` 仅 ADMIN，将 CLOSED → ACTIVE，原因枚举 `recovered_from_fake_close | data_correction | reopen_for_payment | other`（`other` 必须填说明），写 `MANUAL_REOPEN` review log 与审计。**当前前端没有“重新打开”按钮，该能力只通过 API 提供给管理员受控修复**，普通用户手册不写“详情页点重开”。
 - **编辑与删除**：
@@ -228,12 +228,12 @@ DRAFT ───────────────────────▶ P
 ```
 
 - **创建与合同状态**：普通创建要求合同 `ACTIVE`（DRAFT/CLOSED 均拒绝），并立即占用合同开票额度（初始状态 DRAFT）。ADMIN/FINANCE 可用 `force=true + forceReason` 在 CLOSED 合同上补建（仍落 **DRAFT**，后续照常 submit/issue），并写 `FORCE_BACKFILL_CREATE` 审计与备注标记。
-- **编辑规则**：非 ADMIN 仅 `DRAFT` 或 `REJECTED` 可编辑；ADMIN 可改更多状态。`updateInvoice` 忽略 `contractId/invoiceNo/status/customerId` 等字段——草稿普通编辑不能改发票号，财务 `issue` 弹窗可通过 action 参数更正发票号。改金额会复检 R-08、R-11 并同步系统预建的 `-PLANNED` 计划金额。
+- **编辑规则**：**所有角色（含 ADMIN）仅 `DRAFT` 或 `REJECTED` 可编辑**票面字段；待审须先撤回，已开票/红冲/作废不可直接改票面（防破坏红冲正负对或篡改已开发票）。`updateInvoice` 在事务内先锁合同再锁发票行、重读状态与归属后复检 R-08/R-11、重算税额，写 `InvoiceAuditLog(action=UPDATE)` 与 `audit(INVOICE_UPDATE)`；`contractId/invoiceNo/status/customerId` 不写入。可选字段支持传 `null` 清空。`createInvoice`/`updateInvoice` 均写 `OperationLog` 审计。个人抬头不可开增值税专用发票（创建/编辑均校验有效组合）；`issue` 的 `invoiceNo` 服务端 trim 后非空，电子票 20 位数字，`actualIssueDate` 为精确时间且不能晚于当前时间；`reject` 服务端同样强制非空原因。
 - **issue 与自动计划**：电子专票/电子普票（`VAT_ELECTRONIC`/`ELEC_NORMAL`）开票时发票号必须匹配 `/^\d{20}$/`；`issue` 记录 `actualIssueDate/financeUserId`，通知申请人 `INVOICE_ISSUED`，并创建一笔票面全额的系统 `PLANNED` 回款（`paymentNo` 以 `-PLANNED` 结尾）。后续确认或手工占用额度时，`syncAutoPlannedPaymentsForInvoice` 把首张未用自动计划调为 `发票金额 − 已确认回款 − 其他手工 PLANNED`，多余自动计划取消（剩余 ≤0 全取消）。
-- **reject / withdraw / resubmit**：`reject` 通知申请人 `INVOICE_REJECTED`（UI 弹窗要求填原因，validator 层 reason 可选）；驳回后非 ADMIN 也可编辑，随后 `resubmit` 回 `PENDING_FINANCE`（重提复检 R-08 并显式计入本票）。财务处理前申请人/管理员可 `withdraw` 回 DRAFT。
+- **reject / withdraw / resubmit**：`reject` 服务端强制非空原因并通知申请人 `INVOICE_REJECTED`；驳回后所有角色均可按草稿规则编辑，随后 `resubmit` 回 `PENDING_FINANCE`（重提复检 R-08 并显式计入本票）。财务处理前可 `withdraw` 回 DRAFT。
 - **void 与 red-flush**：
-  - `void` 仅 `ISSUED` 且距 `actualIssueDate` 不超过 24 小时，必须填原因。成功后原票变 `VOIDED`、取消 PLANNED 回款，并把该发票下 `CONFIRMED/RECONCILED` 回款自动置 `REFUNDED`（写退款原因）。
-  - `red-flush` 仅 `ISSUED` 且非红冲票，必须填原因。创建一张负金额、`ISSUED` 状态的负数票（`invoiceNo = RED-<原号>-<timestamp>`，两者 `linkedInvoiceId` 互指），原票变 `RED_FLUSHED`，取消 PLANNED 并将已确认/已对账回款置 REFUNDED，另写 `InvoiceAuditLog(action=RED_FLUSH)`。
+  - `void` 仅 `ISSUED` 且距精确 `actualIssueDate` 不超过 24 小时（前端开票弹窗传精确到分钟的时间戳，不再截当天零点），必须填原因。成功后原票变 `VOIDED`、取消 `PLANNED` 回款（逐笔审计）；**已 `CONFIRMED/RECONCILED` 实收保持原状态、不清流水号、不自动改 `REFUNDED`**，如需真实退款由财务在回款单显式执行 `refund`。
+  - `red-flush` 仅 `ISSUED` 且非红冲票，必须填原因。创建一张负金额、`ISSUED` 状态的负数票（`invoiceNo = RED-<原号>-<timestamp>`，两者 `linkedInvoiceId` 互指），原票变 `RED_FLUSHED`，取消 `PLANNED` 回款并写 `InvoiceAuditLog(action=RED_FLUSH)`；**同样不自动退款已确认实收**。红冲对 `+A / -A` 合计净额为 0，因此在尚未重开前，有效开票净额与 R-08 占额相对红冲前的 `A` 会立即减少 `A`（为重开正确发票释放额度）；详情页展示关联红冲票、关联回款、未收余额与 `InvoiceAuditLog` 记录。
   - **负数红冲票本身不能再作废或再红冲**（`assertNotRedFlushTicket`）。作废/红冲都不删除原行；发票没有独立 DELETE API，也不是回收站里可单独勾选的恢复类型（但合同软删时同批级联软删的 DRAFT 发票，会在恢复该合同且满足同批删除时间戳条件时被连带恢复）。
 
 ### 6.3 回款状态机（5 态）
@@ -250,8 +250,8 @@ CANCELLED、REFUNDED 为终态
 
 - **普通登记**：需 `PAYMENT.CREATE`；合同必须 `ACTIVE`；如传 `invoiceId`，该发票必须属于该合同且状态为 `ISSUED`（一笔回款最多挂一张发票，`invoiceId` 不传即合同级回款）。新记录默认 `PLANNED`。登记阶段就预检 R-11/R-12（计入已确认/已对账与手工 PLANNED，排除系统 `-PLANNED`），避免堆积超额待确认单。到账日不能是未来时间，金额最多两位小数。
 - **确认**：`PLANNED → CONFIRMED` 必须提供 `bankRefNo`（可更正到账日和收款方式，到账日不得晚于当前时间），复核流水号查重与 R-11/R-12，通知合同负责人、登记人和管理员 `PAYMENT_RECEIVED`，随后同步系统预建计划。
-- **退回重录 vs 退款**：`return`（CONFIRMED → PLANNED）只纠正录入错误、不产生资金流；`refund`（CONFIRMED/RECONCILED → REFUNDED）代表资金退回，清掉对账人/对账时间并把状态移出已入账统计池。两者都必须填原因。
-- **force 补录回款**：ADMIN/FINANCE 传 `force=true + forceReason` 可在 `CLOSED` 合同补录，要求非空且未重复的 `bankRefNo`，**直接落 `CONFIRMED`** 并立即计入合同已回款、发 `PAYMENT_RECEIVED` 和写 `PAYMENT_FORCE_BACKFILL` 审计；金额上限校验仍不豁免。DRAFT 合同即使 force 也不允许。
+- **退回重录 vs 退款**：`return`（CONFIRMED → PLANNED）只纠正流水号/到账日/方式录入错误、不产生资金流，并给原登记人发 `PAYMENT_RETURNED` 站内信（含原因）；金额不可在退回后修改，金额错误须取消未确认单重登。`refund`（CONFIRMED/RECONCILED → REFUNDED）代表实际资金退回，清掉对账人/对账时间并同步系统计划。两者都必须填原因；确认/取消/退款/退回均触发系统计划自愈同步，金额计算统一走 Decimal。
+- **force 补录回款**：ADMIN/FINANCE 传 `force=true + forceReason`（UI 在 `CLOSED` 合同展开“完结补录”），要求非空且未重复的 `bankRefNo`，**直接落 `CONFIRMED`** 并立即计入合同已回款、即时收缩系统预建计划、发 `PAYMENT_RECEIVED` 和写 `PAYMENT_FORCE_BACKFILL` 审计；创建在事务内先锁合同/发票行再复核 R-11/R-12，防止并发 `force` 超额，`origin` 记为 `FORCE_BACKFILL`。普通登记 `origin=MANUAL` 并写 `PAYMENT_CREATE` 审计。DRAFT 合同即使 force 也不允许。
 
 ### 6.4 两套发票金额口径（最容易混淆）
 
@@ -268,7 +268,7 @@ CANCELLED、REFUNDED 为终态
 |---|---|---|
 | R-01 信用代码 | 可选；填写时 trim+大写并过加权校验（`isValidCreditCode`）；未软删客户间唯一（DB 部分唯一索引 + service 查重） | Zod 格式错 HTTP 400 `VALIDATION_FAILED`；重复由 service 抛 422 `VALIDATION_FAILED` |
 | R-04 发布条件 | 自动发布要求关键字段齐备且 `attachments.length ≥ 1`；不满足静默跳过 | `publish-eligibility` 返回 `{status, eligible, missing[]}`；手动 publish API 只查 DRAFT（见 §6.1） |
-| R-07 合同自动完结 | `endDate < now` 且开票净额与 `CONFIRMED+RECONCILED` 回款均 `≥ totalAmount - 0.01` | 自动任务条件不符 `SKIPPED`；手动 close 状态不符 403 `ENTITY_IMMUTABLE` |
+| R-07 合同自动完结 | 已过东八区服务止期（止期次日 0 点起）且开票净额与 `CONFIRMED+RECONCILED` 回款均 `≥ totalAmount - 0.01` | 自动任务条件不符 `SKIPPED`；手动 close 状态不符 403 `ENTITY_IMMUTABLE` |
 | R-08 合同开票限额 | 占额口径累计 + 本票 `≤ totalAmount + 0.01`；创建、改金额、提交、重提、开票均复检；`FOR UPDATE` 锁合同行防并发双过 | 422 `INVOICE_OVER_LIMIT`；合同状态非 ACTIVE 为 422 `CONTRACT_STATUS_INVALID` |
 | R-09 发票号码合规 | 全表 `invoiceNo` 唯一（含软删行）；两类电子票 issue 时须 20 位数字 | 422 `INVOICE_INFO_INVALID` 或 422 `VALIDATION_FAILED`（撞唯一） |
 | R-10 银行流水号唯一 | 仅未软删且 `CONFIRMED/RECONCILED` 的 `bankRefNo` 不可重复；confirm/force/匹配写回前用 advisory xact lock 串行化；PLANNED 可重复 | 409 `PAYMENT_DUPLICATE_REF`；confirm 缺流水号 400 `VALIDATION_FAILED` |
@@ -283,7 +283,7 @@ CANCELLED、REFUNDED 为终态
 
 1. 前端选择文件，先按 `lib/validators/upload.ts` 检查大小和 MIME（`validateUploadFileMeta` / `uploadListReadyRule`）。
 2. `POST /api/files/presign-upload`（登录态）：校验文件名（1～255 字）、MIME 白名单、1B～20MiB 大小，以及绑定目标写权限；创建 `Attachment` 行并分配 `objectKey`，返回 `{ attachmentId, url: "/api/files/upload/<id>", objectKey, expiresAt }`。若 MinIO 未完整配置返回 503；权限/MIME/大小非法在连存储前先返回对应 4xx。
-3. 浏览器携带 session cookie 向返回的同源 `url` 发起 `PUT`（raw body）。`/api/files/upload/[id]` 再次要求登录且**仅该 Attachment 的 `uploadedById` 本人**可写，检查记录创建时间距今不超过 5 分钟、文件大小与声明完全一致，然后用 S3 SDK `PutObjectCommand` 写入私有桶。
+3. 浏览器携带 session cookie 向返回的同源 `url` 发起 `PUT`（raw body）。`/api/files/upload/[id]` 再次要求登录且**仅该 Attachment 的 `uploadedById` 本人**可写，检查记录创建时间距今不超过 5 分钟、文件大小与声明完全一致，然后用 S3 SDK `PutObjectCommand` 写入私有桶，成功后写入 `uploadCompletedAt`。presign 刚建但未完成 PUT 的行 `uploadCompletedAt` 为 NULL，不能绑定合同/发票。
 4. 保存业务表单时提交附件元信息（`id/name/mimeType/size/url` 等），service 把 tmp 附件绑定到 `contractId`/`invoiceId` 并刷新 JSON 快照；表单校验规则会拦截仍处于 `uploading` 或 `error` 状态的附件项。
 5. 下载/预览调用 `POST /api/files/[id]/presign-download` 获取元数据与相对地址 `/api/files/raw/<id>`，再 GET 该地址；raw 路由校验软删状态与读取权限，从 MinIO 流式返回（带 RFC 5987 `filename*`、`nosniff`、`private, max-age=60`），并写 `ATTACHMENT_DOWNLOAD` 审计。
 
@@ -301,14 +301,14 @@ CANCELLED、REFUNDED 为终态
 
 - **绑定目标写权限（非交付物）**：ADMIN 全通；合同附件限合同负责人、签订人或 FINANCE；发票附件限 FINANCE、发票申请人/创建人、所属合同负责人/创建人；员工档案附件限档案本人或 ADMIN。未绑定任何目标的 tmp 附件允许上传者本人使用。
 - **交付物（`isDeliverable=true`）**：必须关联合同，写管理权限仅 ADMIN、合同签订人、合同负责人。详情页交付物上传/删除 UI 同口径。
-- **读取权限**：上传者本人可读；档案附件（含反向关联的头像/证书附件）仅档案本人 / ADMIN / OPS；其他附件 ADMIN / FINANCE 可读，合同或发票附件对拥有对应父资源 `READ` 权限的角色也可读（与读开放一致）；未绑定父记录的 tmp 附件只限上传者。员工档案 PII 附件不能因“业务读开放”被其他角色绕过。
-- **删除**：逻辑软删 `Attachment.deletedAt`，MinIO 对象保留；附件软删同时删除关联 `ContractOcrResult` 并清理合同/发票 JSON 快照。交付物删除走交付物权限；普通附件上传者本人、合同负责人、发票申请人/创建人/合同负责人/创建人或 ADMIN 可删；员工档案已挂 `employeeProfileId` 的附件，除上传者本人外仅 ADMIN 可删。回收站可恢复 `Attachment`（对象仍在 MinIO）。
+- **读取权限**：上传者本人可读（但父合同/发票已软删时附件一并不可读）；档案附件（含反向关联的头像/证书附件）仅档案本人 / ADMIN / OPS；绑定合同/发票的附件对拥有对应父资源 `READ` 权限的角色开放（ADMIN/FINANCE 也可读）；**纯 tmp 未绑定附件只限上传者本人**（其他角色包括 FINANCE 不提前放行）。员工档案 PII 附件不能因“业务读开放”被其他角色绕过。
+- **删除**：逻辑软删 `Attachment.deletedAt`，MinIO 对象保留；附件软删同时删除关联 `ContractOcrResult` 并清理合同/发票 JSON 快照。交付物删除走交付物权限；**已 `ISSUED` 发票的附件非 ADMIN 不可删除**；其余普通附件上传者本人、合同负责人、发票申请人/创建人/合同负责人/创建人或 ADMIN 可删；员工档案已挂 `employeeProfileId` 的附件，除上传者本人外仅 ADMIN 可删。回收站可恢复 `Attachment`（对象仍在 MinIO）。
 
 ## 8. 通知、公告、发布记录与全局搜索
 
 ### 8.1 站内消息与 SSE
 
-- **写入与事件**：`MessageType` 是 Prisma + PostgreSQL 原生 enum，必须与 `lib/types/enums.ts#MESSAGE_TYPE`、`server/events/bus.ts` 的 `DomainEventType` 和迁移 enum 值保持同步。业务事件经 `bus.emit` 写入 `Message`，按 `MessagePreference`（默认启用，仅显式关闭行落库）过滤接收人；`@@unique([entityKey, receiverUserId])` 配合 `skipDuplicates` 做实体级去重。事务内 emit 后调用方 `flushPendingKicks()`，SSE hub 用 `kick` / `message:new` 通知前端，hub 运行态挂在 `globalThis.__qt_notification_hub_runtime` 防 HMR 僵尸订阅。
+- **写入与事件**：`MessageType` 是 Prisma + PostgreSQL 原生 enum，必须与 `lib/types/enums.ts#MESSAGE_TYPE`、`server/events/bus.ts` 的 `DomainEventType` 和迁移 enum 值保持同步（新增 `PAYMENT_RETURNED` 见迁移 `202612311300`）。业务事件经 `bus.emit` 写入 `Message`，按 `MessagePreference` 过滤接收人；`@@unique([entityKey, receiverUserId])` 配合 `skipDuplicates` 去重，`emit` 返回**真实插入条数**（全重复返回 0 且不广播旧行）。状态机 `runTransitionInTx` 透传 `entityKey`。事务内 `emit` 通过 ALS 作用域（`runWithKickScope`）按事务隔离收集待推送接收人，**仅在该事务 commit 后**推送 `kick`，回滚丢弃且不串扰并发事务；非事务路径正确识别 `PrismaClient.$connect` 立即推送（不依赖 `flushPendingKicks`），SSE hub 运行态挂在 `globalThis` 防 HMR 僵尸订阅。
 - **通知中心 UI 契约**：`/messages` 只有 **全部（`/messages`）/ 未读（`?tab=unread`）/ 已读（`?tab=read`）/ 公告（`?tab=announcements`）** 四个页签。`archive`、`recycle` 或未知 `tab` 参数回退“全部”。`app/(app)/announcements/page.tsx` 307 跳到 `/messages?tab=announcements`，公告详情 `/announcements/[id]` 保留独立路由。
 - **刻意不展示的用户入口**：当前 `/messages` 页面不提供订阅设置、高级筛选、批量勾选、清空已读或用户侧归档/回收站入口。后端兼容 API（preferences、recycle、archive restore、batch 等）仍存在，不能因 API 存在就写进普通用户操作手册。
 - **分页与实时一致性**：`GET /api/messages` 不带 `cursor` 参数时走 `page/pageSize` 并返回 `total`；URL 显式包含 `cursor`（首页允许 `?cursor=` 空串）即走游标模式返回 `nextCursor`。铃铛抽屉用游标“加载更多”，关闭抽屉不拉取；顶部 `DashboardShell` 只挂载一次实时订阅，页面与抽屉共享乐观已读缓存，点击消息链接乐观标已读且不阻塞跳转。
@@ -399,7 +399,7 @@ AI 是可选增强，不是主流程硬依赖：
 | 分组 | `code` | 说明与节流 |
 |---|---|---|
 | 合同提醒与状态 | `contract-expiring` | 生效合同到期前档位（默认 30/7/1 天）提醒负责人+ADMIN，按日去重 |
-| | `invoice-overdue` | `actualIssueDate` 满 `invoice.overdueRemindDays`（默认 30）且未收余额 >0.01 的 ISSUED 发票，提醒负责人+ADMIN+FINANCE，按日去重 |
+| | `invoice-overdue` | 有 `dueDate` 按东八区到期日次日逾期判定，无 `dueDate` 回退 `actualIssueDate` 满 `invoice.overdueRemindDays`（默认 30）且未收余额 >0.01；排除 `NO_INVOICE_REQUIRED` 隔离项，提醒负责人+ADMIN+FINANCE，按东八区日期 `entityKey` 去重且按真实插入数计 `created` |
 | | `contract-auto-publish` | 扫描并自动发布满足条件的 DRAFT 合同 |
 | | `contract-auto-complete` | 扫描并完结过期且开票/回款双足额 ACTIVE 合同 |
 | | `contract-stale-notify` | 过期未结清（未足额回款或待补票）提醒负责人+ADMIN，按日去重；不强关 |

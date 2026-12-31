@@ -13,12 +13,13 @@ import { Prisma } from "@prisma/client";
 import { calcTaxBreakdown } from "@/lib/shared/money";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { INVOICE_LIMIT_COUNTED_STATUSES, INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
-import { resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
+import { assertTrustedLegacyAttachments, resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
 import { softDelete } from "@/server/services/soft-delete";
 import { audit } from "@/server/audit";
 import { tryAutoPublish } from "./status";
 import { assertContractEditable } from "./policy";
 import { recordPrefillOutcome } from "@/server/services/ai/prefill-outcome";
+import { runWithKickScope } from "@/server/notifications/kick-scope";
 
 function assertDateOrder(start?: string | Date | null, end?: string | Date | null, label = "服务"): void {
   if (!start || !end) return;
@@ -73,7 +74,8 @@ export async function listContracts(
           OR: [
             { contractNo: { contains: keyword, mode: "insensitive" } },
             { title: { contains: keyword, mode: "insensitive" } },
-            { customerName: { contains: keyword, mode: "insensitive" } }
+            { customerName: { contains: keyword, mode: "insensitive" } },
+            { customer: { name: { contains: keyword, mode: "insensitive" }, deletedAt: null } }
           ]
         }
       : {})
@@ -285,7 +287,8 @@ export async function createContract(user: SessionUser, input: ContractCreateInp
   if (existingNo) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `合同编号 ${input.contractNo} 已被使用`, 422);
   }
-  return prisma.$transaction(async (tx) => {
+  assertTrustedLegacyAttachments(input.attachments ?? [], null);
+  return runWithKickScope(() => prisma.$transaction(async (tx) => {
     const { taxAmount, amountExcludingTax } = calcTaxBreakdown(input.totalAmount, input.taxRate);
     let created;
     try {
@@ -325,7 +328,7 @@ export async function createContract(user: SessionUser, input: ContractCreateInp
     }
     // 解析附件并绑定(tmp -> contractId),把真实记录写回 JSON 快照
     if ((input.attachments ?? []).length > 0) {
-      const attachments = await resolveAttachmentSnapshots(input.attachments ?? [], "Contract", created.id, tx);
+      const attachments = await resolveAttachmentSnapshots(input.attachments ?? [], "Contract", created.id, tx, user.id);
       await tx.contract.update({ where: { id: created.id }, data: { attachments } });
     }
     // 自动化: 字段完整 + 至少 1 附件 → DRAFT 自动升 ACTIVE (在事务内, 失败时回滚)
@@ -349,7 +352,7 @@ export async function createContract(user: SessionUser, input: ContractCreateInp
       })
     });
     return { id: created.id };
-  }).then(async ({ id }) => {
+  })).then(async ({ id }) => {
     const createdRow = await prisma.contract.findUnique({ where: { id } });
     if (createdRow) {
       await recordPrefillOutcome({
@@ -415,7 +418,8 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
     }
   }
   const wasDraft = existing.status === "DRAFT";
-  return prisma.$transaction(async (tx) => {
+  if (input.attachments !== undefined) assertTrustedLegacyAttachments(input.attachments, existing.attachments);
+  return runWithKickScope(() => prisma.$transaction(async (tx) => {
     // 用 UPDATE 先锁住合同行并重新读取当前值, 序列化并发总额调整,
     // 防止基于事务外快照的校验被覆盖(同时排除已软删行)
     const locked = await tx.contract.update({
@@ -445,8 +449,8 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
       amountExcludingTax = r.amountExcludingTax;
     }
 
-    const attachments = input.attachments
-      ? await resolveAttachmentSnapshots(input.attachments, "Contract", id, tx)
+    const attachments = input.attachments !== undefined
+      ? await resolveAttachmentSnapshots(input.attachments, "Contract", id, tx, user.id)
       : undefined;
 
     // 总额调小时, 校验已有发票/回款不超出新的合同总额 (0.01 元容差)
@@ -524,7 +528,7 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
       }
       throw e;
     }
-  }).then(async ({ updated }) => {
+  })).then(async ({ updated }) => {
     await recordPrefillOutcome({
       userId: user.id,
       taskId: input.aiProposalTaskId,

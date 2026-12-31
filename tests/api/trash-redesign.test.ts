@@ -114,7 +114,7 @@ async function mkAttachment(contractId: string | null, suffix: string) {
       originalName: `${TAG}-${suffix}.txt`,
       mimeType: 'text/plain',
       size: 10,
-      uploadedById: adminUser.id,
+      uploadedById: adminUser.id, uploadCompletedAt: new Date(),
       isDeliverable: false,
       ...(contractId ? { contractId } : {}),
     },

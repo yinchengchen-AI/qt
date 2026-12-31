@@ -35,8 +35,7 @@ test.beforeAll(async ({ browser }) => {
   });
   contractId = c.id;
   const att = await prisma.attachment.create({
-    data: {
-      objectKey: `${TAG}/main.pdf`, bucket: "e2e-mock", originalName: `${TAG}-合同原件.pdf`, mimeType: "application/pdf",
+    data: { uploadCompletedAt: new Date(), objectKey: `${TAG}/main.pdf`, bucket: "e2e-mock", originalName: `${TAG}-合同原件.pdf`, mimeType: "application/pdf",
       size: tinyPdf().length, uploadedById: salesId, contractId, isDeliverable: false
     }
   });

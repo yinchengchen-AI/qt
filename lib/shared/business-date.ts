@@ -21,6 +21,19 @@ export function businessDayEnd(year: number, month: number, day: number): Date {
   return new Date(businessDayStart(year, month, day).getTime() + DAY_MS - 1);
 }
 
+/** 任意时刻对应东八区业务日的结束时刻（23:59:59.999+08:00）。 */
+export function endOfBusinessDay(date: Date): Date {
+  const p = businessDateParts(date);
+  return businessDayEnd(p.year, p.month, p.day);
+}
+
+/** 按东八区日历日计算两个时刻所在业务日的整数日差（later - earlier）。 */
+export function businessDayDiff(later: Date, earlier: Date): number {
+  const a = startOfBusinessDay(later).getTime();
+  const b = startOfBusinessDay(earlier).getTime();
+  return Math.round((a - b) / DAY_MS);
+}
+
 export function startOfBusinessDay(date: Date): Date {
   const p = businessDateParts(date);
   return businessDayStart(p.year, p.month, p.day);

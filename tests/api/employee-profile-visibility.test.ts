@@ -111,7 +111,7 @@ beforeAll(async () => {
         originalName: "vis-test.pdf",
         mimeType: "application/pdf",
         size: 1,
-        uploadedById: adminId,
+        uploadedById: adminId, uploadCompletedAt: new Date(),
         employeeProfileId: targetProfileId
       },
       select: { id: true }
@@ -127,7 +127,7 @@ beforeAll(async () => {
         originalName: "avatar.png",
         mimeType: "image/png",
         size: 1,
-        uploadedById: adminId,
+        uploadedById: adminId, uploadCompletedAt: new Date(),
         category: "AVATAR"
       },
       select: { id: true }
@@ -145,7 +145,7 @@ beforeAll(async () => {
         originalName: "cert.pdf",
         mimeType: "application/pdf",
         size: 1,
-        uploadedById: adminId,
+        uploadedById: adminId, uploadCompletedAt: new Date(),
         category: "CERTIFICATE"
       },
       select: { id: true }
@@ -162,7 +162,7 @@ beforeAll(async () => {
         originalName: "idcard-front.png",
         mimeType: "image/png",
         size: 1,
-        uploadedById: adminId,
+        uploadedById: adminId, uploadCompletedAt: new Date(),
         employeeProfileId: targetProfileId,
         category: "ID_CARD_FRONT"
       },

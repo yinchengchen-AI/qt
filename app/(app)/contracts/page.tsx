@@ -3,6 +3,8 @@ import { ProTable, type ProFormInstance } from "@ant-design/pro-components";
 import { Button, App as AntdApp, Tag } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { Page } from "@/components/ui/page";
@@ -57,6 +59,9 @@ export default function ContractsPage() {
   const searchRef = useRef<Record<string, unknown>>({});
   const formRef = useRef<ProFormInstance>(undefined);
   const { message } = AntdApp.useApp();
+  const { data: session } = useSession();
+  const canExport = hasPermissionInList(session?.user?.permissions, RESOURCE.CONTRACT, ACTION.EXPORT);
+  const canCreate = hasPermissionInList(session?.user?.permissions, RESOURCE.CONTRACT, ACTION.CREATE);
   useKeywordUrlSync(initialKeyword, formRef);
   // 地区级联 options 走共享 hook (含"未知"节点, 见 lib/shared/region.ts); 失败时显式提示, 不再静默空面板
   const { regionOptions, regionError } = useRegionOptions();
@@ -85,12 +90,16 @@ export default function ContractsPage() {
         subtitle="覆盖合同全生命周期：草稿、生效、已完结；支持按客户、状态筛选"
         actions={
           <>
-            <Button key="export" icon={<DownloadOutlined />} onClick={handleExport}>
-              导出 Excel
-            </Button>
-            <Button key="add" type="primary" onClick={() => router.push("/contracts/new")}>
-              新建合同
-            </Button>
+            {canExport && (
+              <Button key="export" icon={<DownloadOutlined />} onClick={handleExport}>
+                导出 Excel
+              </Button>
+            )}
+            {canCreate && (
+              <Button key="add" type="primary" onClick={() => router.push("/contracts/new")}>
+                新建合同
+              </Button>
+            )}
           </>
         }
       />

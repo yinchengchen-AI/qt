@@ -1,16 +1,15 @@
 "use client";
 import { Tag } from "antd";
-
-const DAY_MS = 86_400_000;
+import { businessDaysUntilEnd } from "@/lib/contract/schedule";
 
 export function expiryTone(endDate: string | Date | null | undefined): {
   color: string;
   label: string;
 } {
   if (!endDate) return { color: "default", label: "—" };
-  const diff = new Date(endDate).getTime() - Date.now();
-  const days = Math.ceil(diff / DAY_MS);
+  const days = businessDaysUntilEnd(new Date(endDate));
   if (days < 0) return { color: "red", label: `逾期 ${Math.abs(days)} 天` };
+  if (days === 0) return { color: "orange", label: "今天到期" };
   if (days <= 7) return { color: "orange", label: `${days} 天后到期` };
   if (days <= 30) return { color: "gold", label: `${days} 天后到期` };
   return { color: "green", label: `${days} 天后到期` };

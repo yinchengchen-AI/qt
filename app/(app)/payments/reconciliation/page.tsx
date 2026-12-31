@@ -16,6 +16,7 @@ import { formatDateTime, formatCurrency } from "@/lib/shared/format";
 import { CurrencyCell, DateTimeCell } from "@/components/ui/table-cells";
 import useSWR from "swr";
 import { useSession } from "next-auth/react";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import Link from "next/link";
 import { useListRequest } from "@/lib/client/use-list-request";
 import { parseDelimitedText } from "@/lib/reconciliation/statement-text";
@@ -215,7 +216,9 @@ export default function ReconciliationPage() {
     "/api/reconciliation/summary"
   );
 
-  const isFinance = session?.user?.roleCode === "FINANCE" || session?.user?.roleCode === "ADMIN";
+  const isFinance = (session?.user?.roleCode === "FINANCE" || session?.user?.roleCode === "ADMIN")
+    && hasPermissionInList(session?.user?.permissions, RESOURCE.RECONCILIATION, ACTION.UPDATE);
+  const canImport = isFinance && hasPermissionInList(session?.user?.permissions, RESOURCE.RECONCILIATION, ACTION.CREATE);
 
   // 深链支持: /payments/reconciliation?txId=<id> (消息中心跳转 / [id] 重定向过来)
   // 自动拉详情并打开 Drawer, 与列表里点流水号的行为一致
@@ -547,7 +550,7 @@ export default function ReconciliationPage() {
         subtitle="银行流水导入、自动匹配、差异处理与对账确认"
         actions={
           <Space wrap>
-            {isFinance && (
+            {canImport && (
               <Button icon={<UploadOutlined />} onClick={() => setImportModalOpen(true)}>
                 导入流水
               </Button>
@@ -565,7 +568,8 @@ export default function ReconciliationPage() {
       />
 
       <StatGrid
-        columns={isMobile ? 2 : 6}
+        columns={6}
+        mobileColumns={2}
         items={[
           { label: "待匹配", value: summary?.unmatchedCount ?? 0 },
           { label: "建议匹配", value: summary?.suggestedCount ?? 0 },
@@ -938,6 +942,7 @@ function DiscrepancyList({ onResolved }: { onResolved: () => void }) {
   const [page, setPage] = useState(1);
 
   const isFinance = session?.user?.roleCode === "FINANCE" || session?.user?.roleCode === "ADMIN";
+  const canResolve = isFinance && hasPermissionInList(session?.user?.permissions, RESOURCE.RECONCILIATION, ACTION.UPDATE);
 
   const { data, total, loading, error, reload } = useListRequest<DiscrepancyItem>(
     "/api/reconciliation/discrepancies",
@@ -1027,7 +1032,7 @@ function DiscrepancyList({ onResolved }: { onResolved: () => void }) {
         renderItem={(item) => (
           <List.Item
             actions={
-              item.status === "OPEN" && isFinance
+              item.status === "OPEN" && canResolve
                 ? [
                     <Button key="resolve" type="primary" size="small" onClick={() => { setResolveTarget(item.id); setResolution(""); }}>
                       标记处理

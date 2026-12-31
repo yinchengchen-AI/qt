@@ -215,7 +215,8 @@ export async function presignUpload(input: PresignUploadInput): Promise<PresignU
       invoiceId: input.invoiceId ?? null,
       employeeProfileId: input.employeeProfileId ?? null,
       isDeliverable,
-      category: input.category ?? "GENERAL"
+      category: input.category ?? "GENERAL",
+      uploadCompletedAt: null
     }
   });
   const yyyy = now.getUTCFullYear();
@@ -272,12 +273,14 @@ export async function getAttachmentForRead(id: string) {
       invoice: {
         select: {
           id: true,
+          deletedAt: true,
           applicantUserId: true,
           createdById: true,
           contractId: true,
           contract: { select: { ownerUserId: true, createdById: true } }
         }
       },
+      contract: { select: { id: true, deletedAt: true } },
       // 头像/证书扫描件可能未挂 employeeProfileId(新建档案时档案尚不存在,先落 tmp),
       // 保存后通过反向关系归属到档案 —— 读侧按档案附件同一口径判定
       avatarOfProfile: { select: { userId: true } },
@@ -294,6 +297,8 @@ export async function canReadAttachment(att: AttachmentForRead, userId: string):
   //   4) ADMIN / FINANCE 角色(非档案附件)
   //   5) 合同/发票附件: 任何对父资源有 READ 权限的角色 (读放开后随行级读口径)
   //   6) 都没有(tmp 上传) -> 仅上传者可读
+  // 父单据已软删的附件不再对外提供下载/预览（回收站恢复后恢复可读）
+  if (att.deletedAt || att.contract?.deletedAt || att.invoice?.deletedAt) return false;
   if (att.uploadedById === userId) return true;
 
   // 单次查询: 角色 (读放开后合同 owner 检查已并入角色 READ 判定, 无需再拉合同行)
@@ -315,6 +320,8 @@ export async function canReadAttachment(att: AttachmentForRead, userId: string):
     if (u?.role?.code === "ADMIN" || u?.role?.code === "OPS") return true;
     return profileOwnerId === userId;
   }
+  // 纯 tmp 未绑定附件：除上传者本人（上面已放行）外不对其他角色开放
+  if (!att.contractId && !att.invoiceId) return false;
   if (u?.role?.code === "ADMIN" || u?.role?.code === "FINANCE") return true;
   // 读放开 (role-browse-permissions todo 9): 附件下载随父记录 READ 权限放开
   const role = u?.role?.code as RoleCode | undefined;
@@ -373,7 +380,7 @@ async function markAttachmentSoftDeleted(attachmentId: string, actorUserId: stri
 export async function softDeleteAttachment(attachmentId: string, userId: string): Promise<void> {
   const att = await prisma.attachment.findUnique({
     where: { id: attachmentId },
-    include: { invoice: { select: { id: true, applicantUserId: true, createdById: true, contractId: true, contract: { select: { ownerUserId: true, createdById: true } } } } }
+    include: { invoice: { select: { id: true, status: true, applicantUserId: true, createdById: true, contractId: true, contract: { select: { ownerUserId: true, createdById: true } } } } }
   });
   if (!att || att.deletedAt) {
     throw new ApiError(ERROR_CODES.NOT_FOUND, "附件不存在", 404);
@@ -385,14 +392,18 @@ export async function softDeleteAttachment(attachmentId: string, userId: string)
     await markAttachmentSoftDeleted(attachmentId, userId);
     return;
   }
+  const u = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { role: { select: { code: true } } }
+  });
+  const isAdmin = u?.role?.code === "ADMIN";
+  // 已开具发票的凭证附件属于票面归档资料，非管理员不可直接删除（含上传者本人）
+  if (att.invoice?.status === "ISSUED" && !isAdmin) {
+    throw new ApiError(ERROR_CODES.FORBIDDEN, "已开具发票的凭证附件不可删除；如需调整请联系管理员", 403);
+  }
   // 非交付物附件: 沿用旧规则 — 上传者本人 / 合同 owner / 发票 applicant / 发票所属合同 owner / admin
   // 员工档案附件: 仅 ADMIN 可删除
   if (att.uploadedById !== userId) {
-    const u = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: { select: { code: true } } }
-    });
-    const isAdmin = u?.role?.code === "ADMIN";
     if (att.employeeProfileId && !isAdmin) {
       throw new ApiError(ERROR_CODES.FORBIDDEN, "无权删除此附件", 403);
     }

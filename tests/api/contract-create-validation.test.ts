@@ -188,7 +188,7 @@ describe("createContract 服务层校验", () => {
         originalName: `${TAG}-auto-publish.txt`,
         mimeType: "text/plain",
         size: 10,
-        uploadedById: adminUser!.id
+        uploadedById: adminUser!.id, uploadCompletedAt: new Date()
       }
     });
     createdAttachmentIds.push(att.id);

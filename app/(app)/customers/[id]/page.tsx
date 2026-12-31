@@ -3,7 +3,9 @@ import { ProCard, ProDescriptions, ProTable } from "@ant-design/pro-components";
 import { Button, Col, Empty, Row, Space, Tabs } from "antd";
 import { FilePdfOutlined } from "@ant-design/icons";
 import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { useGoBack } from "@/lib/client/navigation";
 import useSWR from "swr";
 import { useState } from "react";
@@ -55,7 +57,7 @@ export default function CustomerDetailPage() {
   const me = (session?.user as { id?: string } | undefined)?.id;
   const isAdmin = (session?.user as { roleCode?: string } | undefined)?.roleCode === "ADMIN";
   const { data, error, isLoading, mutate } = useSWR<Customer>(`/api/customers/${id}`);
-  const { data: overview } = useSWR<Overview>(`/api/customers/${id}/overview`);
+  const { data: overview, error: overviewError, isLoading: overviewLoading, mutate: mutateOverview } = useSWR<Overview>(`/api/customers/${id}/overview`);
   const [activeTab, setActiveTab] = useState("info");
 
   if (error) {
@@ -90,6 +92,8 @@ export default function CustomerDetailPage() {
   const canCreateContract = sessionPerms.some(
     (permission) => permission.resource === "CONTRACT" && (permission.actions as string[]).includes("CREATE")
   );
+  const canUpdateCustomer = hasPermissionInList(sessionPerms, RESOURCE.CUSTOMER, ACTION.UPDATE);
+  const canExportCustomer = hasPermissionInList(sessionPerms, RESOURCE.CUSTOMER, ACTION.EXPORT);
   const roleCode = (session?.user as { roleCode?: string } | undefined)?.roleCode;
   const isRowRestrictedRole = roleCode === 'SALES' || roleCode === 'EXPERT';
   const canShowDeleteCustomer =
@@ -109,13 +113,20 @@ export default function CustomerDetailPage() {
           <Col xs={24}>
             <StatGrid
               columns={4}
+              mobileColumns={2}
+              loading={overviewLoading}
               items={[
                 { label: "合同数", value: t?.contractCount ?? 0, suffix: "份" },
                 { label: "合同总额", value: t ? fmtWan(t.contractTotal) : 0, suffix: "万" },
-                { label: "开票总额", value: t ? fmtWan(t.invoicedTotal) : 0, suffix: "万" },
-                { label: "回款总额", value: t ? fmtWan(t.paidTotal) : 0, suffix: "万" }
+                { label: "已开票净额", value: t ? fmtWan(t.invoicedTotal) : 0, suffix: "万", tooltip: "仅统计已开票有效口径（ISSUED 与红冲净额），不含草稿、待审、驳回、作废发票" },
+                { label: "已回款", value: t ? fmtWan(t.paidTotal) : 0, suffix: "万", tooltip: "仅统计已确认与已对账的实收回款，不含计划中、已取消、已退款记录" }
               ]}
             />
+            {overviewError && (
+              <ErrorBox title="概览汇总加载失败" action={<Button size="small" onClick={() => void mutateOverview()}>重试</Button>}>
+                {(overviewError as Error).message}
+              </ErrorBox>
+            )}
           </Col>
         </Row>
       )
@@ -162,7 +173,7 @@ export default function CustomerDetailPage() {
             sticky={isMobile}
             onRow={(r) => ({ onClick: () => router.push(`/contracts/${r.id}`), style: { cursor: "pointer" } })}
             columns={[
-              { title: "合同号", dataIndex: "contractNo", width: 180 },
+              { title: "合同号", dataIndex: "contractNo", width: 180, render: (v, r) => <Link href={`/contracts/${r.id}`} onClick={(e) => e.stopPropagation()}>{v}</Link> },
               { title: "标题", dataIndex: "title" },
               { title: "服务类型", dataIndex: "serviceType", width: 120, render: (v: unknown) => resolveDictLabel(v as string, serviceTypeLabelMap, (c) => serviceTypeLabel(c)) },
               { title: "签订日", dataIndex: "signDate", width: 120, render: (_, r) => <DateCell value={r.signDate as string} /> },
@@ -188,7 +199,7 @@ export default function CustomerDetailPage() {
               sticky={isMobile}
               onRow={(r) => ({ onClick: () => router.push(`/invoices/${r.id}`), style: { cursor: "pointer" } })}
               columns={[
-                { title: "发票号", dataIndex: "invoiceNo", width: 180 },
+                { title: "发票号", dataIndex: "invoiceNo", width: 180, render: (v, r) => <Link href={`/invoices/${r.id}`} onClick={(e) => e.stopPropagation()}>{v}</Link> },
                 { title: "所属合同", dataIndex: "contractNo", width: 180 },
                 { title: "金额", dataIndex: "amount", width: 140, render: (_, r) => <CurrencyCell value={r.amount as string} /> },
                 { title: "开票日", dataIndex: "actualIssueDate", width: 120, render: (v) => v ? <DateCell value={v as string} /> : "—" },
@@ -214,7 +225,7 @@ export default function CustomerDetailPage() {
               sticky={isMobile}
               onRow={(r) => ({ onClick: () => router.push(`/payments/${r.id}`), style: { cursor: "pointer" } })}
               columns={[
-                { title: "回款单号", dataIndex: "paymentNo", width: 180 },
+                { title: "回款单号", dataIndex: "paymentNo", width: 180, render: (v, r) => <Link href={`/payments/${r.id}`} onClick={(e) => e.stopPropagation()}>{v}</Link> },
                 { title: "所属合同", dataIndex: "contractNo", width: 180 },
                 { title: "金额", dataIndex: "amount", width: 140, render: (_, r) => <CurrencyCell value={r.amount as string} /> },
                 { title: "到账日", dataIndex: "receiveDate", width: 120, render: (_, r) => <DateCell value={r.receiveDate as string} /> },
@@ -234,13 +245,13 @@ export default function CustomerDetailPage() {
         subtitle="客户 360 度视图：概览 / 基本信息 / 合同 / 开票 / 回款"
         actions={
           <Space wrap>
-            <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/customers/${id}/pdf`)}>导出 PDF</Button>
+            {canExportCustomer && <Button key="pdf" icon={<FilePdfOutlined />} onClick={() => openPrintWindow(`/api/customers/${id}/pdf`)}>导出 PDF</Button>}
             {canCreateContract && (
               <Button key="new-contract" onClick={() => router.push(`/contracts/new?customerId=${id}`)}>
                 新建合同
               </Button>
             )}
-            {(isAdmin || data.ownerUserId === me) && (
+            {canUpdateCustomer && (isAdmin || data.ownerUserId === me) && (
               <Button key="edit" type="primary" onClick={() => router.push(`/customers/${id}/edit`)}>
                 编辑
               </Button>

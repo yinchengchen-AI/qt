@@ -79,7 +79,7 @@ function ChangePasswordForm({ token, onDone }: { token: string; onDone: () => vo
   }
 
   return (
-    <Form form={form} layout="vertical" onFinish={onFinish}>
+    <Form form={form} layout="vertical" method="post" action="/login" onFinish={onFinish}>
       <Form.Item
         label="新密码"
         name="password"
@@ -205,6 +205,9 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
   const [error, setError] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetEmployeeNo, setResetEmployeeNo] = useState("");
+  // 在 hydration 挂载完成前禁用提交，防止浏览器原生 form GET 把密码拼进 URL query
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => { setHydrated(true); }, []);
 
   // 单点登录:被另一台设备登录踢出时, jwt callback 返 null 触发
   // NextAuth 重定向到 ?error=SessionRequired. 监听并显示提示.
@@ -298,6 +301,8 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
       <Form<FormValues>
         form={form}
         layout="vertical"
+        method="post"
+        action="/login"
         requiredMark={false}
         initialValues={{ employeeNo: "", password: "" }}
         onFinish={handleFinish}
@@ -385,6 +390,7 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
             size="large"
             block
             loading={loading}
+            disabled={!hydrated}
             className={styles.submit}
           >
             {loading ? "正在登录 …" : "登录"}

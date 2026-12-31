@@ -8,7 +8,10 @@ export type { SessionUser } from "@/lib/types/session";
 
 export async function getSessionUser(): Promise<SessionUser | null> {
   const session = await getServerSession(authOptions);
-  return (session?.user as SessionUser | undefined) ?? null;
+  const u = session?.user as SessionUser | undefined;
+  // session 回调在 JWT 被踢下线返回 null 时会得到空/残缺 user，不能把仅有 name/email 的对象当已登录身份
+  if (!u || typeof u.id !== "string" || !u.id || typeof u.roleCode !== "string" || !u.roleCode) return null;
+  return u;
 }
 
 export async function requireSession(): Promise<SessionUser> {

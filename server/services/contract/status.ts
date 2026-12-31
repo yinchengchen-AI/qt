@@ -8,36 +8,34 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import {ownerEq} from "@/server/auth/ownership";
 import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
-import { audit } from "@/server/audit";
 import { listAdminUserIds } from "@/server/events/bus";
 import { runTransition, runTransitionInTx, SkipTransition } from "@/server/services/status-machine";
-import { flushPendingKicks } from "@/server/notifications/hub";
+import { runWithKickScope } from "@/server/notifications/kick-scope";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
+import { isContractPastEnd } from "@/lib/contract/schedule";
 
 export async function publishContract(user: SessionUser, id: string) {
   requirePermission(user.roleCode, RESOURCE.CONTRACT, ACTION.UPDATE);
   if (user.roleCode !== "ADMIN") throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可发布合同", 403);
-  return prisma.$transaction(async (tx) => {
-    const c = await tx.contract.findFirst({ where: { id, deletedAt: null, ...ownerEq(user) } });
-    if (!c) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
-    if (c.status !== "DRAFT") {
-      throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, `当前状态 ${c.status} 不可发布（须 DRAFT）`, 403);
-    }
-    const before = { status: c.status };
-    const updated = await tx.contract.update({ where: { id }, data: { status: "ACTIVE", updatedById: user.id } });
-    await tx.contractReviewLog.create({
-      data: { contractId: id, reviewerId: user.id, action: "MANUAL_PUBLISH", comment: "admin 强制发布" }
+  return runWithKickScope(() => prisma.$transaction(async (tx) => {
+    const result = await runTransitionInTx(tx, {
+      entity: "Contract",
+      loadInTx: (t) => t.contract.findFirst({ where: { id, deletedAt: null, ...ownerEq(user) } }),
+      from: ["DRAFT"],
+      to: "ACTIVE",
+      extraData: () => ({ updatedById: user.id }),
+      audit: (c) => ({
+        actorId: user.id,
+        action: "CONTRACT_PUBLISH",
+        before: { status: c.status },
+        after: { status: "ACTIVE" },
+      }),
+      reviewLog: () => ({ reviewerId: user.id, action: "MANUAL_PUBLISH", comment: "admin 强制发布" }),
+      mismatchError: { code: ERROR_CODES.ENTITY_IMMUTABLE, status: 403, message: (c) => `当前状态 ${c.status} 不可发布（须 DRAFT）` },
     });
-    await audit(tx, {
-      actorId: user.id, action: "CONTRACT_PUBLISH", entity: "Contract", entityId: id,
-      before, after: { status: "ACTIVE" }
-    });
-    return updated;
-  }).then((r) => {
-    flushPendingKicks();
-    return r;
-  });
+    return result.updated!;
+  }));
 }
 
 
@@ -58,34 +56,25 @@ export async function closeContract(
   if (source === "MANUAL" && user.roleCode !== "ADMIN") {
     throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可完结合同", 403);
   }
-  return prisma.$transaction(async (tx) => {
-    const c = await tx.contract.findFirst({ where: { id, deletedAt: null, ...ownerEq(user) } });
-    if (!c) throw new ApiError(ERROR_CODES.NOT_FOUND, "合同不存在", 404);
-    if (c.status !== "ACTIVE") {
-      throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, `当前状态 ${c.status} 不可完结（须 ACTIVE）`, 403);
-    }
-    const before = { status: c.status };
-    const updated = await tx.contract.update({
-      where: { id },
-      data: { status: "CLOSED", reviewComment: reason, updatedById: user.id }
-    });
+  return runWithKickScope(() => prisma.$transaction(async (tx) => {
     const action = source === "AUTO" ? `AUTO_CLOSE_${reason.toUpperCase()}` : "MANUAL_CLOSE";
-    await tx.contractReviewLog.create({
-      data: { contractId: id, reviewerId: user.id, action, comment: reason }
-    });
-    await audit(tx, {
-      actorId: user.id,
-      action: `CONTRACT_${action}`,
+    const result = await runTransitionInTx(tx, {
       entity: "Contract",
-      entityId: id,
-      before,
-      after: { status: "CLOSED", reason }
+      loadInTx: (t) => t.contract.findFirst({ where: { id, deletedAt: null, ...ownerEq(user) } }),
+      from: ["ACTIVE"],
+      to: "CLOSED",
+      extraData: () => ({ reviewComment: reason, updatedById: user.id }),
+      audit: (c) => ({
+        actorId: user.id,
+        action: `CONTRACT_${action}`,
+        before: { status: c.status },
+        after: { status: "CLOSED", reason },
+      }),
+      reviewLog: () => ({ reviewerId: user.id, action, comment: reason }),
+      mismatchError: { code: ERROR_CODES.ENTITY_IMMUTABLE, status: 403, message: (c) => `当前状态 ${c.status} 不可完结（须 ACTIVE）` },
     });
-    return updated;
-  }).then((r) => {
-    flushPendingKicks();
-    return r;
-  });
+    return result.updated!;
+  }));
 }
 
 
@@ -223,8 +212,8 @@ export async function tryAutoClose(contractId: string, now: Date): Promise<"CLOS
     from: ["ACTIVE"],
     to: "CLOSED",
     precondition: async (c, tx) => {
-      // 条件 1: endDate < now (合同已过自然到期日)
-      if (!c.endDate || c.endDate >= now) throw new SkipTransition();
+      // 条件 1: 已过东八区服务止期（止期次日 0 点起算，止期当天不提前完结）
+      if (!c.endDate || !isContractPastEnd(c.endDate, now)) throw new SkipTransition();
 
       // 条件 2/3 共用阈值: 合同总额 100% 足额 (0.01 元容差)
       const total = new Prisma.Decimal(c.totalAmount.toString());

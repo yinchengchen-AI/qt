@@ -12,8 +12,11 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
+import { Prisma } from "@prisma/client";
+import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 
 export async function listCustomerContracts(user: SessionUser, customerId: string) {
+  requirePermission(user.roleCode, RESOURCE.CUSTOMER, ACTION.READ);
   // 客户存在性校验; 读放开后不再按 owner 过滤, 真不存在才 404
   await prisma.customer.findFirstOrThrow({
     where: { id: customerId, deletedAt: null }
@@ -91,19 +94,20 @@ export async function getCustomerOverview(
   ]);
   // 合同号 map
   const contractNoMap = new Map(contracts.map((c) => [c.id, c.contractNo]));
-  // 数字汇总(用 string 转为 number 累加,避开 Decimal 序列化问题)
-  let contractTotal = 0;
-  for (const ct of contracts) {
-    contractTotal += Number(ct.totalAmount);
-  }
-  let invoicedTotal = 0;
-  for (const inv of invoices) {
-    invoicedTotal += Number(inv.amount);
-  }
-  let paidTotal = 0;
-  for (const p of payments) {
-    paidTotal += Number(p.amount);
-  }
+  // 汇总口径与合同详情/列表一致（Decimal 累加）：
+  //   - contractTotal: 全部未删合同总额（含草稿/完结）；
+  //   - invoicedTotal: 仅已开票有效口径（ISSUED + RED_FLUSHED + 红冲负票 ISSUED，红冲对净额相抵），不含草稿/待审/驳回/作废；
+  //   - paidTotal: 仅已确认/已对账实收（CONFIRMED/RECONCILED），绝不含 PLANNED/CANCELLED/REFUNDED。
+  const contractTotalDec = contracts.reduce((s, ct) => s.plus(ct.totalAmount), new Prisma.Decimal(0));
+  const invoicedTotalDec = invoices.reduce(
+    (s, inv) => ((INVOICE_ISSUED_AMOUNT_STATUSES as readonly string[]).includes(inv.status) ? s.plus(inv.amount) : s),
+    new Prisma.Decimal(0),
+  );
+  const paidTotalDec = payments.reduce(
+    (s, p) => (p.status === "CONFIRMED" || p.status === "RECONCILED" ? s.plus(p.amount) : s),
+    new Prisma.Decimal(0),
+  );
+  const round2 = (d: Prisma.Decimal) => d.toDecimalPlaces(2).toNumber();
   return {
     contracts: contracts.map((c) => ({
       id: c.id,
@@ -138,9 +142,9 @@ export async function getCustomerOverview(
       contractCount: contracts.length,
       invoiceCount: invoices.length,
       paymentCount: payments.length,
-      contractTotal,
-      invoicedTotal,
-      paidTotal
+      contractTotal: round2(contractTotalDec),
+      invoicedTotal: round2(invoicedTotalDec),
+      paidTotal: round2(paidTotalDec)
     }
   };
 }

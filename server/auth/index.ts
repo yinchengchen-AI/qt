@@ -338,10 +338,16 @@ export const authOptions: AuthOptions = {
       // (即便内部 encode 已用 setExpirationTime, 这里也作为兜底, 防止老 token 跨升级保留旧 exp)
       const nowSec = Math.floor(Date.now() / 1000);
       const ttl = token.remember === false ? 8 * 60 * 60 : 7 * 24 * 60 * 60;
-      token.exp = nowSec + ttl;
+      // 只在首次无 exp 时补齐；已有 exp 绝不每次请求顺延，保证 7 天/8 小时硬上限真实生效
+      if (typeof token.exp !== "number") token.exp = nowSec + ttl;
       return token;
     },
     async session({ session, token }) {
+      // jwt 回调在用户被禁用/删除/sessionVersion 不一致（单点互踢）时返回 null：
+      // NextAuth v4 仍可能调用 session 回调并传入 null/空 token，必须防御性清空用户而不是解引用崩溃。
+      if (!token || typeof token.uid !== "string" || !token.uid || !token.roleCode) {
+        return { ...session, user: undefined };
+      }
       // 每次请求都从 DB 拉一次最新权限 (2s 内走 rolePermCache), 灌进 lib/permissions 的
       // runtimeCache, 这样后续 requirePermission(roleCode, ...) 都基于 DB 真源判断.
       const perms = await loadRolePermissions(token.roleCode);

@@ -1,18 +1,18 @@
 import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { businessDayDiff } from "@/lib/shared/business-date";
 import { AGING_BUCKET_KEYS, type AgingBucketKey, type AgingBuckets, type ReceivablePosition } from "@/lib/types/aging";
-
-const DAY_MS = 86_400_000;
 
 export function roundMoney2(v: Prisma.Decimal.Value): number {
   return new Prisma.Decimal(v).toDecimalPlaces(2).toNumber();
 }
 
-/** 按 UTC 日历日差计算整数天数，与既有统计账龄 daysBetween 保持完全一致。 */
+/**
+ * 按东八区业务日历日差计算整数天数（历史函数名保留兼容）。
+ * 修复：本地零点 DatePicker 序列化为 UTC 前一日 16:00 后，按 UTC 日期相减会把到期日上午算成逾期第 1 天。
+ */
 export function daysBetweenUtcCalendar(later: Date, earlier: Date): number {
-  const a = Date.UTC(later.getUTCFullYear(), later.getUTCMonth(), later.getUTCDate());
-  const b = Date.UTC(earlier.getUTCFullYear(), earlier.getUTCMonth(), earlier.getUTCDate());
-  return Math.floor((a - b) / DAY_MS);
+  return businessDayDiff(later, earlier);
 }
 
 /** 逾期四桶。调用方必须先排除基准日晚于 asOf 的记录，保证 days >= 0。 */

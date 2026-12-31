@@ -11,10 +11,11 @@ import type { Prisma as PrismaNS } from "@prisma/client";
 import { emit, listAdminUserIds } from "@/server/events/bus";
 import { assertRecordWritable, ownerViaContract, parseStatusList } from "@/server/auth/ownership";
 import { runTransitionInTx } from "@/server/services/status-machine";
-import { flushPendingKicks } from "@/server/notifications/hub";
+import { runWithKickScope } from "@/server/notifications/kick-scope";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
 import { syncAutoPlannedPaymentsForInvoice } from "./planned-sync";
+import { manualPlannedPaymentWhere, PAYMENT_ORIGIN } from "@/lib/payment/policy";
 
 export async function listPayments(
   user: SessionUser,
@@ -72,6 +73,15 @@ export async function getPayment(user: SessionUser, id: string) {
     where: { id, deletedAt: null },
     include: {
       invoice: { select: { id: true, invoiceNo: true, amount: true } },
+      bankTransactions: {
+        where: { deletedAt: null },
+        orderBy: { createdAt: "desc" },
+        take: 20,
+        select: {
+          id: true, bankRefNo: true, transactionDate: true, amount: true,
+          matchStatus: true, matchScore: true, matchedAt: true, counterpartyName: true,
+        },
+      },
       // 合同上下文(合同号/标题/客户/服务类型/金额), 详情页"关联合同"卡展示用;
       // 不带 deliverables — 交付物属于合同管理范畴, 不在回款侧展示
       contract: { select: { contractNo: true, title: true, customerName: true, serviceType: true, totalAmount: true, status: true, paymentMethod: true, signDate: true } }
@@ -98,7 +108,9 @@ export async function createPayment(
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "force 模式下必须填写 forceReason 说明", 400);
   }
 
-  return prisma.$transaction(async (tx) => {
+  return runWithKickScope(() => prisma.$transaction(async (tx) => {
+    // 先锁合同行，序列化同一合同下的并发登记/补录确认（R-11/R-12 预检也受保护）
+    await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${input.contractId} AND "deletedAt" IS NULL FOR UPDATE`;
     const contract = await tx.contract.findFirst({
       where: { id: input.contractId, deletedAt: null }
     });
@@ -138,6 +150,7 @@ export async function createPayment(
     }
     let inv: Awaited<ReturnType<typeof tx.invoice.findFirst>> = null;
     if (input.invoiceId) {
+      await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${input.invoiceId} AND "deletedAt" IS NULL FOR UPDATE`;
       inv = await tx.invoice.findFirst({ where: { id: input.invoiceId, deletedAt: null } });
       if (!inv || inv.contractId !== input.contractId) {
         throw new ApiError(ERROR_CODES.NOT_FOUND, "发票不属于该合同", 404);
@@ -165,10 +178,8 @@ export async function createPayment(
           deletedAt: null,
           OR: [
             { status: { in: ["CONFIRMED", "RECONCILED"] } },
-            // 手工登记的 PLANNED 也计入预检, 防止同发票堆积多笔待确认回款;
-            // 排除 paymentNo 以 -PLANNED 结尾的系统预建记录(开票时自动创建, 金额=发票全额),
-            // 否则已有自动预建记录的发票将完全无法手工登记(死锁)
-            { status: "PLANNED", paymentNo: { not: { endsWith: "-PLANNED" } } }
+            // 手工登记的 PLANNED 计入预检, 排除系统预建计划（origin + 历史后缀双判定）
+            manualPlannedPaymentWhere(),
           ]
         },
         _sum: { amount: true }
@@ -185,8 +196,7 @@ export async function createPayment(
         deletedAt: null,
         OR: [
           { status: { in: ["CONFIRMED", "RECONCILED"] } },
-          // 同上: 手工 PLANNED 计入, 系统预建(-PLANNED 后缀)不计
-          { status: "PLANNED", paymentNo: { not: { endsWith: "-PLANNED" } } }
+          manualPlannedPaymentWhere(),
         ]
       },
       _sum: { amount: true }
@@ -205,13 +215,14 @@ export async function createPayment(
     const created = await tx.payment.create({
       data: {
         paymentNo,
+        origin: options?.force === true ? PAYMENT_ORIGIN.FORCE_BACKFILL : PAYMENT_ORIGIN.MANUAL,
         customerId: contract.customerId,
         contractId: input.contractId,
         invoiceId: input.invoiceId ?? null,
         amount: input.amount,
         receivedAt: new Date(input.receivedAt),
         method: input.method,
-        bankRefNo: input.bankRefNo ?? null,
+        bankRefNo: input.bankRefNo?.trim() || null,
         bankName: input.bankName ?? null,
         remark: finalRemark,
         // force 补录直接确认; 普通登记保持 PLANNED 走财务确认两步
@@ -247,11 +258,28 @@ export async function createPayment(
         receivers: Array.from(new Set([contract.ownerUserId, user.id, ...admins])),
       });
     }
+    if (options?.force !== true) {
+      await audit(tx, {
+        actorId: user.id,
+        action: "PAYMENT_CREATE",
+        entity: "Payment",
+        entityId: created.id,
+        after: {
+          paymentNo: created.paymentNo,
+          contractId: created.contractId,
+          invoiceId: created.invoiceId,
+          amount: created.amount.toString(),
+          status: created.status,
+          method: created.method,
+          receivedAt: created.receivedAt.toISOString(),
+        },
+      });
+    } else if (created.invoiceId) {
+      // force 直接落 CONFIRMED：立即收缩系统预建计划，避免计划虚高
+      await syncAutoPlannedPaymentsForInvoice(tx, created.invoiceId, user.id);
+    }
     return created;
-  }).then((r) => {
-    flushPendingKicks();
-    return r;
-  });
+  }));
 }
 
 // 在事务内将一笔 Payment 从 CONFIRMED/RECONCILED 退到 REFUNDED,
@@ -274,6 +302,8 @@ export async function refundPaymentInTx(
     to: "REFUNDED",
     extraData: (current) => ({
       remark: `${remarkPrefix}:${reason}${current.remark ? ` | 原备注:${current.remark}` : ""}`,
+      reconcileUserId: null,
+      reconciledAt: null,
       updatedById: userId,
     }),
     audit: (current) => ({
@@ -300,7 +330,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
   } else {
     requirePermission(user.roleCode, RESOURCE.PAYMENT, ACTION.UPDATE);
   }
-  return prisma.$transaction(async (tx) => {
+  return runWithKickScope(() => prisma.$transaction(async (tx) => {
     const commonLoad = (t: typeof tx) => t.payment.findFirst({
       where: { id, deletedAt: null, ...(ownerViaContract(user) as Prisma.PaymentWhereInput) },
     });
@@ -338,7 +368,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
           if (current.invoiceId) {
             const inv = await t.invoice.findUniqueOrThrow({ where: { id: current.invoiceId } });
             const sum = await t.payment.aggregate({
-              where: { invoiceId: current.invoiceId, status: { in: ["CONFIRMED", "RECONCILED"] }, NOT: { id: current.id } },
+              where: { invoiceId: current.invoiceId, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: current.id } },
               _sum: { amount: true },
             });
             const sumAmt = new Prisma.Decimal(sum._sum.amount?.toString() ?? "0");
@@ -349,7 +379,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
           }
           // R-12: 累计回款 ≤ 合同总额
           const sumC = await t.payment.aggregate({
-            where: { contractId: current.contractId, status: { in: ["CONFIRMED", "RECONCILED"] }, NOT: { id: current.id } },
+            where: { contractId: current.contractId, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: current.id } },
             _sum: { amount: true },
           });
           const contract = await t.contract.findUniqueOrThrow({ where: { id: current.contractId } });
@@ -432,6 +462,9 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         }),
         mismatchError: { ...mismatch, message: (_c, to) => `当前状态不可退款(目标: ${to})` },
       });
+      if (result.updated?.invoiceId) {
+        await syncAutoPlannedPaymentsForInvoice(tx, String(result.updated.invoiceId), user.id);
+      }
       return result.updated!;
     }
 
@@ -454,13 +487,17 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 PLANNED 可取消(目标: ${to})` },
       });
+      if (result.updated?.invoiceId) {
+        await syncAutoPlannedPaymentsForInvoice(tx, String(result.updated.invoiceId), user.id);
+      }
       return result.updated!;
     }
 
     if (input.action === "return") {
-      // 实务: 财务确认后发现金额/流水号/到账日录错, 退回业务重录 (CONFIRMED -> PLANNED)。
+      // 实务: 财务确认后发现流水号/到账日/方式录错, 退回重录 (CONFIRMED -> PLANNED)。
+      // 注意：当前 Payment 无金额编辑接口，金额录错应取消未确认单重登或走退款，不得把文案承诺成可改金额。
       // 与 refund 的区别: refund 是实际退款给客户(终态, 资金流反转); return 只是登记错误回退,
-      // 不产生资金流, 退回后保持 PLANNED 由业务/财务重新确认(confirm 支持覆盖流水号/到账日/方式)。
+      // 不产生资金流, 退回后保持 PLANNED，核对后由财务重新确认(confirm 支持覆盖流水号/到账日/方式)。
       requireFinance();
       const reason = (input.reason ?? "").trim();
       if (!reason) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "退回需填写原因", 400);
@@ -479,14 +516,25 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
           before: { status: current.status, amount: Number(current.amount), bankRefNo: current.bankRefNo },
           after: { status: "PLANNED", reason },
         }),
+        event: async (current) => ({
+          type: "PAYMENT_RETURNED",
+          payload: {
+            paymentId: current.id,
+            paymentNo: current.paymentNo,
+            amount: Number(current.amount),
+            reason,
+          },
+          entityKey: `PAYMENT_RETURNED:${current.id}:${Date.now()}`,
+          receivers: [current.recorderUserId],
+        }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 CONFIRMED 可退回(目标: ${to})` },
       });
+      if (result.updated?.invoiceId) {
+        await syncAutoPlannedPaymentsForInvoice(tx, String(result.updated.invoiceId), user.id);
+      }
       return result.updated!;
     }
 
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "未知动作", 400);
-  }).then((r) => {
-    flushPendingKicks();
-    return r;
-  });
+  }));
 }

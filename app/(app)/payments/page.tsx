@@ -3,6 +3,8 @@ import { ProTable, type ProFormInstance } from "@ant-design/pro-components";
 import { Button, App as AntdApp } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useRef } from "react";
 import { Page } from "@/components/ui/page";
@@ -42,6 +44,9 @@ export default function PaymentsPage() {
   const searchRef = useRef<Record<string, unknown>>({});
   const formRef = useRef<ProFormInstance>(undefined);
   const { message } = AntdApp.useApp();
+  const { data: session } = useSession();
+  const canExport = hasPermissionInList(session?.user?.permissions, RESOURCE.PAYMENT, ACTION.EXPORT);
+  const canCreate = hasPermissionInList(session?.user?.permissions, RESOURCE.PAYMENT, ACTION.CREATE);
   useKeywordUrlSync(initialKeyword, formRef);
 
   const handleExport = async () => {
@@ -65,12 +70,16 @@ export default function PaymentsPage() {
         subtitle="登记银行到账、确认、对账与退款；按合同、发票、状态筛选"
         actions={
           <>
-            <Button key="export" icon={<DownloadOutlined />} onClick={handleExport}>
-              导出 Excel
-            </Button>
-            <Button key="add" type="primary" onClick={() => router.push("/payments/new")}>
-              登记回款
-            </Button>
+            {canExport && (
+              <Button key="export" icon={<DownloadOutlined />} onClick={handleExport}>
+                导出 Excel
+              </Button>
+            )}
+            {canCreate && (
+              <Button key="add" type="primary" onClick={() => router.push("/payments/new")}>
+                登记回款
+              </Button>
+            )}
           </>
         }
       />

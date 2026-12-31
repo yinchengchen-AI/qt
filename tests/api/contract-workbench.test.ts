@@ -1,8 +1,8 @@
 // 个人合同工作台 service 回归 (Phase 1)
 //
 // 覆盖:
-//   1) getMyStats 口径: active=ACTIVE 合同数(含逾期窗口内); expiringSoon=ACTIVE 且 endDate∈[now, now+7d];
-//      overdue=ACTIVE 且 endDate<now + CLOSED 且 reviewComment="overdue_terminated"(近 90 天强关)
+//   1) getMyStats 口径: active=ACTIVE 合同数; expiringSoon=ACTIVE 7 天内到期;
+//      overdue=ACTIVE 且已过服务止期且未续签（不含已 CLOSED 历史强关）
 //   2) getMyTodos 口径与优先级: overdue(1) > expiring(2) > no_invoice(3); 逾期合同不重复产生其他待办;
 //      已开票(ISSUED/RED_FLUSHED)合同不产生 no_invoice
 //   3) listContracts mine 过滤: ownerUserId 由调用方注入后只返回该用户合同 (越权注入由路由层 session 保证,
@@ -212,11 +212,11 @@ describe("getMyStats 我的统计", () => {
     expect(s.expiringSoon).toBe(1);
   });
 
-  it("overdue 含 ACTIVE 逾期 + CLOSED 强关 (reviewComment=overdue_terminated)", async () => {
+  it("overdue 只含未完结 ACTIVE 逾期合同，不混入已 CLOSED 的历史强关合同", async () => {
     if (!dbReachable || !salesUser) return;
     const s = await getMyStats(salesUser);
-    // cOverdue(ACTIVE, -3d) + cForceClosed(CLOSED overdue_terminated, -10d) = 2
-    expect(s.overdue).toBe(2);
+    // cOverdue(ACTIVE, -3d) 计入；cForceClosed(CLOSED, -10d) 不再混入“未完结逾期”
+    expect(s.overdue).toBe(1);
   });
 
   it("risk = 我的 HIGH/CRITICAL 合同计数 (与 getMyRisks 同源一致)", async () => {

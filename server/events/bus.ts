@@ -63,46 +63,50 @@ export async function emit(prisma: TxOrClient, ev: DomainEvent): Promise<number>
     link: (m.link ?? PrismaNS.JsonNull) as Prisma.InputJsonValue,
     entityKey: ev.entityKey ?? null
   }));
-  await prisma.message.createMany({ data, skipDuplicates: true });
+  const created = await prisma.message.createMany({ data, skipDuplicates: true });
+  if (created.count === 0) return 0;
 
-  // v0.22.0: 拉回真实写入的 (id, type, title, content, link, createdAt, receiverUserId) 用于推送
-  // 简化: 一次性 createMany 后再 findMany 拿 (entityKey, receiverUserId) → row
-  // 性能: 仅当 receivers ≤ 200 走这条路, 超过走纯 kick 兜底
-  const isTx = typeof (prisma as Prisma.TransactionClient).$transaction === "function";
-  if (effectiveReceivers.length <= 200) {
-    const rows = await (prisma as PrismaClient).message.findMany({
-      where: {
-        type: ev.type as Prisma.MessageWhereInput["type"],
-        receiverUserId: { in: effectiveReceivers },
-        createdAt: { gte: new Date(Date.now() - 5000) } // 5s 窗口
-      },
-      orderBy: { createdAt: "desc" },
-      take: effectiveReceivers.length,
-      select: {
-        id: true,
-        type: true,
-        title: true,
-        content: true,
-        link: true,
-        createdAt: true,
-        readAt: true,
-        receiverUserId: true
-      }
-    });
-    if (!isTx) {
+  // Prisma 7 的 PrismaClient 与 TransactionClient 都有 $transaction，不能用它判断事务；
+  // 只有 PrismaClient 有 $connect，TransactionClient 上为 undefined。
+  const isTx = typeof (prisma as PrismaClient).$connect !== "function";
+  if (isTx) {
+    // 事务内统一只排入 kick，由外层事务 commit 后 flush；不直推未提交的行。
+    queueKickKick(effectiveReceivers);
+  } else if (effectiveReceivers.length <= 200) {
+    // 非事务路径：仅在有明确 entityKey 时按精确 entityKey 拉取刚写入的行直推，避免同类型其他消息串扰。
+    if (ev.entityKey) {
+      const rows = await (prisma as PrismaClient).message.findMany({
+        where: {
+          entityKey: ev.entityKey,
+          receiverUserId: { in: effectiveReceivers },
+          deletedAt: null,
+          createdAt: { gte: new Date(Date.now() - 10_000) }
+        },
+        orderBy: { createdAt: "desc" },
+        take: created.count,
+        select: {
+          id: true,
+          type: true,
+          title: true,
+          content: true,
+          link: true,
+          createdAt: true,
+          readAt: true,
+          receiverUserId: true
+        }
+      });
       for (const row of rows) broadcastNew(row);
-    } else {
-      queueKickKick(effectiveReceivers);
     }
+    broadcastKickMany(effectiveReceivers);
   } else {
-    if (!isTx) {
-      for (const uid of effectiveReceivers) broadcastKick(uid);
-    } else {
-      queueKickKick(effectiveReceivers);
-    }
+    broadcastKickMany(effectiveReceivers);
   }
 
-  return messages.length;
+  return created.count;
+}
+
+function broadcastKickMany(userIds: string[]): void {
+  for (const uid of userIds) broadcastKick(uid);
 }
 
 /** 找出全部 *真人* ADMIN 的 userId;排除 isSystem 占位；用于"通用通知"接收人 */

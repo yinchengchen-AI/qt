@@ -11,7 +11,7 @@ import { Prisma as PrismaNS } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { audit } from "@/server/audit";
 import { emit, type DomainEventType } from "@/server/events/bus";
-import { flushPendingKicks } from "@/server/notifications/hub";
+import { runWithKickScope } from "@/server/notifications/kick-scope";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
 
@@ -48,20 +48,23 @@ export type TransitionInput<C extends { id: string; status: string }> = {
   event?: (
     current: C,
     tx: PrismaNS.TransactionClient,
-  ) => Promise<{ type: DomainEventType; payload: Record<string, unknown>; receivers: string[] } | undefined>;
+  ) => Promise<{ type: DomainEventType; payload: Record<string, unknown>; receivers: string[]; entityKey?: string } | undefined>;
   /** 状态不匹配时静默跳过(自动迁移)还是抛错(管理员手动迁移) */
   silentSkip?: boolean;
   /** 状态不匹配时抛的错误; 默认 ENTITY_IMMUTABLE 403 */
   mismatchError?: { code: typeof ERROR_CODES[keyof typeof ERROR_CODES]; status?: number; message?: (current: C, to: string) => string };
 };
 
-export type TransitionResult = { result: "DONE" | "SKIPPED"; updated?: Record<string, unknown> };
+export type TransitionResult<C extends { id: string; status: string } = { id: string; status: string }> = {
+  result: "DONE" | "SKIPPED";
+  updated?: C;
+};
 
 // 嵌在外层事务内使用
 export async function runTransitionInTx<C extends { id: string; status: string }>(
   tx: PrismaNS.TransactionClient,
   input: TransitionInput<C>,
-): Promise<TransitionResult> {
+): Promise<TransitionResult<C>> {
   const current = await input.loadInTx(tx);
   if (!current) {
     if (input.silentSkip) return { result: "SKIPPED" as const };
@@ -114,9 +117,9 @@ export async function runTransitionInTx<C extends { id: string; status: string }
   }
   const ev = input.event ? await input.event(current, tx) : undefined;
   if (ev) {
-    await emit(tx, { type: ev.type, payload: ev.payload, receivers: ev.receivers });
+    await emit(tx, { type: ev.type, payload: ev.payload, receivers: ev.receivers, entityKey: ev.entityKey });
   }
-return { result: "DONE" as const, updated: { ...current, status: input.to, ...(input.extraData?.(current) ?? {}) } };
+return { result: "DONE" as const, updated: { ...current, status: input.to, ...(input.extraData?.(current) ?? {}) } as unknown as C };
 }
 
 // 单独事务跑 (自动迁移) — Serializable + P2034 重试 3 次
@@ -125,12 +128,10 @@ export async function runTransition<C extends { id: string; status: string }>(
 ): Promise<TransitionResult> {
   for (let attempt = 1; attempt <= SERIALIZABLE_RETRY; attempt++) {
     try {
-      const result = await prisma.$transaction(
+      return await runWithKickScope(() => prisma.$transaction(
         async (tx) => runTransitionInTx(tx, input),
         { isolationLevel: PrismaNS.TransactionIsolationLevel.Serializable, timeout: TX_TIMEOUT_MS },
-      );
-      flushPendingKicks();
-      return result;
+      ));
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034" && attempt < SERIALIZABLE_RETRY) {
         continue;

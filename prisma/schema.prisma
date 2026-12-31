@@ -71,6 +71,8 @@ enum MessageType {
   RECONCILIATION_WEEKLY_REPORT
   // 经营周报定时推送 (weekly-business-report job, 每周一 09:00 发 ADMIN ∪ FINANCE)
   BUSINESS_WEEKLY_REPORT
+  // 回款退回重录通知登记人（PAYMENT_RETURNED 迁移）
+  PAYMENT_RETURNED
 }
 
 model User {
@@ -548,6 +550,8 @@ model InvoiceAuditLog {
 model Payment {
   id              String    @id @default(cuid())
   paymentNo       String    @unique
+  // MANUAL | SYSTEM_INVOICE_PLAN | FORCE_BACKFILL：系统预建计划与真实收款登记的显式来源标识
+  origin          String    @default("MANUAL")
   customerId      String
   customer        Customer  @relation(fields: [customerId], references: [id])
   contractId      String
@@ -578,6 +582,7 @@ model Payment {
   @@index([status])
   @@index([receivedAt])
   @@index([customerId])
+  @@index([origin, status])
 }
 
 // =====================================================
@@ -800,6 +805,8 @@ model Attachment {
   // 写入由 /api/files/presign-upload 的 body.category 决定;读取按 category 过滤
   category               String                @default("GENERAL")
   uploadedAt             DateTime              @default(now()) @db.Timestamptz(6)
+  // presign 建行为 NULL；仅代理 PUT 写 MinIO 成功后落完成时间。绑定合同/发票前必须非空
+  uploadCompletedAt      DateTime?             @db.Timestamptz(6)
   deletedAt              DateTime?             @db.Timestamptz(6)
 
   @@index([contractId, deletedAt])

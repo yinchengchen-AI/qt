@@ -30,6 +30,7 @@ type MockInvoice = {
   amount: number;
   applyDate: Date;
   actualIssueDate: Date | null;
+  dueDate?: Date | null;
   deletedAt: Date | null;
 };
 
@@ -317,6 +318,7 @@ vi.mock("@/server/db/prisma", () => {
         )
       },
       systemConfig: { findMany: vi.fn(async () => []) },
+      invoiceDataQualityIssue: { findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (fn: (tx: typeof txClient) => Promise<unknown>) => fn(txClient))
     }
   };
@@ -361,6 +363,7 @@ function makeInvoice(overrides: Partial<MockInvoice> & { id: string; contractId:
     amount: 20_000,
     applyDate: issueDate,
     actualIssueDate: issueDate,
+    dueDate: null,
     deletedAt: null,
     ...overrides
   };

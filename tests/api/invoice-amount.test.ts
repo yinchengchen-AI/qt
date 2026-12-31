@@ -65,15 +65,24 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!dbReachable) return;
   try {
+    // 兜底按 TAG 收集所有本测试发票（含 RED-... 负数票，即使断言中途失败也不留外键孤儿）
+    const extraInvoices = await prisma.invoice.findMany({
+      where: { OR: [{ id: { in: createdInvoiceIds } }, { invoiceNo: { contains: TAG } }] },
+      select: { id: true },
+    });
+    const allInvIds = [...new Set(extraInvoices.map((i) => i.id))];
+    if (allInvIds.length > 0) {
+      await prisma.payment.deleteMany({ where: { OR: [{ id: { in: createdPaymentIds } }, { invoiceId: { in: allInvIds } }] } });
+      await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: allInvIds } } });
+      await prisma.operationLog.deleteMany({ where: { entityId: { in: allInvIds } } });
+      await prisma.invoice.deleteMany({ where: { id: { in: allInvIds } } });
+    }
     if (createdPaymentIds.length > 0) {
       await prisma.payment.deleteMany({ where: { id: { in: createdPaymentIds } } });
     }
-    if (createdInvoiceIds.length > 0) {
-      // 物理清理 audit logs, 操作日志, 关联 PLANNED/REFUNDED 等
-      await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-      await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
-    }
     if (createdContractNos.length > 0) {
+      const cRows = await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } });
+      await prisma.payment.deleteMany({ where: { contractId: { in: cRows.map((c) => c.id) } } });
       await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
     }
     if (testCustomerId) {
@@ -275,25 +284,26 @@ describe("invoiceAction.void P1-3", () => {
     ).rejects.toMatchObject({ errorCode: ERROR_CODES.VALIDATION_FAILED });
   }));
 
-  it("有 reason + 已 CONFIRMED 回款 → 发票 VOIDED + 回款 REFUNDED", guard(async () => {
+  it("有 reason + 已 CONFIRMED 回款 → 发票 VOIDED，真实已收保持 CONFIRMED 不自动抹账", guard(async () => {
     const c = await mkContract("100.00", "VOID-REFUND");
     const inv = await mkDraftInvoice(c.id, 50, "VOID-2");
     const invoiceNo20 = `${TAG}VOID2`;
     await issueInvoice(inv.id, invoiceNo20);
     // 模拟 PLANNED 已 confirm 完毕 → 翻 CONFIRMED
-    await mkPlannedPayment(inv.id, c.id, 50, `${TAG}-REF-VOID-1`);
+    const paid = await mkPlannedPayment(inv.id, c.id, 50, `${TAG}-REF-VOID-1`);
     // void 需要 24h 内, 我们的实际开票日就是刚才, 通过
     const result = (await invoiceAction(buildFinance(), inv.id, { action: "void", reason: "客户取消" })) as { status: string; reviewComment: string | null };
     expect(result.status).toBe("VOIDED");
     expect(result.reviewComment).toBe("客户取消");
-    // 关联回款按原状态翻: issue 时预创建的 PLANNED -> CANCELLED, 测试自建的 CONFIRMED -> REFUNDED
+    // 未确认 PLANNED 计划取消；已 CONFIRMED 实收保持原样、流水号不清、不写 PAYMENT_REFUND
     const payments = await prisma.payment.findMany({ where: { invoiceId: inv.id, deletedAt: null } });
     expect(payments.length).toBeGreaterThan(0);
-    for (const p of payments) {
-      // service void/red-flush 顺序: PLANNED->CANCELLED 在前, 然后 CONFIRMED/RECONCILED->REFUNDED
-      // findMany 时状态已是终态
-      expect(["CANCELLED", "REFUNDED"]).toContain(p.status);
-    }
+    expect(payments.some((p) => p.status === "CANCELLED")).toBe(true);
+    const paidAfter = payments.find((p) => p.id === paid.id)!;
+    expect(paidAfter.status).toBe("CONFIRMED");
+    expect(paidAfter.bankRefNo).toBe(`${TAG}-REF-VOID-1`);
+    expect(payments.some((p) => p.status === "REFUNDED")).toBe(false);
+    expect(await prisma.operationLog.count({ where: { entity: "Payment", action: "PAYMENT_REFUND", entityId: paid.id } })).toBe(0);
   }));
 });
 
@@ -307,23 +317,21 @@ describe("invoiceAction.red-flush P1-3", () => {
     ).rejects.toMatchObject({ errorCode: ERROR_CODES.VALIDATION_FAILED });
   }));
 
-  it("有 reason + 已 CONFIRMED 回款 → 原 RED_FLUSHED + 负数 ISSUED + 回款 REFUNDED", guard(async () => {
+  it("有 reason + 已 CONFIRMED 回款 → 原 RED_FLUSHED + 负数 ISSUED，实收不被自动退款", guard(async () => {
     const c = await mkContract("100.00", "RED-REFUND");
     const inv = await mkDraftInvoice(c.id, 50, "RED-2");
     const invoiceNo20 = `${TAG}RED2`;
     await issueInvoice(inv.id, invoiceNo20);
-    await mkPlannedPayment(inv.id, c.id, 50, `${TAG}-REF-RED-1`);
+    const paid = await mkPlannedPayment(inv.id, c.id, 50, `${TAG}-REF-RED-1`);
     const result = (await invoiceAction(buildFinance(), inv.id, { action: "red-flush", reason: "开票金额错误" })) as { original: { status: string; reviewComment: string | null; id: string }; redFlush: { status: string; amount: { toString(): string }; id: string } };
     expect(result.original.status).toBe("RED_FLUSHED");
     expect(result.original.reviewComment).toBe("开票金额错误");
     expect(result.redFlush.status).toBe("ISSUED");
     expect(Number(result.redFlush.amount)).toBeLessThan(0);
-    // 关联回款按原状态翻: issue 预创建 PLANNED -> CANCELLED, 测试自建 CONFIRMED -> REFUNDED
-    // findMany 时已是终态
     const payments = await prisma.payment.findMany({ where: { invoiceId: inv.id, deletedAt: null } });
-    for (const p of payments) {
-      expect(["CANCELLED", "REFUNDED"]).toContain(p.status);
-    }
+    const paidAfter = payments.find((p) => p.id === paid.id)!;
+    expect(paidAfter.status).toBe("CONFIRMED");
+    expect(payments.some((p) => p.status === "REFUNDED")).toBe(false);
     // 把负数发票也加入清理列表
     createdInvoiceIds.push(result.redFlush.id);
   }));

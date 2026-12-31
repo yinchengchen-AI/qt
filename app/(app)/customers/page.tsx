@@ -3,6 +3,8 @@ import { ProTable, type ActionType, type ProFormInstance } from "@ant-design/pro
 import { Button, App as AntdApp } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
+import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { useRouter, useSearchParams } from "next/navigation";
 import React, { useEffect, useRef } from "react";
 import { Page } from "@/components/ui/page";
@@ -109,6 +111,9 @@ export default function CustomersPage() {
     handledKeyRef.current = key;
   }, [initialDistrict, initialTown, regionOptions]);
   const { message } = AntdApp.useApp();
+  const { data: session } = useSession();
+  const canExport = hasPermissionInList(session?.user?.permissions, RESOURCE.CUSTOMER, ACTION.EXPORT);
+  const canCreate = hasPermissionInList(session?.user?.permissions, RESOURCE.CUSTOMER, ACTION.CREATE);
   // 地区数据加载失败时显式提示 (此前 SWR 吞错, cascader 静默为空, 筛选无声失效)
   useEffect(() => {
     if (regionError) message.warning("地区数据加载失败，所在地筛选暂不可用");
@@ -133,15 +138,19 @@ export default function CustomersPage() {
     <Page>
       <PageHeader
         title="客户管理"
-        subtitle="管理客户线索、签约、跟进与等级；支持按地区、类型、等级筛选"
+        subtitle="管理客户档案与关联合同、开票、回款；支持按地区、类型、行业与负责人筛选"
         actions={
           <>
-            <Button key="export" size={isMobile ? "middle" : "middle"} icon={<DownloadOutlined />} onClick={handleExport}>
-              导出 Excel
-            </Button>
-            <Button key="add" type="primary" onClick={() => router.push("/customers/new")}>
-              新建客户
-            </Button>
+            {canExport && (
+              <Button key="export" size={isMobile ? "middle" : "middle"} icon={<DownloadOutlined />} onClick={handleExport}>
+                导出 Excel
+              </Button>
+            )}
+            {canCreate && (
+              <Button key="add" type="primary" onClick={() => router.push("/customers/new")}>
+                新建客户
+              </Button>
+            )}
           </>
         }
       />

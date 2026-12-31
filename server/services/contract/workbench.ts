@@ -4,12 +4,12 @@
 // 口径对齐 spec §3.5 (docs/superpowers/specs/2026-08-18-contract-deepening-roadmap-design.md):
 //   - 活跃合同数   = status = ACTIVE (含逾期窗口内的)
 //   - 即将到期     = ACTIVE 且 endDate ∈ [now, now + 7d]
-//   - 逾期合同     = ACTIVE 且 endDate < now (未双足额自动完结的)
-//                   + CLOSED 且 reviewComment = "overdue_terminated" (历史强关, 善后/统计用)
+//   - 逾期合同     = ACTIVE 且已过东八区服务止期、未完结且未续签（不含已 CLOSED 历史强关）
 //   - 风险预警     = 我的 ACTIVE 合同中风险等级 HIGH/CRITICAL 的数量 (Phase 2 实时计算)
 //
 // 安全: 所有查询的 ownerUserId 一律从 session 取, 不接受客户端传入; 只读操作不写审计日志.
 import { prisma } from "@/server/db/prisma";
+import { Prisma } from "@prisma/client";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type { SessionUser } from "@/lib/types/session";
@@ -22,6 +22,9 @@ import {
   type EnhancedRiskScoreInput,
   type EnhancedRiskScoreResult
 } from "@/server/services/contract/risk-score-enhanced";
+import { isContractExpiringSoon, isContractPastEnd } from "@/lib/contract/schedule";
+import { businessDayDiff } from "@/lib/shared/business-date";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 
 const DAY_MS = 86_400_000;
 /** 即将到期窗口 (天), 与 spec §3.5 的 0-7 天一致 */
@@ -47,7 +50,7 @@ export type MyStats = {
   active: number;
   /** ACTIVE 且 endDate ∈ [now, now+7d] */
   expiringSoon: number;
-  /** ACTIVE 且 endDate < now + CLOSED 且 reviewComment="overdue_terminated" */
+  /** ACTIVE 且已过东八区服务止期（与逾期行动项一致，不含已 CLOSED 历史强关） */
   overdue: number;
   /** 我的 ACTIVE 合同中风险等级 HIGH/CRITICAL 的数量 (实时计算) */
   risk: number;
@@ -57,33 +60,26 @@ export async function getMyStats(user: SessionUser): Promise<MyStats> {
   requirePermission(user.roleCode, RESOURCE.CONTRACT, ACTION.READ);
 
   const now = new Date();
-  const in7Days = new Date(now.getTime() + EXPIRING_WINDOW_DAYS * DAY_MS);
 
-  // 一次查询拿所有 ACTIVE 合同 (含 risk 算分需要的字段), 在 JS 里按 endDate 分桶 (避免 3 次 count / N+1)
-  const [activeContracts, forceClosed] = await Promise.all([
-    prisma.contract.findMany({
-      where: { ownerUserId: user.id, status: "ACTIVE", deletedAt: null },
-      select: ACTIVE_RISK_SELECT
-    }),
-    // 历史宽限期强关合同 (reason 存在 reviewComment; 该自动强关规则已移除, 仅历史数据统计)
-    // 统计区间内强关的按 endDate 窗口过滤
-    prisma.contract.count({
-      where: {
-        ownerUserId: user.id,
-        status: "CLOSED",
-        reviewComment: "overdue_terminated",
-        deletedAt: null,
-        endDate: { gte: new Date(now.getTime() - 90 * DAY_MS) }
-      }
-    })
-  ]);
+  // 一次查询拿所有 ACTIVE 合同 (含 risk 算分需要的字段), 在 JS 里按东八区业务日分桶
+  const activeContracts = await prisma.contract.findMany({
+    where: { ownerUserId: user.id, status: "ACTIVE", deletedAt: null },
+    select: ACTIVE_RISK_SELECT
+  });
+  const renewals = activeContracts.length
+    ? await prisma.contract.findMany({
+        where: { renewedFromId: { in: activeContracts.map((c) => c.id) }, deletedAt: null },
+        select: { renewedFromId: true }
+      })
+    : [];
+  const renewedIds = new Set(renewals.map((r) => r.renewedFromId).filter(Boolean));
 
   let expiringSoon = 0;
   let overdueActive = 0;
   for (const c of activeContracts) {
-    if (!c.endDate) continue;
-    if (c.endDate.getTime() < now.getTime()) overdueActive++;
-    else if (c.endDate.getTime() <= in7Days.getTime()) expiringSoon++;
+    if (!c.endDate || renewedIds.has(c.id)) continue;
+    if (isContractPastEnd(c.endDate, now)) overdueActive++;
+    else if (isContractExpiringSoon(c.endDate, now, EXPIRING_WINDOW_DAYS)) expiringSoon++;
   }
 
   const risks = await computeContractRisks(activeContracts, now);
@@ -92,7 +88,7 @@ export async function getMyStats(user: SessionUser): Promise<MyStats> {
   return {
     active: activeContracts.length,
     expiringSoon,
-    overdue: overdueActive + forceClosed,
+    overdue: overdueActive,
     risk
   };
 }
@@ -248,7 +244,6 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
   const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays") ?? NO_INVOICE_GRACE_DAYS;
 
   const now = new Date();
-  const in7Days = new Date(now.getTime() + EXPIRING_WINDOW_DAYS * DAY_MS);
   const noInvoiceCutoff = new Date(now.getTime() - noInvoiceDays * DAY_MS);
 
   // 一次查询拿所有 ACTIVE 合同 + 客户名 + 已开票发票 (未开票判定用), 避免 N+1
@@ -264,7 +259,7 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
       // 已开票口径: 与 overview.ts / stale-contract.ts 一致 (ISSUED + RED_FLUSHED)
       invoices: {
         where: { deletedAt: null, status: { in: [...INVOICE_ISSUED_AMOUNT_STATUSES] } },
-        select: { id: true }
+        select: { id: true, amount: true }
       }
     }
   });
@@ -282,8 +277,8 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
   for (const c of contracts) {
     const renewed = renewedSourceIds.has(c.id);
     // 逾期 (priority 1) — 逾期合同不重复产生其他类型待办
-    if (!renewed && c.endDate && c.endDate.getTime() < now.getTime()) {
-      const daysOverdue = Math.floor((now.getTime() - c.endDate.getTime()) / DAY_MS);
+    if (!renewed && isContractPastEnd(c.endDate, now)) {
+      const daysOverdue = businessDayDiff(now, new Date(c.endDate!));
       todos.push({
         id: `overdue-${c.id}`,
         contractId: c.id,
@@ -299,8 +294,8 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
     }
 
     // 7 天内到期 (priority 2)
-    if (!renewed && c.endDate && c.endDate.getTime() <= in7Days.getTime()) {
-      const daysLeft = Math.ceil((c.endDate.getTime() - now.getTime()) / DAY_MS);
+    if (!renewed && isContractExpiringSoon(c.endDate, now, EXPIRING_WINDOW_DAYS)) {
+      const daysLeft = businessDayDiff(new Date(c.endDate!), now);
       todos.push({
         id: `expiring-${c.id}`,
         contractId: c.id,
@@ -314,9 +309,13 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
       });
     }
 
-    // 生效满 linkage.noInvoiceDays 天无已开票发票 (priority 3; 默认 30 天)
-    if (c.startDate && c.startDate.getTime() <= noInvoiceCutoff.getTime() && c.invoices.length === 0) {
-      const daysSinceStart = Math.floor((now.getTime() - c.startDate.getTime()) / DAY_MS);
+    // 生效满 linkage.noInvoiceDays 天且净有效开票 ≤ 容差（红冲未重开仍算未有效开票）
+    const invoicedNet = c.invoices.reduce(
+      (sum, inv) => sum.plus(new Prisma.Decimal(inv.amount ?? 0)),
+      new Prisma.Decimal(0),
+    );
+    if (!renewed && c.startDate && c.startDate.getTime() <= noInvoiceCutoff.getTime() && invoicedNet.lessThanOrEqualTo(MONEY_TOLERANCE)) {
+      const daysSinceStart = businessDayDiff(now, new Date(c.startDate));
       todos.push({
         id: `no-invoice-${c.id}`,
         contractId: c.id,

@@ -118,6 +118,11 @@ export async function PUT(
           ContentLength: buf.length,
         }),
       );
+      // 标记二进制已真实写入 MinIO：只有完成上传的附件才允许绑定到合同/发票
+      await prisma.attachment.update({
+        where: { id: att.id },
+        data: { uploadCompletedAt: new Date() },
+      });
 
       return ok({ id: att.id, objectKey: att.objectKey, size: buf.length });
     } catch (e) {

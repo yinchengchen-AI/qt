@@ -100,6 +100,31 @@ export type Invoice = {
   phone: string | null;
   remark: string | null;
   status: string;
+  reviewComment?: string | null;
+  applicantUserId?: string;
+  financeUserId?: string | null;
+  remainingPayableAmount?: number;
+  confirmedPaidAmount?: number;
+  unpaidAmount?: number;
+  linkedInvoice?: { id: string; invoiceNo: string; amount: string; status: string } | null;
+  redFlushInverse?: { id: string; invoiceNo: string; amount: string; status: string } | null;
+  payments?: Array<{
+    id: string;
+    paymentNo: string;
+    amount: string;
+    status: string;
+    receivedAt: string;
+    method: string;
+    bankRefNo?: string | null;
+  }>;
+  auditLogs?: Array<{
+    id: string;
+    action: string;
+    comment: string | null;
+    at: string;
+    actorId: string;
+    actorName?: string;
+  }>;
   attachments: AttachmentSnapshot[];
   invoice: Invoice | null;
   // 关联合同"上下文"(后端 getPayment / listPayments 已带出); 详情页"关联合同"展示合同号/标题/客户/服务类型/金额
@@ -133,6 +158,17 @@ export type Payment = {
   bankName: string | null;
   remark: string | null;
   status: string;
+  origin?: string;
+  bankTransactions?: Array<{
+    id: string;
+    bankRefNo: string;
+    transactionDate: string;
+    amount: string;
+    matchStatus: string;
+    matchScore?: string | number | null;
+    matchedAt?: string | null;
+    counterpartyName?: string | null;
+  }>;
   // 登记人 / 对账人,后端存的是 userId,前端用 useUserName 转姓名
   recorderUserId: string;
   reconcileUserId: string | null;

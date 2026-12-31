@@ -335,7 +335,7 @@ describe("系统 -PLANNED 计划收尾与剩余可回口径（真实 PG）", () 
         originalName: `${name}.pdf`,
         mimeType: "application/pdf",
         size: 1024,
-        uploadedById: adminInfo!.id,
+        uploadedById: adminInfo!.id, uploadCompletedAt: new Date(),
       },
     });
     const attA = await mkAtt(`${TAG}-A`);

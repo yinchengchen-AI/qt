@@ -35,7 +35,7 @@ const DEFAULT_MODEL_PRICES = {
 
 export const CONFIG_SPECS: readonly ConfigSpec[] = [
   { key: "contract.expireRemindDays", scope: "system", group: "业务提醒", label: "合同到期提醒档位", description: "合同到期前 N 天触发提醒（逗号分隔档位），下个整点任务生效", valueType: "daysList", defaultValue: [30, 7, 1], schema: daysListSchema, writePermission: sysPerm, unit: "天" },
-  { key: "invoice.overdueRemindDays", scope: "system", group: "业务提醒", label: "发票逾期提醒天数", description: "发票开具超过 N 天未足额回款时触发逾期提醒", valueType: "number", defaultValue: 30, schema: intRange(1, 365), writePermission: sysPerm, unit: "天" },
+  { key: "invoice.overdueRemindDays", scope: "system", group: "业务提醒", label: "发票逾期提醒天数", description: "发票有到期日(dueDate)时按到期日逾期提醒；未填到期日时按开具满 N 天未足额回款提醒", valueType: "number", defaultValue: 30, schema: intRange(1, 365), writePermission: sysPerm, unit: "天" },
   { key: "certificate.expireRemindDays", scope: "system", group: "业务提醒", label: "证书临期提醒档位", description: "员工证书到期前提醒档位（逗号分隔）；已过期证书按原规则补发", valueType: "daysList", defaultValue: [30, 15, 7], schema: daysListSchema, writePermission: sysPerm, unit: "天" },
   { key: "linkage.noInvoiceDays", scope: "system", group: "业务提醒", label: "生效后未开票提醒天数", description: "合同生效满 N 天仍无已开票发票时触发联动提醒与预警", valueType: "number", defaultValue: 30, schema: intRange(1, 365), writePermission: sysPerm, unit: "天" },
   { key: "linkage.invoicePaymentGapDays", scope: "system", group: "业务提醒", label: "开票后回款缺口提醒天数", description: "最新发票开具满 N 天且回款缺口超 20% 时触发联动提醒", valueType: "number", defaultValue: 30, schema: intRange(1, 365), writePermission: sysPerm, unit: "天" },
