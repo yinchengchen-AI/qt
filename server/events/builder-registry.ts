@@ -27,8 +27,8 @@ const REGISTRY: Record<string, MessageBuilder> = {
   }),
   INVOICE_OVERDUE_PAYMENT: (p) => ({
     title: p.dueBased
-      ? `发票 ${p.invoiceNo} 已逾期 ${p.daysOverdue} 天，剩余未回款 ¥${p.remaining}`
-      : `发票 ${p.invoiceNo} 已开票 ${p.daysSinceIssue ?? p.daysOverdue} 天，剩余未回款 ¥${p.remaining}`,
+      ? `发票 ${invoiceLabel(p)} 已逾期 ${p.daysOverdue} 天，剩余未回款 ¥${p.remaining}`
+      : `发票 ${invoiceLabel(p)} 已开票 ${p.daysSinceIssue ?? p.daysOverdue} 天，剩余未回款 ¥${p.remaining}`,
     content: `客户：${p.customerName}`,
     link: { kind: "invoice", id: p.invoiceId }
   }),
@@ -43,12 +43,12 @@ const REGISTRY: Record<string, MessageBuilder> = {
     link: { kind: "payment", id: p.paymentId }
   }),
   INVOICE_ISSUED: (p) => ({
-    title: `发票 ${p.invoiceNo} 已开票`,
+    title: `发票 ${invoiceLabel(p)} 已开票`,
     content: `开票金额：¥${p.amount ?? "-"}`,
     link: { kind: "invoice", id: p.invoiceId }
   }),
   INVOICE_REJECTED: (p) => ({
-    title: `发票 ${p.invoiceNo} 已被驳回`,
+    title: `发票 ${invoiceLabel(p)} 已被驳回`,
     content: `驳回原因：${p.reason ?? "—"}`,
     link: { kind: "invoice", id: p.invoiceId }
   }),
@@ -189,6 +189,12 @@ const FALLBACK_BUILDER_FACTORY = (type: string): MessageBuilder => (_payload) =>
   title: `历史消息 (${type})`,
   content: "该消息类型已下线, 详情请联系管理员"
 });
+
+// 发票展示号: 正式号可空 (issue 前), 退化为申请单号; 文案永不出现 "null"/"undefined"
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function invoiceLabel(p: any): string {
+  return p.invoiceNo || p.applicationNo || "未编号";
+}
 
 export function getBuilder(type: string): MessageBuilder {
   const b = REGISTRY[type];

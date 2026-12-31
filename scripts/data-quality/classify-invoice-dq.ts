@@ -26,17 +26,19 @@ type IssueCode =
 
 function classify(inv: {
   id: string;
-  invoiceNo: string;
+  invoiceNo: string | null;
   remark: string | null;
   actualIssueDate: Date | null;
   dueDate: Date | null;
 }): Array<{ code: IssueCode; detail: string }> {
   const issues: Array<{ code: IssueCode; detail: string }> = [];
+  // 正式发票号可空 (issue 前为 null), 规则匹配一律对空值安全
+  const invoiceNo = inv.invoiceNo ?? "";
 
-  if (inv.invoiceNo.startsWith("0000000")) {
+  if (invoiceNo.startsWith("0000000")) {
     issues.push({
       code: "PENDING_INVOICE_NO",
-      detail: `invoiceNo=${inv.invoiceNo}`
+      detail: `invoiceNo=${invoiceNo}`
     });
   }
 
@@ -60,10 +62,10 @@ function classify(inv: {
     });
   }
 
-  if (/-DUP\d*$/.test(inv.invoiceNo) || remark.includes("发票号重复")) {
+  if (/-DUP\d*$/.test(invoiceNo) || remark.includes("发票号重复")) {
     issues.push({
       code: "DUPLICATE_INVOICE_NO",
-      detail: `invoiceNo=${inv.invoiceNo}`
+      detail: `invoiceNo=${invoiceNo}`
     });
   }
 

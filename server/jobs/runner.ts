@@ -181,7 +181,7 @@ export async function invoiceOverdueJob(now: Date, admins?: { id: string }[]): P
       type: "INVOICE_OVERDUE_PAYMENT",
       payload: {
         invoiceId: inv.id,
-        invoiceNo: inv.invoiceNo,
+        invoiceNo: inv.invoiceNo || inv.applicationNo,
         customerName: inv.customerName,
         dueBased: Boolean(inv.dueDate),
         daysOverdue,

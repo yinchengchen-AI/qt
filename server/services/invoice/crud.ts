@@ -7,6 +7,7 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type {InvoiceCreateInput, InvoiceUpdateInput} from "@/lib/validators/invoice";
 import { Prisma } from "@prisma/client";
 import { assertRecordWritable, parseStatusList } from "@/server/auth/ownership";
+import { nextBusinessNo } from "@/server/db/sequence";
 import { calcTaxBreakdown } from "@/lib/shared/money";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import {
@@ -66,6 +67,7 @@ export async function listInvoices(
     ...(keyword ? {
       OR: [
         { invoiceNo: { contains: keyword, mode: "insensitive" } },
+        { applicationNo: { contains: keyword, mode: "insensitive" } },
         { customerName: { contains: keyword, mode: "insensitive" } },
         { contract: { customer: { name: { contains: keyword, mode: "insensitive" }, deletedAt: null } } },
       ],
@@ -127,8 +129,8 @@ export async function getInvoice(user: SessionUser, id: string) {
     where: { id, deletedAt: null },
     include: {
       contract: { select: { contractNo: true, ownerUserId: true } },
-      linkedInvoice: { select: { id: true, invoiceNo: true, amount: true, status: true } },
-      redFlushInverse: { select: { id: true, invoiceNo: true, amount: true, status: true } },
+      linkedInvoice: { select: { id: true, invoiceNo: true, applicationNo: true, amount: true, status: true } },
+      redFlushInverse: { select: { id: true, invoiceNo: true, applicationNo: true, amount: true, status: true } },
       payments: {
         where: { deletedAt: null },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -190,7 +192,8 @@ export async function createInvoice(
   if (options?.force === true && !options.forceReason?.trim()) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "force 模式下必须填写 forceReason 说明", 400);
   }
-  return prisma.$transaction(async (tx) => {
+  try {
+    return await prisma.$transaction(async (tx) => {
     // 先锁合同行 (SELECT ... FOR UPDATE 序列化同一合同的并发开票), 消除 R-08 "先 SUM 后 INSERT" 的 TOCTOU 竞态。
     // 用 raw FOR UPDATE 而非 dummy UPDATE, 避免顺带刷新合同 updatedAt 造成污染。
     // 锁行无条件; SALES/EXPERT 只能在自己合同上开票的守门在锁到行后由 assertRecordWritable 显式 403。
@@ -236,14 +239,20 @@ export async function createInvoice(
         422
       );
     }
-    // 发票号唯一性预校验:DB @unique 覆盖软删行, 预校验同口径查全量 (不带 deletedAt 过滤),
-    // 提前抛 422 友好信息, 避免撞库约束变 500
-    const existingNo = await tx.invoice.findFirst({
-      where: { invoiceNo: input.invoiceNo }
-    });
-    if (existingNo) {
-      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `发票号 ${input.invoiceNo} 已被使用`, 422);
+    // 正式发票号可省略 (申请单号 applicationNo 由系统生成); 显式传时 trim 后写入 (向后兼容)
+    const trimmedInvoiceNo = input.invoiceNo?.trim() || null;
+    // 发票号唯一性预校验:部分唯一索引覆盖软删行, 预校验同口径查全量 (不带 deletedAt 过滤),
+    // 提前抛 422 友好信息, 避免撞库约束变 500; invoiceNo 为空时不查重 (null 不占用正式号)
+    if (trimmedInvoiceNo) {
+      const existingNo = await tx.invoice.findFirst({
+        where: { invoiceNo: trimmedInvoiceNo }
+      });
+      if (existingNo) {
+        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `发票号 ${trimmedInvoiceNo} 已被使用`, 422);
+      }
     }
+    // 申请单号: 事务内生成 (随业务事务回滚, 不外泄序号), 全表唯一非空
+    const applicationNo = await nextBusinessNo("INVOICE", undefined, tx);
     // force 模式下追加审计标记到 remark, 方便后续筛查所有 force 补开的发票
     // (即使 force=true 也加标记, 与 createPayment 口径一致: 操作是否带 force 可追溯)
     const baseRemark = input.remark ?? "";
@@ -254,7 +263,8 @@ export async function createInvoice(
     const { taxAmount, amountExcludingTax } = calcTaxBreakdown(input.amount, input.taxRate);
     const invoice = await tx.invoice.create({
       data: {
-        invoiceNo: input.invoiceNo,
+        invoiceNo: trimmedInvoiceNo,
+        applicationNo,
         contractId: contract.id,
         customerId: contract.customerId,
         customerName: contract.customerName,
@@ -329,7 +339,14 @@ export async function createInvoice(
       }),
     });
     return tx.invoice.findUnique({ where: { id: invoice.id } });
-  });
+    });
+  } catch (e) {
+    // 并发下撞部分唯一索引/申请单号唯一约束 → 友好 422, 不外泄 500
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "发票号或申请单号已被使用", 422);
+    }
+    throw e;
+  }
 }
 
 

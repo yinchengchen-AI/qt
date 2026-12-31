@@ -201,7 +201,7 @@ export default function InvoiceDetailPage() {
           description={
             <Space wrap>
               <span>关联票号：</span>
-              <Link href={`/invoices/${linked.id}`}>{linked.invoiceNo}</Link>
+              <Link href={`/invoices/${linked.id}`}>{linked.invoiceNo || linked.applicationNo}</Link>
               <CurrencyCell value={linked.amount} />
               <StatusTag status={linked.status} domain="invoice" />
             </Space>
@@ -211,7 +211,7 @@ export default function InvoiceDetailPage() {
 
       <ProCard>
         <ProDescriptions<InvoiceEntity> column={DESC_COL} dataSource={invoice} columns={[
-          { title: "发票号", dataIndex: "invoiceNo", render: (v) => v || "待开具" },
+          { title: "发票号", dataIndex: "invoiceNo", render: (v, r) => v || r.applicationNo || "待开具" },
           { title: "客户", dataIndex: "customerName" },
           { title: "合同编号", dataIndex: "contractNo", render: (v, r) => <Link href={`/contracts/${r.contractId}`}>{String(v || r.contractId)}</Link> },
           { title: "发票类型", dataIndex: "invoiceType", render: (v) => INVOICE_TYPE_MAP[v as string] ?? v },

@@ -268,7 +268,7 @@ describe("客户 360 与发票/回款跨表口径不变量", () => {
     const ct = await mkContractDirect(baseCustomerId, "RF-CT", 10000);
     const inv = (await createInvoice(sales, {
       contractId: ct.id, invoiceNo: `${TAG}-RF-APPLY`, invoiceType: "VAT_SPECIAL", amount: 1000,
-      taxRate: 0.06, applyDate: new Date().toISOString(), titleType: "COMPANY", titleName: "公司A", attachments: [],
+      taxRate: 0.06, applyDate: new Date().toISOString(), titleType: "COMPANY", titleName: "公司A", taxNo: "91330000123456789X", attachments: [],
     }))!;
     await invoiceAction(sales, inv.id, { action: "submit" });
     await invoiceAction(finance, inv.id, { action: "issue", invoiceNo: "01999999999999999999" });
@@ -302,7 +302,7 @@ describe("回款并发补录、退回通知与状态机 entityKey", () => {
     const ct = await mkContractDirect(baseCustomerId, "FORCE-CONC", 1000);
     const inv = (await createInvoice(sales, {
       contractId: ct.id, invoiceNo: `${TAG}-FC-INV`, invoiceType: "VAT_SPECIAL", amount: 500,
-      taxRate: 0.06, applyDate: new Date().toISOString(), titleType: "COMPANY", titleName: "公司A", attachments: [],
+      taxRate: 0.06, applyDate: new Date().toISOString(), titleType: "COMPANY", titleName: "公司A", taxNo: "91330000123456789X", attachments: [],
     }))!;
     await invoiceAction(sales, inv.id, { action: "submit" });
     await invoiceAction(finance, inv.id, { action: "issue", invoiceNo: "01988888888888888888" });

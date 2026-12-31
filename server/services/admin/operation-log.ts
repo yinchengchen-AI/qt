@@ -162,7 +162,7 @@ async function resolveDisplayMatchConditions(
       take: DISPLAY_MATCH_TAKE,
     }),
     prisma.invoice.findMany({
-      where: { invoiceNo: contains },
+      where: { OR: [{ invoiceNo: contains }, { applicationNo: contains }] },
       select: { id: true },
       take: DISPLAY_MATCH_TAKE,
     }),
@@ -264,7 +264,7 @@ async function loadEntityDisplays(
     idsOf("Invoice").length > 0
       ? prisma.invoice.findMany({
           where: { id: { in: idsOf("Invoice") } },
-          select: { id: true, invoiceNo: true },
+          select: { id: true, invoiceNo: true, applicationNo: true },
         })
       : [],
     idsOf("Payment").length > 0
@@ -283,7 +283,7 @@ async function loadEntityDisplays(
 
   for (const c of contracts) out.set(key("Contract", c.id), `${c.contractNo} ${c.title}`);
   for (const c of customers) out.set(key("Customer", c.id), `${c.code} ${c.name}`);
-  for (const i of invoices) out.set(key("Invoice", i.id), i.invoiceNo);
+  for (const i of invoices) out.set(key("Invoice", i.id), i.invoiceNo ?? i.applicationNo);
   for (const p of payments) out.set(key("Payment", p.id), p.paymentNo);
   for (const u of users) out.set(key("User", u.id), `${u.name} (${u.employeeNo})`);
   return out;

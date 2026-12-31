@@ -91,7 +91,7 @@ const ATTACHMENT_SELECT = {
   employeeProfileId: true,
   deletedAt: true,
   contract: { select: { contractNo: true, deletedAt: true } },
-  invoice: { select: { invoiceNo: true } },
+  invoice: { select: { invoiceNo: true, applicationNo: true } },
 } as const;
 
 const ANNOUNCEMENT_SELECT = {
@@ -173,7 +173,7 @@ function mapAttachmentDraft(r: Prisma.AttachmentGetPayload<{ select: typeof ATTA
     parentDeleted: Boolean(r.contract?.deletedAt),
     relationNote:
       r.contract?.contractNo ??
-      r.invoice?.invoiceNo ??
+      (r.invoice ? r.invoice.invoiceNo ?? r.invoice.applicationNo : null) ??
       (r.employeeProfileId ? "员工档案附件" : "未关联单据"),
     fallbackUpdatedById: null,
   };

@@ -15,7 +15,13 @@ const STRINGABLE_NULLABLE: ReadonlyArray<keyof CustomerUpdateInput> = [
   "town",
   "contactName",
   "contactTitle",
-  "sourceChannel"
+  "sourceChannel",
+  "invoiceTitle",
+  "invoiceTaxNo",
+  "invoiceBankName",
+  "invoiceBankAccount",
+  "invoiceAddress",
+  "invoicePhone"
 ];
 
 /**

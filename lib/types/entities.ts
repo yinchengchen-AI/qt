@@ -77,7 +77,9 @@ export type ContractReviewLog = {
 
 export type Invoice = {
   id: string;
+  // 正式发票号 (issue 前为 null); 申请单号始终非空
   invoiceNo: string | null;
+  applicationNo: string;
   customerId: string;
   customerName: string;
   contractId: string;
@@ -106,8 +108,8 @@ export type Invoice = {
   remainingPayableAmount?: number;
   confirmedPaidAmount?: number;
   unpaidAmount?: number;
-  linkedInvoice?: { id: string; invoiceNo: string; amount: string; status: string } | null;
-  redFlushInverse?: { id: string; invoiceNo: string; amount: string; status: string } | null;
+  linkedInvoice?: { id: string; invoiceNo: string | null; applicationNo: string; amount: string; status: string } | null;
+  redFlushInverse?: { id: string; invoiceNo: string | null; applicationNo: string; amount: string; status: string } | null;
   payments?: Array<{
     id: string;
     paymentNo: string;
@@ -208,6 +210,13 @@ export type Customer = {
   district: string | null;
   address: string | null;
   town: string | null;
+  // 客户开票资料 (Task 1)
+  invoiceTitle?: string | null;
+  invoiceTaxNo?: string | null;
+  invoiceBankName?: string | null;
+  invoiceBankAccount?: string | null;
+  invoiceAddress?: string | null;
+  invoicePhone?: string | null;
   ownerUserId: string;
   createdAt: string;
   updatedAt: string;

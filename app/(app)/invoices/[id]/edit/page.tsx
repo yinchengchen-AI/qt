@@ -259,7 +259,7 @@ export default function EditInvoicePage() {
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>发票号</Text>
                 <div style={{ marginTop: 4 }}>
-                  <Text copyable strong>{data.invoiceNo}</Text>
+                  <Text copyable strong>{data.invoiceNo || data.applicationNo}</Text>
                   <Tag color="blue" style={{ marginLeft: 8 }}>只读</Tag>
                 </div>
                 <Text type="secondary" style={{ fontSize: 12 }}>正式发票号在财务「确认开票」时填写或更正；编辑保存不会改动该号码。</Text>

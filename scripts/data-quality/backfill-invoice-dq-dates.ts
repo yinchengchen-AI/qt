@@ -119,6 +119,11 @@ async function main() {
   const samples: string[] = [];
 
   for (const inv of invoices) {
+    // 正式发票号可空: 无号行无法匹配旧 CSV, 直接跳过 (绝不把 null 传进 where/匹配逻辑)
+    if (!inv.invoiceNo) {
+      skipped += 1;
+      continue;
+    }
     const source = resolveSource({ invoiceNo: inv.invoiceNo, amount: Number(inv.amount) }, byBase);
     if (!source) {
       skipped += 1;

@@ -38,8 +38,9 @@ const invoiceAmountSchema = z
 
 export const invoiceCreateSchema = z.object({
   contractId: z.string().min(1, "请选择合同"),
-  // 发票号改为手工录入,不再由系统生成 DRAFT-{timestamp};系统 id 仍保留
-  invoiceNo: z.string().trim().min(1, "请填写发票号").max(50, "发票号不超过 50 字"),
+  // 正式发票号: 创建期可省略 (申请单号 applicationNo 由系统生成);
+  // 显式传则 trim 后写入 (向后兼容旧 UI/旧调用), 正式号在 issue 环节也可填写/更正
+  invoiceNo: z.string().trim().min(1, "请填写发票号").max(50, "发票号不超过 50 字").optional(),
   invoiceType: z.enum(["VAT_SPECIAL", "VAT_GENERAL", "VAT_ELECTRONIC", "ELEC_NORMAL"]),
   amount: invoiceAmountSchema,
   taxRate: taxRateSchema.default(0.06),
@@ -82,6 +83,8 @@ export const invoiceActionSchema = z.object({
   action: z.enum(["submit", "issue", "reject", "void", "red-flush", "withdraw", "resubmit"]),
   reason: z.string().max(500).optional(),
   invoiceNo: z.string().trim().min(1, "发票号不能为空").max(50).optional(),
+  // 红冲票的正式发票号 (red-flush 专用): 优先于 invoiceNo, 都缺省时系统生成 RED-<申请单号>-<时间戳>
+  redInvoiceNo: z.string().trim().min(1, "红冲发票号不能为空").max(50).optional(),
   actualIssueDate: isoDate.refine(notFutureIssueDate, "实际开票时间不能晚于当前时间").optional()
 });
 

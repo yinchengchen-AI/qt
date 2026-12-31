@@ -20,7 +20,9 @@ import { useKeywordUrlSync } from "@/lib/client/use-keyword-url-sync";
 
 type Row = {
   id: string;
-  invoiceNo: string;
+  // 正式号可空 (issue 前); applicationNo 申请单号始终非空
+  invoiceNo: string | null;
+  applicationNo: string;
   customerName: string;
   amount: string;
   taxRate: string;
@@ -118,7 +120,7 @@ export default function InvoicesPage() {
             search: false,
             width: 200,
             fixed: !isMobile ? "left" : undefined,
-            render: (_, r) => r.invoiceNo ? <Link href={`/invoices/${r.id}`}>{r.invoiceNo}</Link> : <Link href={`/invoices/${r.id}`}>未开</Link>
+            render: (_, r) => <Link href={`/invoices/${r.id}`}>{r.invoiceNo || r.applicationNo}</Link>
           },
           { title: "客户", dataIndex: "customerName", search: false, width: 180 },
           { title: "金额(含税)", dataIndex: "amount", search: false, width: 140, render: (_, r) => <CurrencyCell value={r.amount} /> },

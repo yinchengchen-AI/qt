@@ -19,6 +19,8 @@ const CUSTOMER_AUDIT_FIELDS = [
   "name", "shortName", "unifiedSocialCreditCode", "customerType", "industry", "scale",
   "province", "city", "district", "town", "address", "contactName", "contactTitle",
   "contactPhone", "sourceChannel", "ownerUserId",
+  "invoiceTitle", "invoiceTaxNo", "invoiceBankName", "invoiceBankAccount",
+  "invoiceAddress", "invoicePhone",
 ] as const;
 
 function toAuditJson(v: unknown): unknown {
@@ -141,6 +143,12 @@ export async function getCustomer(user: SessionUser, id: string) {
       contactName: true,
       contactTitle: true,
       contactPhone: true,
+      invoiceTitle: true,
+      invoiceTaxNo: true,
+      invoiceBankName: true,
+      invoiceBankAccount: true,
+      invoiceAddress: true,
+      invoicePhone: true,
       province: true,
       city: true,
       district: true,
@@ -209,6 +217,12 @@ export async function createCustomer(user: SessionUser, input: CustomerCreateInp
           contactName: input.contactName || null,
           contactTitle: input.contactTitle || null,
           sourceChannel: input.sourceChannel || null,
+          invoiceTitle: input.invoiceTitle || null,
+          invoiceTaxNo: input.invoiceTaxNo || null,
+          invoiceBankName: input.invoiceBankName || null,
+          invoiceBankAccount: input.invoiceBankAccount || null,
+          invoiceAddress: input.invoiceAddress || null,
+          invoicePhone: input.invoicePhone || null,
           createdById: user.id,
           updatedById: user.id
         }

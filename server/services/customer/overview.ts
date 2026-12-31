@@ -122,7 +122,8 @@ export async function getCustomerOverview(
     })),
     invoices: invoices.map((i) => ({
       id: i.id,
-      invoiceNo: i.invoiceNo,
+      // 正式号可空: 未开票发票展示申请单号
+      invoiceNo: i.invoiceNo ?? i.applicationNo,
       status: i.status,
       amount: i.amount.toString(),
       actualIssueDate: i.actualIssueDate ? i.actualIssueDate.toISOString() : null,

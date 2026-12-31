@@ -339,7 +339,8 @@ describe("#11 开票/驳回站内信通知申请人", () => {
     await invoiceAction(buildFinance(), inv2.id, { action: "submit" });
     await invoiceAction(buildFinance(), inv2.id, { action: "reject", reason: "抬头有误" });
     const rejectMsg = await prisma.message.findFirst({
-      where: { receiverUserId: adminUser.id, type: "INVOICE_REJECTED", title: { contains: inv2.invoiceNo } },
+      // inv2 创建时显式传了 invoiceNo (非空); contains 不接受 null, 用 ?? 收窄类型
+      where: { receiverUserId: adminUser.id, type: "INVOICE_REJECTED", title: { contains: inv2.invoiceNo ?? "__none__" } },
       orderBy: { createdAt: "desc" }
     });
     expect(rejectMsg).toBeTruthy();

@@ -131,6 +131,7 @@ export async function getAnnualInvoiceDetails(
       select: {
         id: true,
         invoiceNo: true,
+        applicationNo: true,
         customerName: true,
         status: true,
         actualIssueDate: true,
@@ -144,7 +145,7 @@ export async function getAnnualInvoiceDetails(
   return {
     rows: rows.map((row) => ({
       id: row.id,
-      invoiceNo: row.invoiceNo,
+      invoiceNo: row.invoiceNo ?? row.applicationNo,
       customerName: row.customerName,
       contractNo: row.contract.contractNo,
       ownerName: row.contract.owner?.name ?? "未知负责人",

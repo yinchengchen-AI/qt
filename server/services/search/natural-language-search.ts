@@ -312,7 +312,7 @@ function buildInvoiceWhere(parsed: ParsedQuery): Record<string, unknown> {
   if (amount) params.amount = amount;
   const statuses = invoiceStatuses(parsed.originalQuery);
   if (statuses) params.status = { in: statuses };
-  if (parsed.keywords.length > 0) params.OR = keywordOr(parsed.keywords, ["invoiceNo", "customerName"]);
+  if (parsed.keywords.length > 0) params.OR = keywordOr(parsed.keywords, ["invoiceNo", "applicationNo", "customerName"]);
   return params;
 }
 

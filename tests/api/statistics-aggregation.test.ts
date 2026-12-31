@@ -253,12 +253,12 @@ describe("getInvoiceAging 旧字段(回归 dashboard)", () => {
   it("basis=issue 旧语义: 用 actualIssueDate 计龄", async () => {
     if (!dbReachable || !adminUser) return;
     // 上一 describe 的 aging-1 发票 (45 天前开票) 应该归 31-60
-    const ctr = await makeContract(testCustomerId!, `${TAG}-客户`, adminUser.id, adminUser.id, 5000, "issue-baseline");
+    const ctr = await makeContract(testCustomerId!, `${TAG}-客户`, adminUser.id, adminUser.id, 5000, "issue-base");
     createdContractNos.push(ctr.contractNo);
-    await makeIssuedInvoice(ctr.id, adminUser.id, 500, "issue-baseline", 45);
+    await makeIssuedInvoice(ctr.id, adminUser.id, 500, "issue-base", 45);
     const r = await getInvoiceAging(buildAdmin(), { basis: "issue" });
     // 45 天 -> 31-60
-    const row = r.rows.find((x) => x.invoiceNo === `${TAG}-INV-issue-baseline`);
+    const row = r.rows.find((x) => x.invoiceNo === `${TAG}-INV-issue-base`);
     expect(row).toBeDefined();
     expect(row!.bucket).toBe("31-60");
     expect(row!.basisUsed).toBe("issue");

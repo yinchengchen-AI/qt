@@ -339,6 +339,13 @@ model Customer {
   contactTitle  String?
   contactPhone  String
   sourceChannel String?
+  // 客户开票资料 (Task 1, 202612311302): 开票表单默认值来源, 均可空
+  invoiceTitle       String?
+  invoiceTaxNo       String?
+  invoiceBankName    String?
+  invoiceBankAccount String?
+  invoiceAddress     String?
+  invoicePhone       String?
   ownerUserId   String
   createdAt     DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
@@ -479,7 +486,10 @@ model ContractReviewLog {
 // =====================================================
 model Invoice {
   id                 String    @id @default(cuid())
-  invoiceNo          String    @unique
+  // 正式发票号: 开票(issue)环节填写; 部分唯一索引见 202612311302 迁移 (仅约束非空值, 软删行继续占号)
+  invoiceNo          String?
+  // 开票申请单号: service 显式生成 QT-INV-YYYY-#### (东八区); @default(cuid()) 兜底兼容测试/脚本直插
+  applicationNo      String    @unique @default(cuid())
   invoiceCode        String?
   contractId         String
   contract           Contract  @relation(fields: [contractId], references: [id])

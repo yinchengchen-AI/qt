@@ -27,7 +27,7 @@ type SearchData = {
   q: string;
   customers: Group<{ id: string; code: string; name: string; shortName: string | null; contactName: string | null; contactPhone: string }>;
   contracts: Group<{ id: string; contractNo: string; title: string; customerName: string; status: string }>;
-  invoices: Group<{ id: string; invoiceNo: string; customerName: string; amount: string; status: string }>;
+  invoices: Group<{ id: string; invoiceNo: string | null; applicationNo: string; customerName: string; amount: string; status: string }>;
   payments: Group<{ id: string; paymentNo: string; customerName: string; amount: string; status: string }>;
   // 自然语言结构化条件的回显 (server/services/search/index.ts buildNlPlan)
   nl?: {
@@ -68,7 +68,8 @@ const HISTORY_KEY = "qt-global-search-history";
 const HISTORY_MAX = 5;
 
 /** 命中片段高亮: 大小写不敏感定位首个命中, 包 <mark> */
-function highlight(text: string, q: string, color: string): React.ReactNode {
+function highlight(text: string | null | undefined, q: string, color: string): React.ReactNode {
+  if (!text) return text ?? "";
   const idx = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
   if (idx < 0) return text;
   return (
@@ -312,7 +313,8 @@ export function GlobalSearch({ block }: { block?: boolean }) {
           );
         } else if (cat === "invoices") {
           const c = item as SearchData["invoices"]["items"][number];
-          main = highlight(c.invoiceNo, q, token.colorPrimary);
+          // 正式号可空: 未开票发票展示申请单号
+          main = highlight(c.invoiceNo || c.applicationNo, q, token.colorPrimary);
           sub = (
             <>
               {c.customerName} · ¥{formatCurrency(c.amount)} <StatusTag status={c.status} domain="invoice" />

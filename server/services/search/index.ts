@@ -32,7 +32,8 @@ export type CustomerHit = {
   contactPhone: string;
 };
 export type ContractHit = { id: string; contractNo: string; title: string; customerName: string; status: string };
-export type InvoiceHit = { id: string; invoiceNo: string; customerName: string; amount: string; status: string };
+// invoiceNo 正式号可空 (issue 前为 null), 前端展示用 invoiceNo || applicationNo
+export type InvoiceHit = { id: string; invoiceNo: string | null; applicationNo: string; customerName: string; amount: string; status: string };
 export type PaymentHit = { id: string; paymentNo: string; customerName: string; amount: string; status: string };
 
 export type SearchResult = {
@@ -145,7 +146,7 @@ export async function searchAll(user: SessionUser, q: string): Promise<SearchRes
   };
   const invoiceWhere: Prisma.InvoiceWhereInput = nl?.wheres.invoice ?? {
     deletedAt: null,
-    OR: [{ invoiceNo: like }, { invoiceCode: like }, { customerName: like }]
+    OR: [{ invoiceNo: like }, { applicationNo: like }, { invoiceCode: like }, { customerName: like }]
   };
   const paymentWhere: Prisma.PaymentWhereInput = nl?.wheres.payment ?? {
     deletedAt: null,
@@ -185,7 +186,7 @@ export async function searchAll(user: SessionUser, q: string): Promise<SearchRes
             where: invoiceWhere,
             orderBy: { updatedAt: "desc" },
             take: GROUP_TAKE,
-            select: { id: true, invoiceNo: true, customerName: true, amount: true, status: true }
+            select: { id: true, invoiceNo: true, applicationNo: true, customerName: true, amount: true, status: true }
           })
         : Promise.resolve([]),
       canInvoice ? prisma.invoice.count({ where: invoiceWhere }) : Promise.resolve(0),
@@ -215,6 +216,7 @@ export async function searchAll(user: SessionUser, q: string): Promise<SearchRes
       items: invoices.map((inv) => ({
         id: inv.id,
         invoiceNo: inv.invoiceNo,
+        applicationNo: inv.applicationNo,
         customerName: inv.customerName,
         amount: inv.amount.toString(),
         status: inv.status

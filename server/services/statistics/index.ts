@@ -324,6 +324,7 @@ async function getAgingBaseRows(
     select: {
       id: true,
       invoiceNo: true,
+      applicationNo: true,
       amount: true,
       actualIssueDate: true,
       dueDate: true,
@@ -373,7 +374,8 @@ async function getAgingBaseRows(
     if (dueCls.kind !== "skip") {
       positionEntries.push({
         invoiceId: inv.id,
-        invoiceNo: inv.invoiceNo,
+        // 正式号可空: 展示退化为申请单号
+        invoiceNo: inv.invoiceNo ?? inv.applicationNo,
         customerId: inv.customerId,
         customerName: inv.customerName,
         contractId: inv.contractId,
@@ -408,7 +410,7 @@ async function getAgingBaseRows(
     }
     rows.push({
       invoiceId: inv.id,
-      invoiceNo: inv.invoiceNo,
+      invoiceNo: inv.invoiceNo ?? inv.applicationNo,
       customerId: inv.customerId,
       customerName: inv.customerName,
       contractId: inv.contractId,

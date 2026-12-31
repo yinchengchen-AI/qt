@@ -98,6 +98,7 @@ export async function getInvoiceDataQualityIssues(
     const keyword = query.keyword.trim();
     where.OR = [
       { invoice: { invoiceNo: { contains: keyword, mode: "insensitive" } } },
+      { invoice: { applicationNo: { contains: keyword, mode: "insensitive" } } },
       { invoice: { customerName: { contains: keyword, mode: "insensitive" } } },
       { invoice: { contract: { contractNo: { contains: keyword, mode: "insensitive" } } } },
       { issueCode: { contains: keyword, mode: "insensitive" } },
@@ -122,6 +123,7 @@ export async function getInvoiceDataQualityIssues(
           select: {
             id: true,
             invoiceNo: true,
+            applicationNo: true,
             customerName: true,
             amount: true,
             actualIssueDate: true,
@@ -156,7 +158,7 @@ export async function getInvoiceDataQualityIssues(
     createdAt: r.createdAt.toISOString(),
     resolvedAt: r.resolvedAt?.toISOString() ?? null,
     invoiceId: r.invoice.id,
-    invoiceNo: r.invoice.invoiceNo,
+    invoiceNo: r.invoice.invoiceNo ?? r.invoice.applicationNo,
     customerName: r.invoice.customerName,
     contractNo: r.invoice.contract?.contractNo ?? null,
     ownerName: r.invoice.contract?.owner?.name ?? null,

@@ -32,7 +32,8 @@ export async function GET(req: Request) {
       });
       const ts = exportFileTimestamp();
       const buf = await exportToXlsx(
-        list as unknown as Record<string, unknown>[],
+        // 正式号可空: 未开票发票导出申请单号
+        list.map((r) => ({ ...r, invoiceNo: r.invoiceNo ?? r.applicationNo })) as unknown as Record<string, unknown>[],
         [
           { header: "发票号", key: "invoiceNo", width: 22 },
           { header: "客户", key: "customerName", width: 24 },

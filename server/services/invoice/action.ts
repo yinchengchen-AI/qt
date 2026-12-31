@@ -62,6 +62,20 @@ async function assertNotRedFlushTicket(
   }
 }
 
+// 专票资料门 (Task 1): 增值税专用发票必须有合规税号且不得为个人抬头。
+// 放在状态迁移 precondition 内校验事务内最新行 (并发安全), 草稿允许暂缺资料。
+// 税号规则: 15/17/18/20 位字母数字 (大小写均可), trim 后判定。
+function assertVatSpecialInfo(current: { invoiceType: string; titleType: string; taxNo: string | null }): void {
+  if (current.invoiceType !== "VAT_SPECIAL") return;
+  if (current.titleType === "PERSONAL") {
+    throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "个人抬头不可开增值税专用发票", 422);
+  }
+  const taxNo = (current.taxNo ?? "").trim();
+  if (![15, 17, 18, 20].includes(taxNo.length) || !/^[A-Za-z0-9]+$/.test(taxNo)) {
+    throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "增值税专用发票须填写 15/17/18/20 位字母数字税号", 422);
+  }
+}
+
 // 发票作废/红冲时批量取消该发票的 PLANNED 回款:
 // 逐笔写 OperationLog (此前 updateMany 无审计), 并过滤 deletedAt。
 async function cancelPlannedPayments(
@@ -92,7 +106,8 @@ async function cancelPlannedPayments(
 
 export async function invoiceAction(user: SessionUser, id: string, input: InvoiceActionInput): Promise<Record<string, unknown>> {
   requirePermission(user.roleCode, RESOURCE.INVOICE, ACTION.UPDATE);
-  return runWithKickScope(() => prisma.$transaction(async (tx) => {
+  try {
+    return await runWithKickScope(() => prisma.$transaction(async (tx) => {
     const commonLoad = (t: typeof tx) => t.invoice.findFirst({
       where: { id, deletedAt: null },
       include: { contract: { select: { ownerUserId: true } } },
@@ -114,7 +129,10 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         loadInTx: commonLoad,
         from: ["DRAFT"],
         to: "PENDING_FINANCE",
-        precondition: (current, t) => assertWithinContractLimit(t, current),
+        precondition: (current, t) => {
+          assertVatSpecialInfo(current);
+          return assertWithinContractLimit(t, current);
+        },
         audit: () => ({ actorId: user.id, action: "INVOICE_SUBMIT", before: { status: "DRAFT" }, after: { status: "PENDING_FINANCE" } }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 DRAFT 可提交(目标: ${to})` },
       });
@@ -150,7 +168,10 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         loadInTx: commonLoad,
         from: ["REJECTED"],
         to: "PENDING_FINANCE",
-        precondition: (current, t) => assertWithinContractLimit(t, current, { includeSelf: true }),
+        precondition: (current, t) => {
+          assertVatSpecialInfo(current);
+          return assertWithinContractLimit(t, current, { includeSelf: true });
+        },
         audit: () => ({ actorId: user.id, action: "INVOICE_RESUBMIT", before: { status: "REJECTED" }, after: { status: "PENDING_FINANCE" } }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 REJECTED 可重新提交(目标: ${to})` },
       });
@@ -166,8 +187,10 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
       if (input.invoiceNo !== undefined && !providedNo) {
         throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "发票号不能为空", 422);
       }
-      const invoiceNo = providedNo || inv.invoiceNo.trim();
+      // 正式号 fallback: 入参优先, 其次票面已存 invoiceNo (创建期可缺省为 null, 两者皆空则 422)
+      const invoiceNo = providedNo || (inv.invoiceNo ?? "").trim();
       if (!invoiceNo) throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "发票号不能为空", 422);
+      if (invoiceNo.length > 50) throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "发票号不超过 50 字", 422);
       if ((inv.invoiceType === "VAT_ELECTRONIC" || inv.invoiceType === "ELEC_NORMAL") && !/^\d{20}$/.test(invoiceNo)) {
         throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "电子发票号必须 20 位数字", 422);
       }
@@ -181,7 +204,7 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         financeUserId: user.id,
         reviewComment: input.reason ?? null,
       };
-      if (input.invoiceNo !== undefined && invoiceNo !== inv.invoiceNo) {
+      if (invoiceNo !== inv.invoiceNo) {
         // 改票号前做唯一性预校验 (排除自身); DB @unique 覆盖软删行, 同口径查全量
         const dup = await tx.invoice.findFirst({ where: { invoiceNo, NOT: { id: inv.id } } });
         if (dup) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `发票号 ${invoiceNo} 已被使用`, 422);
@@ -193,7 +216,10 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         loadInTx: commonLoad,
         from: ["PENDING_FINANCE"],
         to: "ISSUED",
-        precondition: (current, t) => assertWithinContractLimit(t, current),
+        precondition: (current, t) => {
+          assertVatSpecialInfo(current);
+          return assertWithinContractLimit(t, current);
+        },
         extraData: () => data,
         audit: () => ({ actorId: user.id, action: "INVOICE_ISSUE", before, after: { status: "ISSUED", invoiceNo } }),
         // 站内信通知申请人: 发票已开具
@@ -241,7 +267,8 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
         // 站内信通知申请人: 发票被驳回 (含原因)
         event: async (current) => ({
           type: "INVOICE_REJECTED",
-          payload: { invoiceId: current.id, invoiceNo: current.invoiceNo, reason },
+          // 正式号可空: 展示退化为申请单号, 文案永不出现 "null"
+          payload: { invoiceId: current.id, invoiceNo: current.invoiceNo || current.applicationNo, reason },
           receivers: [current.applicantUserId],
         }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 PENDING_FINANCE 可驳回(目标: ${to})` },
@@ -287,10 +314,18 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
       // P1-3: 红冲需填 reason
       const reason = (input.reason ?? "").trim();
       if (!reason) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "红冲发票需填写原因", 400);
+      // 红冲票正式号: redInvoiceNo 优先, 其次 invoiceNo, 都缺省时生成 RED-<原申请单号>-<时间戳>
+      const redNo = input.redInvoiceNo?.trim() || input.invoiceNo?.trim() || `RED-${inv.applicationNo}-${Date.now()}`;
+      if (redNo.length > 50) throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "红冲发票号不超过 50 字", 422);
+      // 正式号部分唯一索引覆盖软删行, 预校验同口径查全量
+      const dupRed = await tx.invoice.findFirst({ where: { invoiceNo: redNo }, select: { id: true } });
+      if (dupRed) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `发票号 ${redNo} 已被使用`, 422);
       // 先建负数记录 (与原代码一致: redFlush 必须在 update 前创建, 以便 linkedInvoiceId 互指)
       const negative = await tx.invoice.create({
         data: {
-          invoiceNo: `RED-${inv.invoiceNo}-${Date.now()}`,
+          invoiceNo: redNo,
+          // 红冲票也有自己的申请单号 (全表非空唯一), 复用东八区业务序号
+          applicationNo: await nextBusinessNo("INVOICE", undefined, tx),
           contractId: inv.contractId,
           customerId: inv.customerId,
           customerName: inv.customerName,
@@ -337,6 +372,13 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
     }
 
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "未知动作", 400);
-  }));
+    }));
+  } catch (e) {
+    // 并发下撞正式号部分唯一索引/申请单号唯一约束 → 友好 422, 不外泄 500
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "发票号或申请单号已被使用", 422);
+    }
+    throw e;
+  }
 }
 
