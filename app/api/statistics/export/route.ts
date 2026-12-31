@@ -7,7 +7,6 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import {
   getTopCustomers,
-  getOverview,
   getRegionStatistics,
   getInvoiceAging,
   getPerformanceRanking,
@@ -17,6 +16,9 @@ import type { PerformanceRankingRow, PerformanceDetailGroup } from "@/server/ser
 import ExcelJS from "exceljs";
 import { exportToXlsx, exportMaxRows, attachmentHeader } from "@/server/services/export/excel";
 import { parseDateRangeQuery, exportFileTimestamp, resolveStatsRange } from "@/lib/shared/date-range";
+import { collectStatisticsOverviewBase } from "@/server/services/statistics/overview-service";
+import { aggregateOverview, computeCustomerGroups } from "@/server/services/statistics/overview-analysis";
+import { buildOverviewXlsxBuffer } from "@/server/services/export/overview-xlsx";
 
 // 小计/总计行底色: 浅灰 (#E5E7EB) = 小计, 深灰 (#D1D5DB) = 总计, 均加粗
 const FILL_SUBTOTAL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
@@ -188,24 +190,17 @@ export async function GET(req: Request) {
       requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.EXPORT);
       const url = new URL(req.url);
       const parsed = query.parse(Object.fromEntries(url.searchParams));
-      const range = parseDateRangeQuery(parsed);
       const ts = exportFileTimestamp();
 
       if (parsed.type === "overview") {
-        const o = await getOverview(user, range);
-        const rows = [
-          { name: "合同额", value: o.contractAmount, count: o.contractCount },
-          { name: "已开票额", value: o.invoiceAmount, count: o.invoiceCount },
-          { name: "已回款额", value: o.paymentAmount, count: o.paymentCount },
-          { name: "未回款额", value: o.unpaidAmount, count: "" },
-          { name: "开票率(%)", value: o.invoiceRate, count: "" },
-          { name: "回款率(%)", value: o.paymentRate, count: "" }
-        ];
-        const buf = await exportToXlsx(rows, [
-          { header: "指标", key: "name", width: 20 },
-          { header: "金额", key: "value", width: 20, formatter: num },
-          { header: "数量", key: "count", width: 12 }
-        ]);
+        const base = await collectStatisticsOverviewBase(user, {
+          preset: parsed.preset,
+          from: parsed.from,
+          to: parsed.to
+        });
+        const data = aggregateOverview(base);
+        const customers = computeCustomerGroups(base.rows, base.customerInfo);
+        const buf = await buildOverviewXlsxBuffer({ data, customers, maxRows: MAX_ROWS });
         return new Response(new Uint8Array(buf), {
           headers: {
             "Content-Type":
@@ -215,6 +210,7 @@ export async function GET(req: Request) {
           }
         });
       }
+      const range = parseDateRangeQuery(parsed);
       if (parsed.type === "top-customers") {
         const data = await getTopCustomers(
           user,
@@ -332,6 +328,7 @@ export async function GET(req: Request) {
           }
         });
       }
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "不支持的导出类型", 400);
     } catch (e) {
       return err(e);
     }

@@ -39,7 +39,7 @@ export async function createDashboardWorld(anchorNow: Date, prefix = "TDW") {
     return makeTestUser(u, roleCode);
   }
 
-  async function addCustomer(ownerUserId: string, label: string, opts?: { createdAt?: Date; town?: string; district?: string }) {
+  async function addCustomer(ownerUserId: string, label: string, opts?: { createdAt?: Date; town?: string | null; district?: string | null }) {
     const n = nextSeq();
     const c = await prisma.customer.create({
       data: {

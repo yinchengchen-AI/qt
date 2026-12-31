@@ -26,10 +26,14 @@ import {
 } from "./queries";
 import { filterContractActionRows, type ContractActionCategory } from "./actions";
 import { loadActiveContractContext, sumContextDecimal, type ActiveContractContextRow } from "./active-contracts";
+import { customerRegionFilter, normalizeRegionPart } from "@/server/services/statistics/flow-queries";
 
 export type DashboardDrilldownInput = DashboardRangeInput & {
   type: DashboardDrilldownType;
   bucket?: DashboardReceivableDrilldownBucket;
+  customerId?: string;
+  district?: string;
+  town?: string;
   page?: number;
   pageSize?: number;
 };
@@ -152,9 +156,16 @@ export async function getDashboardDrilldown(
   if (input.bucket !== undefined && !DASHBOARD_RECEIVABLE_DRILLDOWN_BUCKETS.includes(input.bucket)) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "无效的应收桶筛选", 400);
   }
+  const flowFilterAllowed = input.type === "contract-sign" || input.type === "invoice-issued" || input.type === "payment-received";
+  if (!flowFilterAllowed && (input.customerId !== undefined || input.district !== undefined || input.town !== undefined)) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "客户/区域筛选仅用于区间合同、开票、回款钻取", 400);
+  }
+  if (input.customerId !== undefined && (input.district !== undefined || input.town !== undefined)) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "customerId 与区域筛选不能同时使用", 400);
+  }
 
   requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
-  const meta = META[input.type];
+  const meta = { ...META[input.type] };
   requirePermission(user.roleCode, meta.resource, ACTION.READ);
 
   const page = Math.max(1, Math.trunc(input.page ?? 1));
@@ -177,8 +188,31 @@ export async function getDashboardDrilldown(
     pageSize
   };
 
+  let filterCustomerIds: string[] | null = null;
+  if (input.customerId) {
+    const c = await prisma.customer.findUnique({ where: { id: input.customerId }, select: { name: true } });
+    const name = c?.name ?? input.customerId;
+    meta.title = `${meta.title}（${name}）`;
+    meta.basisText = `${meta.basisText} 限定客户：${name}。`;
+  } else if (input.district !== undefined || input.town !== undefined) {
+    const regionRows = await prisma.customer.findMany({
+      where: customerRegionFilter(input.district ?? "", input.town ?? ""),
+      select: { id: true }
+    });
+    filterCustomerIds = regionRows.map((r) => r.id);
+    const dLabel = normalizeRegionPart(input.district) ?? "未填区县";
+    const tLabel = normalizeRegionPart(input.town) ?? "未填镇街";
+    meta.title = `${meta.title}（${dLabel} ${tLabel}）`;
+    meta.basisText = `${meta.basisText} 限定客户区域：${dLabel} / ${tLabel}。`;
+  }
+  const withCustomerFilter = <W extends object>(where: W): W => {
+    if (input.customerId) return { ...where, customerId: input.customerId } as W;
+    if (filterCustomerIds) return { ...where, customerId: { in: filterCustomerIds } } as W;
+    return where;
+  };
+
   if (input.type === "contract-sign") {
-    const where = contractSignWhere(user, range);
+    const where = withCustomerFilter(contractSignWhere(user, range));
     const [agg, rows] = await Promise.all([
       prisma.contract.aggregate({ where, _sum: { totalAmount: true }, _count: { _all: true } }),
       prisma.contract.findMany({
@@ -212,7 +246,8 @@ export async function getDashboardDrilldown(
   }
 
   if (input.type === "invoice-issued" || input.type === "invoice-pending-review") {
-    const where = input.type === "invoice-issued" ? invoiceIssuedWhere(user, range) : pendingReviewInvoiceWhere(user);
+    const baseWhere = input.type === "invoice-issued" ? invoiceIssuedWhere(user, range) : pendingReviewInvoiceWhere(user);
+    const where = input.type === "invoice-issued" ? withCustomerFilter(baseWhere) : baseWhere;
     const [agg, rows] = await Promise.all([
       prisma.invoice.aggregate({ where, _sum: { amount: true }, _count: { _all: true } }),
       prisma.invoice.findMany({
@@ -256,7 +291,7 @@ export async function getDashboardDrilldown(
   }
 
   if (input.type === "payment-received") {
-    const where = paymentReceivedWhere(user, range);
+    const where = withCustomerFilter(paymentReceivedWhere(user, range));
     const [agg, rows] = await Promise.all([
       prisma.payment.aggregate({ where, _sum: { amount: true }, _count: { _all: true } }),
       prisma.payment.findMany({
@@ -299,12 +334,14 @@ export async function getDashboardDrilldown(
 
   if (input.type === "receivable") {
     const rb = input.bucket ?? "all";
-    const { entries } = await getReceivablePositionDetail(user, now);
+    const receivableAsOf = range.to;
+    const { entries } = await getReceivablePositionDetail(user, receivableAsOf);
     const filtered = entries
       .filter((e) => matchReceivableBucket(e, rb))
       .sort((a, b) => b.remaining - a.remaining || a.invoiceId.localeCompare(b.invoiceId));
     return {
       ...base,
+      asOf: receivableAsOf.toISOString(),
       bucket: rb,
       title: `应收明细（${RECEIVABLE_BUCKET_LABEL[rb]}）`,
       basisText: meta.basisText,
