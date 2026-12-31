@@ -2,6 +2,45 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.31.0(2026-12-31)通知中心重构：统一实时与已读状态流、自适应消息流与公告阅读闭环
+
+重构 `/messages` 通知中心页、顶部铃铛通知抽屉与公告 Tab/详情页。保留 v0.25.15 明确收敛的四页签产品契约（**全部 / 未读 / 已读 / 公告**，不加回订阅设置、高级筛选、批量勾选、清空已读或归档/回收站用户入口），重做展示组件、客户端数据流、SSE 协调与公告阅读体验。**DB schema / migrations、auth、storage 均无变化**（不改 `prisma/schema.prisma`、不新增或改写任何迁移、不改权限矩阵）。
+
+### 行为与接口说明（上线与外部脚本需知）
+
+- **页签与 URL**：默认「全部」为干净的 `/messages`（不自动补 `?tab=all`，保持底部导航精确 URL 契约）；支持 `?tab=unread`、`?tab=read`、`?tab=announcements` 深链，切换用 `router.push` 可前进/后退；`archive`/`recycle`/未知参数回退「全部」。`/announcements` 继续 307 重定向到 `/messages?tab=announcements`；公告详情返回链接直连 `/messages?tab=announcements`。
+- **文案与无障碍命名**：`messages.title` 由「消息中心」统一为「通知中心」（侧边栏与面包屑原本即为「通知中心」）；顶栏铃铛按钮 `aria-label` 保持「消息」不变。`MobileBottomNav` 新增 `aria-label="底部导航"`。带文字+图标按钮与两个汉字按钮补显式 `aria-label`，避免 antd 图标 `aria-label="plus"` 或自动插空格（`发 布`/`取 消`）混入可访问名。通知抽屉由 antd 6 弃用的 `width/height` 改用 `size`。
+- **`GET /api/messages` cursor 协议修复（增量放宽，默认页码行为不变）**：
+  - 不带 `cursor` 参数时仍走 `page`/`pageSize` offset 分页并返回 `total`，`cursorMode: false` 传给 service。
+  - URL 显式包含 `cursor` 参数（`cursorMode: true`）即走游标查询；允许 `?cursor=`（空串，`z.string().max(200)` 替代原 `.min(1)`）表示游标首页——修复旧实现 `useCursor = !!params.cursor` 导致首页即使传空 cursor 也走页码分支、永远返回 `nextCursor: null` 的问题。后续页传非空 `nextCursor`，末页 `nextCursor: null`。
+- **既有接口形状保持**：`PATCH /api/messages/[id]`、`POST /api/messages/mark-all-read`、`GET /api/announcements*` 请求/响应结构不变（客户端全部已读改发带 `Content-Type: application/json` 的 `{}` body，服务端兼容）。
+- **公告可见性口径澄清**：公告未读按 `AnnouncementRead` 回执计算，显示在公告标题旁；顶栏铃铛与消息未读页签只统计本人未软删 `Message.readAt = null`，两者分开。发布到公告 Tab 不会向每个角色用户自动写入 `Message` 行；邮件/企业微信外部推送通道维持已下线状态（`USER_MANUAL` 原先的多通道/富文本/左侧公告入口等过时描述已同步纠正）。
+
+### 变更与缺陷修复
+
+- **refactor(messages) 展示与模块拆分**：`page.tsx` 改为 Server Component + `<Suspense>` 薄壳，逻辑下沉 `_components/messages-center.tsx`；`NotificationDrawer` 从 850 行 `DashboardShell` 抽出为 `components/layout/notification-drawer.tsx`。页面与抽屉共用 `components/message/message-item.tsx`（真实 Next `<Link>` 支持键盘/新标签/预取 + 独立 `标记已读` 图标按钮，桌面与移动端自适应不横滑表格），消除旧 `ProTable` 同时传 `dataSource` 与 `request` 导致的数据/分页/SSE 三套状态打架。补齐骨架屏、首次加载错误重试、刷新失败保留旧列表 Alert、空未读态「查看全部消息」引导与标准分页器。
+- **refactor(messages) 实时与已读状态收口**：
+  - 新增 `lib/client/message-api.ts`（统一 HTTP/JSON/业务码校验，抛带 `status/errorCode/details` 的 `ApiRequestError`）与 `lib/message/center.ts`（页签解析/URL/相对时间/行归一化/多页去重合并）。
+  - `useMessagePage` 使用精确 SWR key 缓存（切换筛选不串显上一页签旧行）；`useDrawerMessages` 使用 `useSWRInfinite` 游标加载（`persistSize` 保留展开页数，`revalidateAll: false` 避免每次 kick 全量重拉已加载页），关闭时 key 为 `null` 不发请求。
+  - `useMessageActions` 乐观更新红点与所有挂载列表缓存（事件总线 `lib/message/cache.ts` 本地归并），跨组件共享进行中 Promise（同一消息并发标读只发一次 PATCH、只扣一次未读）。点击业务链接乐观标已读且不 `await` 阻塞跳转；`silent` 仅抑制成功 toast，失败仍提示并触发 `refreshUnread` + 列表重拉对账。「全部已读」跨组件合并请求并同步所有缓存。
+  - `DashboardShell` 单次挂载 `useMessageRealtime`：替代原页面和抽屉各自订阅 SSE 导致双份重拉；`use-message-stream` 入口对 `message:new` 做 TTL/容量有界去重并归一化负载（防 5s 回查窗口重复推同一条导致未读多加）。`message:new` 乐观 `+1` 后合并一批尾部对账（防并发响应乱序覆盖）；`kick` 覆盖事务内 emit 只发 kick 的链路，页面隐藏时跳过重拉列表。
+- **fix(notifications) SSE hub 跨 HMR 状态撕裂（实测复现）**：原 `scheduler.ts` 的 interval 挂在 `globalThis` 跨热更新保留，`hub.ts` 的 `subscribers` Map 与 `pendingKickUsers` 却是模块级变量——修改 hub 触发热更新后新订阅进入新 Map，旧定时器仍向旧 Map 里的僵尸连接推 kick（`curl -N` 实测只收到 `ready` 收不到 `kick`，所有客户端断开后 scheduler 仍恒定 `kicked 1 connections`）。改为 `globalThis.__qt_notification_hub_runtime` 统一持有两张表与最新 `broadcastKickAllNow` 指针，导出的 `broadcastKickAll()` 经指针转发到最新实现；`notifications-hmr.test.ts` 用 `vi.resetModules()` 模拟 HMR 锁定。
+- **fix(announcement) 详情 RSC 客户端崩溃（真实浏览器 E2E 抓出）**：`app/(app)/announcements/[id]/page.tsx` 作为 Server Component 解构 `const { Paragraph, Text } = Typography`（antd 客户端引用代理解构得到 `undefined`），打开公告详情即抛 `Element type is invalid ... Check the render method of AnnouncementDetailPage` 整页崩溃，已读上报组件无法挂载。改为原生语义 HTML + 根级直引 `Tag/Button`，页面标题直接用公告标题并补面包屑 `通知中心 / 公告详情`，已读上报正常执行。
+- **fix(announcement) 回执并发 422 与重复上报**：原 `upsert({ update: {} })` 在 StrictMode 双 effect 并发 `POST .../read` 时实测撞 `(userId, announcementId)` 唯一索引被映射为 422。服务层改为 `createMany({ skipDuplicates: true })`（PG `ON CONFLICT DO NOTHING`）+ `findUniqueOrThrow`，原子保留首次 `readAt`；`AnnouncementReadReporter` 加会话内已上报/进行中集合（失败移出允许重试）。清理表单多余的未挂载 `form.resetFields()` 消除 `useForm is not connected` 警告。
+- **refactor(announcement) 公告 Tab 与表单**：SWR 列表 + 防抖搜索（300ms）+ 标准 `Pagination`（替代手写上一页/下一页）；移除 Modal 内嵌 `FormCard`、两列半宽孤行与不准的顶部提示横幅；按 `editingItem` `key` + `initialValues` 初始化表单，修复只有单边生效日期时回填异常；本地起止倒置拦截不发请求，后端 `effectiveFrom/effectiveTo` 错误统一映射回 `effectiveRange` 并保留弹窗输入。已读名单弹窗加进度条、分页读者列表（每页 10 条）与错误重试；删除支持失败保留确认框并在删掉末页最后一条时回退有效页；保留并测试 OPS 不能改删他人公告的归属契约。
+
+### 验证
+
+- `npm run typecheck`：PASS（0 error，`tsc --noEmit`，`prisma generate` 已跑）；`npm run lint`：PASS（0 error / 0 warning，`eslint .`）。
+- 全量 Vitest 在独立 worktree 连接 `test-db-guard` 指定隔离库 `/qt_biz_ci_test` 运行：**263 个测试文件、2015 个用例全部通过（0 failed）**，`Duration 75.14s`。此后仅改动 `MobileBottomNav` 的 `aria-label` 与 `20-mobile-pwa` 定位器（无单测引用该组件），并已重跑全量 `typecheck`、`lint` 与相关 Playwright 用例确认通过。新增覆盖：页签 URL 映射/旧参数回退、SSE 解析与去重、乐观已读缓存归并与事件总线、跨组件并发标读去重与失败提示、实时协调器合并对账与隐藏页跳过重拉、列表/抽屉 SWR key 与事件解绑、消息/公告 API 封装、页签/抽屉/消息项/公告权限与表单模型组件行为、公告详情 RSC 无 `undefined` 元素树、公告并发已读落库与 HMR hub 重实例化回归。
+- CI 同款生产构建冒烟 `SKIP_ENV_VALIDATION=1 npm run build`（独立 worktree 连测试库）：PASS（8.8s 编译成功，142 个静态页生成完成；路由表含 `ƒ /messages`、`ƒ /announcements/[id]` 及全部 `/api/messages/*`）。
+- Playwright（独立 dev server `:3107` 连独立库 `qt_biz_msg_test`，自定义配置关闭自带 webServer，绝不占用或重启并行任务的 `:3000`）：
+  - 新增 `tests/e2e/29-notification-center.spec.ts`（使用临时 SALES/OPS 用户与自清理 fixture）在最终代码上 `chromium` / `ipad-portrait`（WebKit）/ `iphone-13`（WebKit）各 **4/4** 通过，合计 **12/12 全过**。覆盖四页签/URL 深链/前进后退/旧参数回退/无横向溢出/禁用订阅等契约、单条标读同步页签与顶栏红点并落库、链接点击标读跳转、绕过 `bus.emit` 直接落库经 SSE `kick` 12s 内无刷新自动出现（实测约 4s 内出现）、抽屉 20→27 游标加载更多与全部已读、公告发布/详情已读回执消除红点/单边起期编辑回填/已读名单/搜索删除/OPS 改删归属隔离。
+  - 既有契约回归：`01-admin-full-flow` 的 `01.8` 与 `04-ops-flow` 的 `04.2` 在三个视口各 **6/6 全过**；`20-mobile-pwa` 的 `20.3` iPhone 端 PASS（桌面端按用例手机专属规则跳过）——其中修正了原 `locator('nav').last()` 会被 Next dev 浮层隐藏的 `<nav class="error-overlay-pagination">` 抢占的问题，改用底部导航地标角色定位。
+- 视觉与几何验收（`/tmp/qt-msg-shots/` 共 11 张截图已人工目检）：桌面 `1440×900`、iPad `820×1180`、iPhone `390×844` 下消息全部/抽屉/公告/发布弹窗/已读弹窗/详情共 11 个状态均无横向溢出、无按钮重叠、抽屉头标题与按钮无挤压、`pageErrors` 为 **0**；确认带链接消息同时展示「标记已读」与跳转箭头。dev 左下角的 `1 Issue` 经 `original-stack-frames` 调用栈核实来自既有 `GlobalSearch`（`components/layout/global-search.tsx:428`）的 React 19 `element.ref` 警告，非本次重构引入（原抽屉 `width/height` 警告与表单未挂载警告已消除）。
+- 数据安全：本次 DB 写测试全部在 `qt_biz_msg_test` 与 `qt_biz_ci_test` 上运行（包装器强制覆盖子进程 `DATABASE_URL`，遵守 `test-db-guard` 未改测试防线）；本地开发库 `/qt_biz` 核查本次测试前缀 `E2E-MSG` / `VIS` 在客户、公告、消息表中残留均为 **0**，未软删客户数保持基线 **152**。`prisma/schema.prisma` 与 `prisma/migrations` git diff 为空。
+- 发布边界：沿用上一轮用户明确边界及全局安全约束，本次执行到本地验证、文档、`npm version` 提交与 tag 为止；**未执行 `git push`、未执行生产部署、未运行 `release:publish`**。后续确认上线时执行 `git push` 与 `./scripts/prod/remote-deploy.sh` 即可。
+
 ## v0.30.5(2026-12-31)统计分析总览重构：区间/时点/同群分层、多维对账与五表同源导出
 
 重构「统计分析 → 总览」（`/statistics/overview`，即左侧菜单「统计分析」入口 `/statistics` 与 v0.30.4 工作台右上角「统计报表」按钮的共同落点，页面标题即为「统计分析」）。旧页存在明显口径分裂：无参数时 KPI 调用 `getOverview({})` 统计**全期累计**，下方 `getTimeSeries` 却退化为**近 365 天**趋势，而副行 `newInRange` 退化为全部客户数，显示成「152 家新增」；页面不显示具体日期；副标题指向已并入业绩排行的旧菜单「区域统计」；接口算了 `townDistribution`/`distribution` 却未渲染；非法 `from` 日期走普通 `Error` 返回 500；导出把跨期差额写成「未回款额」并把百分比放进「金额」列。本轮在不改动年度总结、账龄分析、业绩排行、异常数据四个成熟专项子页的前提下，重做总览与其 API、钻取、Excel 导出。**DB schema / migrations、auth、storage 均无变化**（不新增迁移、不改 `prisma/schema.prisma`、不改写任何已提交迁移）。

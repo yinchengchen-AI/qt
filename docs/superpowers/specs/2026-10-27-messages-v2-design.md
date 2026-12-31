@@ -1,7 +1,7 @@
 # 消息中心 v2 设计文档
 
-> 最近同步：2026-10-27（v0.25.15 核心通知简化）
-> 目标版本：v0.25.15
+> 最近同步：2026-12-31（v0.31.0 通知中心展示层与实时状态流重构，保留 v0.25.15 产品收敛契约）
+> 目标版本：v0.31.0
 > 状态：已实施
 
 本文档取代 v0.5.x 以来消息中心的散点设计，统一描述重做后的数据模型、API、UI、实时通道与 i18n。已有的 v0.5.x ~ v0.21.14 演进路径保留在 `CHANGELOG.md` 与 `docs/architecture/DESIGN-v3.md` 中。
@@ -83,10 +83,12 @@ model MessagePreference {
 ### 3.2 Cursor 协议
 
 ```
-GET /api/messages?cursor=eyJ...&limit=20
+GET /api/messages?cursor=&pageSize=20
+GET /api/messages?cursor=<nextCursor>&pageSize=20
 ```
 
-- 第一页：`cursor` 省略
+- **显式游标模式**：URL 包含 `cursor` 参数即进入游标模式（路由传递 `cursorMode: url.searchParams.has("cursor")`）。第一页传 `?cursor=`（空串，`z.string().max(200)` 允许空串），返回 `nextCursor`；后续页传上一次返回的非空 `nextCursor`，直到 `nextCursor === null`。
+- **兼容页码模式**：不带 `cursor` 参数时仍按 `page`/`pageSize` 走 offset 分页并返回 `total`（`cursorMode: false`），不会把第 1 页误当成无 `nextCursor` 的游标尾页。
 - 服务端按 `createdAt desc + id desc` 排序，cursor = base64(`{createdAt, id}`)，前端只关心「下一页有没有」，不解析 cursor 内容。
 
 ### 3.3 实时通道协议
@@ -116,21 +118,30 @@ server/notifications/hub.ts               # SSE hub (支持 message:new)
 
 ## 5. UI 设计
 
-### 5.1 `/messages` 页面
+### 5.1 `/messages` 页面（v0.31.0 重构）
 
 当前用户界面只保留 **全部 / 未读 / 已读 / 公告** 四个页签：
 
-- 消息表格展示类型、标题/内容摘要、时间和操作；未读用行内红点与标题加粗表达。
-- 操作仅保留「查看」（有业务链接时）、单条「标记已读」和页头「全部标记已读」。
-- 公告页签保留阅读与 ADMIN / OPS 管理能力，包括发布、编辑、删除、置顶标识和已读统计。
+- **组件与状态分层**：`page.tsx` 为 Server Component + `<Suspense>` 薄壳；`_components/messages-center.tsx` 负责 URL 页签、分页与面板状态；共享展示组件 `components/message/message-item.tsx` 同时服务页面与抽屉（不再用 `ProTable` 同时传 `dataSource` 与 `request`，也不再有移动端横向滚动表格）。
+- **URL 页签同步**：默认「全部」为 `/messages`（不强行补 `?tab=all`，保持底部导航精确 URL 契约），其余为 `/messages?tab=unread|read|announcements`；`router.push` 支持前进/后退与刷新保持页签；`archive|recycle|未知值` 回退「全部」。
+- **受控页签与 popstate 兜底**：页签以本地受控 state 驱动（点击立即响应），随 `searchParams` 变化同步，并监听原生 `popstate` 直接读 `window.location.search` 对齐（兼容 WebKit `pushState` 历史页后退时地址栏与 router `searchParams` 更新时序差异）。
+- **请求与乐观缓存**：`lib/client/message-api.ts` 统一处理 HTTP/JSON/业务 `code` 错误（`ApiRequestError` 携带 `status/errorCode/details`）与请求参数三态；`lib/client/use-message-list.ts` 用精确 SWR key 读取缓存（切换筛选不串显上一页签旧行），订阅 `lib/message/cache.ts` 事件总线做本地缓存归并。
+- **已读一致性**：`useMessageActions` 乐观更新未读红点与所有挂载列表缓存，跨组件共享进行中请求（同一消息并发点击只发一次 PATCH、只扣一次未读）。打开业务链接立即乐观标已读且不阻塞 Next `<Link>` 跳转（真实 `<a>` 保留新标签/键盘能力），失败自动 `refreshUnread` + 重拉对账；未读视图单条已读移除该行并扣减 `total`，「全部已读」清空未读视图并广播重拉以补齐已读视图。
+- **首次失败与刷新失败区分**：无数据时显示骨架屏或带「重试」的错误态；已有数据刷新失败时保留旧列表并显示警告 Alert，不伪装成空列表。
+- **全局单次 SSE 协调**：`DashboardShell` 调用一次 `useMessageRealtime`（替代页面与抽屉各自订阅造成双倍重拉）。`use-message-stream` 入口用 `MessageStreamDeduper`（60s TTL、容量上限 500）去重 `message:new`，并防御性归一化 `readAt/content/link`。`message:new` 乐观 `+1` 后合并一批做一次尾部未读/列表对账；`kick`（事务内 emit 与 5s 调度器均走此通道）刷新未读并对可见页做带去重窗口的列表重拉，页面隐藏时不重拉列表。抽屉关闭时 SWR key 为 `null` 不发请求，抽屉重开拉取首页。
+- **Hub 跨 HMR 运行时修复**：原实现 `scheduler.ts` 把 interval 放 `globalThis` 跨热更新保留，而 `hub.ts` 的 `subscribers` Map 与 `pendingKickUsers` Set 只是模块级变量——HMR 重求值后新订阅进新 Map，旧定时器仍向旧 Map 的僵尸连接推 kick（客户端只收到 `ready` 再收不到 `kick`）。改为 `globalThis.__qt_notification_hub_runtime` 统一持有两张表与最新 `broadcastKickAllNow` 指针，导出的 `broadcastKickAll()` 经共享指针转发到最新实现，旧定时器也能推给最新活跃连接；`notifications-hmr.test.ts` 用 `vi.resetModules()` 模拟热更新回归锁定。
+- **URL 参数之外**：公告页签保留阅读与按权限点的管理能力；`AnnouncementTab` 使用 SWR + 标准 `Pagination`，表单按 `editingItem` 初始化（移除 Modal 内嵌 `FormCard` 与两列半宽孤行），支持单边生效日期回填与 `effectiveFrom/effectiveTo → effectiveRange` 后端错误字段映射；已读名单显示进度与分页列表并处理加载错误。公告详情返回链接直达 `/messages?tab=announcements`。
+- **公告未读与铃铛未读口径**：公告按 `AnnouncementRead` 在详情页打开时回执，红点显示在公告标题旁；顶栏铃铛与消息未读页签只统计 `Message.readAt = null`。发布公告不会自动向每个接收人插入 `Message` 行，两者分开统计。
+- **公告详情与回执幂等修复**：详情 RSC 原先 `const { Paragraph, Text } = Typography` 解构 antd 客户端引用代理得到 `undefined`，客户端渲染整页崩溃（`Element type is invalid`）导致详情与已读回执不可用；改为原生语义 HTML + 根级直引 `Tag/Button`，标题直接用公告标题并直连返回公告 Tab。回执服务由 `update: {}` 的 `upsert`（实测 StrictMode 双请求并发撞唯一索引返回 422）改为 `createMany({ skipDuplicates: true })` + `findUniqueOrThrow`（原子 `ON CONFLICT DO NOTHING` 保留首次 `readAt`），前端 `AnnouncementReadReporter` 加会话内已上报集合并在失败时释放重试。带图标按钮统一补显式 `aria-label`（避免 antd 图标 `aria-label="plus"` 混入按钮可访问名）与两汉字按钮自动插空格导致的名称不一致；`Drawer` 弃用的 `width/height` 改用 `size`。
 - 不再展示分类/关键词/日期筛选、批量操作、订阅设置、清空已读、归档/回收站和重复置顶公告卡片。
-- 仅保留 `?tab=announcements` 深链；旧 `?tab=archive|recycle` 回退到「全部」。上述低频 API 仍为兼容保留，不因 UI 移除而删除。
+- 上述低频 API 仍为兼容保留，不因 UI 移除而删除。
 
 ### 5.2 Dashboard 抽屉
 
-- 单一消息列表保留未读样式、相对时间、加载更多和「查看全部」。
-- 收到 `message:new` 时直接 prepend；列表项点击后自动 mark-read 并跳转业务链接。
-- 顶部只保留「全部标记已读」，不再展示置顶公告摘要、清空已读、归档和回收站入口。
+- 独立组件 `components/layout/notification-drawer.tsx`：`useSWRInfinite` 按 `nextCursor` 游标加载（每页 20，`mergeMessagePages` 二次按 id 去重防页边界重叠），`persistSize` 保留已展开页数且 `revalidateAll: false` 避免每次 kick 全量重拉所有已加载页。
+- 单一消息列表与 `/messages` 共用 `MessageItem`（compact 变体），展示未读圆点、类型、相对时间、标题与摘要；保留加载骨架、首次错误重试、刷新失败保留旧数据、加载更多。
+- 顶部保留刷新与「全部标记已读」（无未读禁用，手机端为带 `aria-label` 的图标按钮），底部固定栏显示未读数与「查看全部消息 →」链接；不展示置顶公告摘要、清空已读、归档和回收站入口。
+- 点击标题/箭头：乐观标已读后立即关闭抽屉并交给原生 Link 跳转（不先 `await PATCH` 卡住导航）；`Cmd/Ctrl/Shift/Alt` 点击在新标签打开时不关抽屉。未读无链接消息也有显式可聚焦的「标记已读」按钮。路径变化自动关闭抽屉；桌面右侧 440px，移动端底部 `85vh` 全宽。
 
 ### 5.3 偏好设置
 

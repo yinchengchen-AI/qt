@@ -6,12 +6,12 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Last Release](https://img.shields.io/badge/release-v0.30.5-blue)](CHANGELOG.md)
+[![Last Release](https://img.shields.io/badge/release-v0.31.0-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 > **客户 / 合同 / 开票 / 回款** 一体化管理,附件走 MinIO presigned 直传,服务端 Server Actions + RBAC + 行级隔离。
 >
-> **当前版本: v0.30.5**(2026-12-31)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
+> **当前版本: v0.31.0**(2026-12-31)。文档地图见 [docs/README.md](docs/README.md),架构与设计见 [docs/architecture/DESIGN-v3.md](docs/architecture/DESIGN-v3.md),用户手册见 [docs/user/USER_MANUAL.md](docs/user/USER_MANUAL.md)。
 
 <!-- 最近更新于 2026-12-31 — 统计分析总览重构：区间/时点/同群分层、多维 Top+其余对账一致、同源钻取与五表同源 Excel 导出 -->
 
@@ -30,7 +30,7 @@
 | **开票管理** | 发票 CRUD、R-11 回款保护、开票金额上限校验、红冲、与回款的关联关系 |
 | **回款管理** | 回款登记、确认 / 对账、与发票的双向关联、R-08 合同级开票限额 |
 | **统计分析** | 总览 / 年度总结 / 账龄 / 业绩 / Top 排行、PDF 与 xlsx 导出 |
-| **消息与公告** | 通知中心 (全部 / 未读 / 已读 / 公告)、逾期合同跟进回款提醒、操作日志、员工档案 |
+| **通知中心与公告** | 通知中心 (全部 / 未读 / 已读 / 公告)、URL 深链与乐观已读同步、SSE 实时推送、抽屉游标加载更多、公告已读回执与归属管理、操作日志 |
 
 ### 技术亮点
 
@@ -186,9 +186,12 @@ res.setHeader('Content-Disposition', attachmentHeader('统计.xlsx'));
 res.send(buffer);
 ```
 
-### 消息与公告
+### 通知中心与公告
 
-- **通知中心** — `/messages` 单入口 + Tabs(全部 / 未读 / 已读 / 公告)
+- **通知中心** — `/messages` 单入口 + 四个页签（全部 / 未读 / 已读 / 公告）；默认「全部」保持 `/messages`，其余支持 `?tab=unread|read|announcements` 深链与浏览器前进后退，旧 `archive/recycle` 参数回退全部
+- **实时与已读一致性** — 全局单次 SSE 订阅统一协调未读红点与已挂载列表；消息项在页面与抽屉间复用，支持乐观标已读不阻塞跳转、跨组件并发请求去重、加载骨架 / 错误重试保留旧数据
+- **顶部通知抽屉** — 游标分页「加载更多」（关闭时停止拉取）、刷新 / 全部已读、相对时间与内容摘要；桌面右侧抽屉、移动端底部抽屉，无横向滚动
+- **公告阅读与管理** — 公告 Tab 内按实时 `ANNOUNCEMENT` 权限点控制发布，发布人本人 / ADMIN 可改删，发布人本人 / ADMIN / OPS 可查已读名单；搜索防抖 + 标准分页、单边生效期回填与字段级错误提示；公告未读与铃铛业务消息未读分开统计
 - **操作日志** — `{ actorId, action, before, after, at }`,admin 页面可查询
 - **员工档案** — 教育 / 证书 / 工作经历 / 家庭成员 5 步向导编辑
 
@@ -402,6 +405,10 @@ nginx 反代下上游异常时,由 `public/502.html` 静态页与 `app/502/page.
 ## 最近更新
 
 近期版本(另附更早的重要版本 v0.25.0),完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v0.31.0(2026-12-31)通知中心重构：统一实时与已读状态流、自适应消息流与公告阅读闭环
+
+重构 `/messages` 与顶部通知抽屉：页面和抽屉共用自适应消息项（移动端不再横滑表格），支持四页签 URL 深链与前进后退、乐观标已读即时同步红点（不阻塞业务跳转）、跨组件并发已读去重和全局单次 SSE 协调；抽屉改游标加载更多。公告 Tab 去嵌套卡片与标准分页、单边生效期回填与字段级错误提示，并修复公告详情 RSC 崩溃、回执并发 422、SSE hub 跨 HMR 状态撕裂和游标首页无 `nextCursor` 四处真实缺陷。保留 v0.25.15 四页签产品收敛契约；DB schema / migrations、auth、storage 无变化。验证详情见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### v0.30.5(2026-12-31)统计分析总览重构与五表同源导出
 

@@ -631,8 +631,9 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 
 
 ### 9.8 消息/公告
-- `GET /api/messages?unread=true`、`PATCH /api/messages/:id`、`POST /api/messages/mark-all-read`
-- `GET/POST /api/announcements`
+- `GET /api/messages`：`unread=true|false` 三态筛选；页码模式传 `page/pageSize` 返回 `total`，显式带 `cursor` 参数（首页 `?cursor=`）进入游标模式并返回 `nextCursor`（v0.31.0 修复游标首页无 `nextCursor`）；保留 `q/types/categories` 与归档/回收站兼容 API。
+- `PATCH /api/messages/:id`（幂等标已读）、`POST /api/messages/mark-all-read`（body `{}` 全量未读，支持 scope body 兼容）；SSE `GET /api/messages/stream` 推 `ready` / `message:new` / `kick`，hub 订阅表与广播函数由 `globalThis.__qt_notification_hub_runtime` 跨 HMR 共享。
+- `GET/POST /api/announcements`、`PATCH/DELETE /api/announcements/[id]`、`POST /api/announcements/[id]/read`（`createMany skipDuplicates` 原子幂等回执）、`GET /api/announcements/[id]/reads`（发布人本人 / ADMIN / OPS 可见）。
 
 ### 9.9 基础数据
 - `GET/POST /api/users`、`GET/PATCH /api/users/[id]`、`POST /api/users/[id]/reset-password` 等：按 `USER` 对应 action 与 service 规则鉴权；`GET/POST /api/roles`、`GET/PATCH/DELETE /api/roles/[id]` 按 `ROLE` 权限（角色页菜单按 `ROLE.CREATE` 显示）。
@@ -712,7 +713,7 @@ PLANNED ─confirm(finance)─▶ CONFIRMED ─reconcile(finance)─▶ RECONCIL
 - **详情页**：`<ProDescriptions>` + Tabs（合同详情：项目 / 开票 / 回款 / 审计日志）。
 - **审批流**：当前状态驱动动态按钮（`<Space><Button onClick={submit}>提交审批</Button>...</Space>`）；按钮包 `<Authority code="CONTRACT_APPROVE">`。
 - **统计页**：`<ProCard split="vertical">` + `<StatisticCard>` + `@ant-design/charts`。
-- **消息中心**：右上角铃铛 Badge + Drawer 列表；点击 `link` 跳详情页。
+- **通知中心**：左侧单入口 `/messages`（全部 / 未读 / 已读 / 公告四页签，`?tab=unread|read|announcements` 深链）；右上角铃铛 Badge 打开 `NotificationDrawer`（游标加载更多）。页面与抽屉共用 `components/message/message-item.tsx` + `lib/client/use-message-list.ts` / `use-message-actions.ts`（乐观标已读、跨组件请求去重与缓存事件同步），`DashboardShell` 单次 `useMessageRealtime` 协调 SSE。公告页内阅读/管理能力按实时 `ANNOUNCEMENT` 权限点控制。
 
 ---
 
