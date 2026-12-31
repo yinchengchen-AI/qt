@@ -180,10 +180,14 @@ export async function markAnnouncementRead(user: SessionUser, announcementId: st
     where: { AND: [{ id: announcementId }, visibilityWhere(user)] }
   });
   if (!a) throw new ApiError(ERROR_CODES.NOT_FOUND, "公告不存在", 404);
-  return prisma.announcementRead.upsert({
-    where: { userId_announcementId: { userId: user.id, announcementId } },
-    create: { userId: user.id, announcementId, readAt: new Date() },
-    update: {} // 已存在不更新 readAt,保持首次已读时间
+  // update:{} 的 upsert 会退化为非原子 SELECT+INSERT, StrictMode 双请求/多标签并发可撞唯一索引(P2002)。
+  // 用 ON CONFLICT DO NOTHING + 回读保证原子幂等,且始终保留首次 readAt。
+  await prisma.announcementRead.createMany({
+    data: { userId: user.id, announcementId, readAt: new Date() },
+    skipDuplicates: true
+  });
+  return prisma.announcementRead.findUniqueOrThrow({
+    where: { userId_announcementId: { userId: user.id, announcementId } }
   });
 }
 

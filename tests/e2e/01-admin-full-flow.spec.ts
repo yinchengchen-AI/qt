@@ -108,8 +108,8 @@ test.describe.serial("场景 1: admin 完整主链路", () => {
     const cookies = await loginCookiesOnce(page.context().browser()!, "admin");
     await page.context().addCookies(cookies);
     await page.goto("/messages");
-    // 至少有 ProTable 容器
-    await expect(page.locator(".ant-pro-table").first()).toBeVisible({ timeout: 10000 });
+    // 通知中心消息列表容器 (桌面/移动端统一语义列表)
+    await expect(page.getByTestId("message-list")).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole("tab", { name: "全部", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: /^未读/ })).toBeVisible();
     await expect(page.getByRole("tab", { name: "已读", exact: true })).toBeVisible();
@@ -118,7 +118,7 @@ test.describe.serial("场景 1: admin 完整主链路", () => {
     await expect(page.getByRole("tab", { name: "回收站", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "订阅", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "清空已读", exact: true })).toHaveCount(0);
-    await expect(page.locator(".ant-pro-table .ant-checkbox-input")).toHaveCount(0);
+    await expect(page.locator('[data-testid="message-list"] input[type="checkbox"]')).toHaveCount(0);
     // 公告并入通知中心: 深链直达公告 Tab
     await page.goto("/messages?tab=announcements");
     await expect(page.getByRole("tab", { name: "公告", exact: true })).toHaveAttribute("aria-selected", "true");

@@ -121,12 +121,13 @@ test.describe("场景 20: 移动端 + PWA", () => {
     test.skip(!isMobile || (page.viewportSize()?.width ?? 999) >= 600, "仅手机断点");
     await loginAsSales(page);
     await page.goto("/contracts/workbench", { timeout: 60_000, waitUntil: "domcontentloaded" });
-    const nav = page.locator("nav").last();
+    // 用语义地标定位底部导航, 避免 Next dev overlay 内隐藏的 <nav class="error-overlay-pagination"> 干扰 .last()。
+    const nav = page.getByRole("navigation", { name: "底部导航" });
     await expect(nav.getByText("工作台")).toBeVisible({ timeout: 30000 });
     await expect(nav.getByText("合同", { exact: true })).toBeVisible();
     await nav.getByText("消息").click();
     await page.waitForURL(/\/messages$/, { timeout: 15000 });
-    await expect(page.getByText("消息中心").first()).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole("heading", { name: "通知中心", exact: true })).toBeVisible({ timeout: 15000 });
   });
 
   test("20.4 手机端风险分析区块条形图降级 (canvas 渲染)", async ({ page, isMobile }) => {
@@ -147,7 +148,7 @@ test.describe("场景 20: 移动端 + PWA", () => {
     await page.goto("/contracts/workbench", { timeout: 60_000, waitUntil: "domcontentloaded" });
     await expect(page.getByText("我的活跃合同")).toBeVisible({ timeout: 30000 });
     // 桌面/平板由侧边栏承担导航, 底部固定导航不渲染
-    const navLinks = page.locator("nav").last().getByRole("link", { name: "我的" });
+    const navLinks = page.getByRole("navigation", { name: "底部导航" }).getByRole("link", { name: "我的" });
     expect(await navLinks.count()).toBe(0);
   });
 });

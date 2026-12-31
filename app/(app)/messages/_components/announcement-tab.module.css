@@ -1,0 +1,149 @@
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.toolbarLeft {
+  flex: 0 1 300px;
+  min-width: 220px;
+}
+
+.cardList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card {
+  padding: 16px 18px;
+  background: var(--ant-color-bg-container, #fff);
+  border: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  border-radius: 8px;
+  transition: border-color 0.16s ease;
+}
+
+.card:hover {
+  border-color: var(--ant-color-border, #d9d9d9);
+}
+
+.pinnedCard {
+  border-left: 3px solid var(--ant-color-warning, #faad14);
+}
+
+.cardMetaRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 6px;
+}
+
+.tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tags :global(.ant-tag) {
+  margin-inline-end: 0;
+}
+
+.publishTime {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary, rgba(0, 0, 0, 0.45));
+  white-space: nowrap;
+}
+
+.titleLine {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ant-color-text, rgba(0, 0, 0, 0.88));
+}
+
+.titleUnread {
+  font-weight: 650;
+}
+
+.titleLink {
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.titleLink:hover {
+  color: var(--ant-color-primary, #1677ff);
+}
+
+.unreadDot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ant-color-primary, #1677ff);
+  transform: translateY(-1px);
+}
+
+.preview {
+  margin-top: 4px !important;
+  margin-bottom: 0 !important;
+  font-size: 13px !important;
+}
+
+.effectiveLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+}
+
+.cardActions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  margin-inline-start: -8px;
+}
+
+.paginationBar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+  overflow-x: auto;
+}
+
+.readsSummary {
+  margin-bottom: 12px;
+}
+
+.readTime {
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: keep-all;
+}
+
+@media (max-width: 767px) {
+  .toolbarLeft {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .card {
+    padding: 14px 12px;
+  }
+
+  .paginationBar {
+    justify-content: center;
+  }
+}

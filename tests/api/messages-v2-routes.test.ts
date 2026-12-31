@@ -241,6 +241,17 @@ describe("GET /api/messages zod unlock (v0.22.1 fix)", () => {
     expect(res.status).toBe(200);
     expect(listCalls[0]!.includeDeleted).toBe(false);
   });
+
+  it("cursor 模式显式标识:省略 cursor 走页码,空 cursor 表示游标首页", async () => {
+    await messagesGET(makeMessagesReq("?page=2&pageSize=20"));
+    expect(listCalls[0]).toMatchObject({ cursorMode: false, cursor: null, page: 2 });
+
+    await messagesGET(makeMessagesReq("?cursor=&pageSize=20"));
+    expect(listCalls[1]).toMatchObject({ cursorMode: true, cursor: null, pageSize: 20 });
+
+    await messagesGET(makeMessagesReq("?cursor=eyJpZCI6Im0xIn0&pageSize=20"));
+    expect(listCalls[2]).toMatchObject({ cursorMode: true, cursor: "eyJpZCI6Im0xIn0" });
+  });
 });
 
 const _sanityApiError = ApiError;

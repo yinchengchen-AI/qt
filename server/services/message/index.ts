@@ -27,6 +27,8 @@ export type ListMessagesParams = {
   page?: number;
   pageSize?: number;
   cursor?: string | null;
+  /** 显式 cursor 模式: 首页 cursor 为空也走游标查询并返回 nextCursor。默认按 !!cursor 兼容老调用。 */
+  cursorMode?: boolean;
   unread?: boolean;
   types?: string[];
   categories?: MessageCategory[];
@@ -145,14 +147,14 @@ export async function listMessages(user: SessionUser, params: ListMessagesParams
   requirePermission(user.roleCode, RESOURCE.MESSAGE, ACTION.READ);
 
   // 兼容老客户端的 page/pageSize
-  const useCursor = !!params.cursor;
+  const useCursor = params.cursorMode ?? Boolean(params.cursor);
   const page = params.page ?? 1;
   const pageSize = Math.min(params.pageSize ?? DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
 
   const where = buildMessageWhere(user.id, { ...params, includeDeleted: params.includeDeleted });
 
   if (useCursor) {
-    const decoded = decodeCursor(params.cursor);
+    const decoded = params.cursor ? decodeCursor(params.cursor) : null;
     if (decoded) {
       // cursor 游标：(createdAt < decoded.createdAt) OR (createdAt = decoded.createdAt AND id < decoded.id)
       where.OR = [

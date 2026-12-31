@@ -73,6 +73,20 @@ describe("公告已读上报", () => {
     expect(second.readAt.getTime()).toBe(first.readAt.getTime());
   }));
 
+  it("并发重复上报同一公告不撞唯一约束且保留同一 readAt", guard(async () => {
+    const a = await createAnnouncement(adminUser!, { title: "concurrent read", content: "x" });
+    createdAnnouncementIds.push(a.id);
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => markAnnouncementRead(salesUser!, a.id))
+    );
+    expect(new Set(results.map((r) => r.id)).size).toBe(1);
+    expect(new Set(results.map((r) => r.readAt.getTime())).size).toBe(1);
+    const rows = await prisma.announcementRead.count({
+      where: { userId: salesUser!.id, announcementId: a.id }
+    });
+    expect(rows).toBe(1);
+  }));
+
   it("targetRoles 不含 SALES 时 SALES 上报返回 404", guard(async () => {
     const a = await createAnnouncement(adminUser!, {
       title: "admin only read",

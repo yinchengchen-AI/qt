@@ -2,9 +2,9 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { useMessageStream } from "@/lib/client/use-message-stream";
-import type { MessageRowPayload } from "@/lib/message/types";
-import { useUnreadCount, refreshUnread } from "@/lib/message/unread";
+import { useUnreadCount } from "@/lib/message/unread";
+import { useMessageRealtime } from "@/lib/client/use-message-realtime";
+import { NotificationDrawer } from "@/components/layout/notification-drawer";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
@@ -16,16 +16,11 @@ import {
   Avatar,
   Dropdown,
   Badge,
-  Button,
   Drawer,
-  Empty,
-  Space,
   Typography,
   theme,
-  App as AntdApp,
   type MenuProps
 } from "antd";
-import { buildMessageLinkHref } from "@/lib/message/link";
 import {
   LogoutOutlined,
   BellOutlined,
@@ -40,12 +35,9 @@ import { ACTION, RESOURCE, type Action, type Resource } from "@/lib/shared/permi
 import { MENU, filterMenu, findSelectedKey, type MenuItem } from "./menu-config";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { ROLE_LABEL } from "@/lib/shared/status";
-import { useT } from "@/lib/shared/i18n";
 import { ReleasePopup, type ReleasePopupData } from "@/components/layout/release-popup";
 import { GlobalSearch } from "@/components/layout/global-search";
 import { RouteHistoryTracker } from "@/components/layout/route-history-tracker";
-import { StatusTag } from "@/components/ui/status-tag";
-import { formatDate, formatDateTime } from "@/lib/shared/format";
 
 const { Sider, Header, Content } = Layout;
 const { Text } = Typography;
@@ -86,9 +78,7 @@ function toAntdMenu(items: MenuItem[]): MenuProps["items"] {
 }
 
 export function DashboardShell({ user, children }: Props) {
-  const t = useT();
   const router = useRouter();
-  const { modal } = AntdApp.useApp();
   const pathname = usePathname();
   const { token } = theme.useToken();
   const { isMobile, isPhone, md } = useResponsive();
@@ -98,11 +88,6 @@ export function DashboardShell({ user, children }: Props) {
   const unread = useUnreadCount();
   const [navOpen, setNavOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [messages, setMessages] = useState<MessageRowPayload[]>([]);
-  // 抽屉消息分页:loadMessages(false) 翻页追加,loadMessages(true) 重置到第 1 页
-  const [msgPage, setMsgPage] = useState(1);
-  const [msgHasMore, setMsgHasMore] = useState(false);
-  const [msgLoading, setMsgLoading] = useState(false);
   // 应用更新弹窗:登录后若有未读的 AppRelease 弹出
   // (release=null + open=false 表示没有未读 / 已关闭)
   const [pendingRelease, setPendingRelease] = useState<ReleasePopupData | null>(null);
@@ -147,40 +132,8 @@ export function DashboardShell({ user, children }: Props) {
     setOpenKeys(newlyOpened.length > 0 ? newlyOpened : keys);
   };
 
-  const loadMessages = async (reset = true) => {
-    const nextPage = reset ? 1 : msgPage + 1;
-    setMsgLoading(true);
-    try {
-      const r = await fetch(`/api/messages?page=${nextPage}&pageSize=10`, { credentials: "include" });
-      const j = await r.json();
-      if (j.code === 0) {
-        const list = (j.data.list ?? []) as MessageRowPayload[];
-        setMessages((prev) => (reset ? list : [...prev, ...list]));
-        setMsgPage(nextPage);
-        setMsgHasMore(list.length === 10 && nextPage * 10 < (j.data.total ?? 0));
-      }
-    } catch {
-      /* ignore */
-    } finally {
-      setMsgLoading(false);
-    }
-  };
-
-  useMessageStream({
-    onKick: () => {
-      refreshUnread();
-      if (drawerOpen) loadMessages();
-    },
-    // v0.22.0: 后端直推 message:new 事件, 抽屉打开时直接 prepend;不打开时仅刷新 unread 计数。
-    onNewMessage: (row) => {
-      refreshUnread();
-      if (!drawerOpen) return;
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === row.id)) return prev;
-        return [row, ...prev];
-      });
-    }
-  });
+  // 全局唯一 SSE 协调器: 未读红点 + 已挂载消息列表缓存同步 (页面与抽屉共用)。
+  useMessageRealtime();
 
   // 拉取"未读首发"AppRelease,登录后弹窗。
   // 设计取舍:
@@ -488,10 +441,7 @@ export function DashboardShell({ user, children }: Props) {
             <Badge count={unread} overflowCount={99} size="small" offset={[-2, 2]}>
               <button
                 type="button"
-                onClick={() => {
-                  setDrawerOpen(true);
-                  loadMessages();
-                }}
+                onClick={() => setDrawerOpen(true)}
                 aria-label="消息"
                 style={{
                   background: "transparent",
@@ -574,187 +524,7 @@ export function DashboardShell({ user, children }: Props) {
         {isPhone ? <MobileBottomNav unreadMessages={unread} /> : null}
       </Layout>
 
-      <Drawer
-        title={t("messages.title")}
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        // 移动端:从底部弹出,占满宽度,符合拇指可达
-        placement={isMobile ? "bottom" : "right"}
-        styles={{
-          wrapper: isMobile
-            ? { height: "85%", width: "100%" }
-            : { width: 420 },
-          body: { padding: isMobile ? "0 12px 12px" : undefined }
-        }}
-        extra={
-          <Space size={12}>
-            <a
-              onClick={async (e) => {
-                e.preventDefault();
-                try {
-                  const r = await fetch("/api/messages/mark-all-read", { method: "POST", credentials: "include" });
-                  const j = await r.json();
-                  if (j.code === 0) {
-                    refreshUnread();
-                    loadMessages();
-                    modal.success({ content: t("messages.toast.markedRead", { n: j.data.updated }) });
-                  } else {
-                    modal.error({ content: j.message });
-                  }
-                } catch {
-                  modal.error({ content: t("messages.toast.actionFailed") });
-                }
-              }}
-              style={{ color: token.colorPrimary, fontSize: 13, cursor: "pointer" }}
-            >
-              {t("messages.markAllRead")}
-            </a>
-          </Space>
-        }
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {messages.length === 0 ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={
-                <div>
-                  <div style={{ color: token.colorTextSecondary, fontSize: 13 }}>{t("messages.empty")}</div>
-                  <div style={{ color: token.colorTextTertiary, fontSize: 12, marginTop: 4 }}>
-                    {t("messages.drawer.hint")}
-                  </div>
-                </div>
-              }
-              style={{ padding: "32px 0" }}
-            />
-          ) : null}
-          {messages.map((m) => {
-            const isUnread = !m.readAt;
-            return (
-              <div
-                key={m.id}
-                role={m.link ? "button" : undefined}
-                tabIndex={m.link ? 0 : undefined}
-                style={{
-                  background: isUnread ? token.colorPrimaryBg : undefined,
-                  border: isUnread ? `1px solid ${token.colorPrimaryBorderHover}` : "1px solid var(--qt-border-soft)",
-                  borderRadius: 8,
-                  padding: "10px 12px",
-                  cursor: m.link ? "pointer" : undefined,
-                  transition: "background-color 160ms",
-                  position: "relative"
-                }}
-                onClick={async () => {
-                  if (!m.readAt) {
-                    try {
-                      const res = await fetch(`/api/messages/${m.id}`, { method: "PATCH", credentials: "include" });
-                      const j = await res.json();
-                      if (j.code === 0) {
-                        const readAt = j.data.readAt ?? new Date().toISOString();
-                        refreshUnread();
-                        setMessages((prev) =>
-                          prev.map((x) => (x.id === m.id ? { ...x, readAt } : x))
-                        );
-                      } else {
-                        throw new Error(j.message);
-                      }
-                    } catch {
-                      refreshUnread();
-                    }
-                  }
-                  if (m.link) {
-                    const href = buildMessageLinkHref(m.link);
-                    if (href) {
-                      router.push(href);
-                      setDrawerOpen(false);
-                    }
-                  }
-                }}
-                onKeyDown={
-                  m.link
-                    ? (e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          (e.currentTarget as HTMLDivElement).click();
-                        }
-                      }
-                    : undefined
-                }
-              >
-                <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-                  {isUnread ? (
-                    <span
-                      aria-label="未读"
-                      style={{
-                        display: "inline-block",
-                        width: 6,
-                        height: 6,
-                        marginTop: 7,
-                        borderRadius: "50%",
-                        background: token.colorPrimary,
-                        flexShrink: 0
-                      }}
-                    />
-                  ) : null}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 13,
-                        fontWeight: isUnread ? 600 : 400,
-                        color: isUnread ? undefined : token.colorTextSecondary,
-                        lineHeight: 1.4,
-                        wordBreak: "break-word"
-                      }}
-                    >
-                      {m.title}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 12,
-                        color: token.colorTextTertiary,
-                        marginTop: 4,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        flexWrap: "wrap"
-                      }}
-                    >
-                      <StatusTag status={m.type} domain="message" />
-                      <span title={formatDateTime(m.createdAt)}>
-                        {relativeTime(m.createdAt)}
-                      </span>
-                    </div>
-                  </div>
-                  {m.link ? (
-                    <span aria-hidden style={{ color: token.colorTextTertiary, fontSize: 14, flexShrink: 0, marginTop: 2 }}>›</span>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
-          {msgHasMore ? (
-            <div style={{ textAlign: "center", marginTop: 8 }}>
-              <Button type="link" size="small" loading={msgLoading} onClick={() => loadMessages(false)}>
-                {t("messages.drawer.loadMore")}
-              </Button>
-            </div>
-          ) : null}
-          {messages.length > 0 ? (
-            <div style={{ textAlign: "center", marginTop: 8 }}>
-              <a
-                href="/messages"
-                onClick={(e) => {
-                  e.preventDefault();
-                  router.push("/messages");
-                  setDrawerOpen(false);
-                }}
-                style={{ color: token.colorPrimary, fontSize: 13 }}
-              >
-                {t("messages.drawer.viewAll")}
-              </a>
-            </div>
-          ) : null}
-        </div>
-      </Drawer>
+      <NotificationDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
 
       {/* 登录后弹窗:展示未读 AppRelease */}
       <ReleasePopup
@@ -831,7 +601,9 @@ const CRUMB_LABEL: Record<string, string> = {
 };
 
 function Crumbs({ pathname, compact }: { pathname: string; compact?: boolean }) {
-  const override = BREADCRUMB_OVERRIDE[pathname];
+  const override = pathname.startsWith("/announcements/")
+    ? ["通知中心", "公告详情"]
+    : BREADCRUMB_OVERRIDE[pathname];
   const parts = override ?? pathname.split("/").filter(Boolean);
   if (parts.length === 0) {
     return <Text type="secondary">工作台</Text>;
@@ -859,17 +631,3 @@ function Crumbs({ pathname, compact }: { pathname: string; compact?: boolean }) 
   );
 }
 
-// 相对时间:刚刚 / N 分钟前 / N 小时前 / N 天前 / 绝对日期
-function relativeTime(iso: string): string {
-  const t = new Date(iso).getTime();
-  const now = Date.now();
-  const diff = Math.max(0, now - t);
-  const min = Math.floor(diff / 60000);
-  if (min < 1) return "刚刚";
-  if (min < 60) return `${min} 分钟前`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr} 小时前`;
-  const day = Math.floor(hr / 24);
-  if (day < 7) return `${day} 天前`;
-  return formatDate(iso);
-}

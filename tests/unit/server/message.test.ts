@@ -172,6 +172,27 @@ describe("listMessages", () => {
     expect(r.list).toHaveLength(1);
     expect(r.list[0]!.id).toBe("m-1");
   });
+
+  it("cursorMode=true 首页即返回 nextCursor(供抽屉持续加载更多)", async () => {
+    mockState.messages = Array.from({ length: 5 }, (_, i) => ({
+      id: `m-${i + 1}`,
+      receiverUserId: "u-1",
+      type: "PAYMENT_RECEIVED",
+      title: `t${i + 1}`,
+      content: "c",
+      readAt: null,
+      createdAt: new Date(Date.UTC(2026, 11, 31, 2, 0, 5 - i)),
+      deletedAt: null
+    }));
+    const r = await listMessages(makeUser("SALES"), {
+      cursorMode: true,
+      cursor: null,
+      pageSize: 2
+    });
+    expect(r.list).toHaveLength(2);
+    expect(r.nextCursor).toBeTruthy();
+    expect(r.unreadCount).toBe(5);
+  });
 });
 
 describe("countUnreadMessages", () => {

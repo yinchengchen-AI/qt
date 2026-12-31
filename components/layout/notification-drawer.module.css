@@ -1,0 +1,38 @@
+.title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.footerSummary {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary, rgba(0, 0, 0, 0.45));
+}
+
+.footerLink {
+  font-size: 13px;
+  color: var(--ant-color-primary, #1677ff);
+  white-space: nowrap;
+}
+
+.skeletonItem {
+  padding: 14px 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.alert {
+  margin: 8px 0 12px;
+}
+
+.loadMore {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}

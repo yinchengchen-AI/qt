@@ -19,6 +19,7 @@ export type MessageRowPayload = {
   content: string;
   link: unknown;
   createdAt: Date | string;
+  readAt?: Date | string | null;
   receiverUserId: string;
 };
 
@@ -32,8 +33,27 @@ type Subscriber = {
   controller: ReadableStreamDefaultController<Uint8Array>;
 };
 
+type HubRuntime = {
+  subscribers: Map<string, Set<Subscriber>>;
+  pendingKickUsers: Set<string>;
+  broadcastKickAll: () => number;
+};
+
+declare global {
+  var __qt_notification_hub_runtime: HubRuntime | undefined;
+}
+
+// 与 scheduler 的 globalThis 定时器同寿命: HMR 重新求值模块时复用同一批订阅表与待踢队列,
+// 并把广播函数指针指向最新实现, 避免旧定时器继续向旧 Map 里的僵尸连接推送。
+const hubRuntime: HubRuntime = globalThis.__qt_notification_hub_runtime ?? {
+  subscribers: new Map<string, Set<Subscriber>>(),
+  pendingKickUsers: new Set<string>(),
+  broadcastKickAll: () => 0
+};
+globalThis.__qt_notification_hub_runtime = hubRuntime;
+
 const encoder = new TextEncoder();
-const subscribers = new Map<string, Set<Subscriber>>();
+const subscribers = hubRuntime.subscribers;
 
 const HEARTBEAT_FRAME = encoder.encode(":keepalive\n\n");
 
@@ -99,7 +119,7 @@ export function broadcastNew(row: MessageRowPayload): number {
 }
 
 /** 推 kick 给所有活跃订阅者;返回成功推送的连接数。用于 scheduler 全员定时踢。 */
-export function broadcastKickAll(): number {
+function broadcastKickAllNow(): number {
   const f = frame({ kind: "kick", at: new Date().toISOString() });
   let ok = 0;
   for (const set of subscribers.values()) {
@@ -114,11 +134,16 @@ export function broadcastKickAll(): number {
   }
   return ok;
 }
+hubRuntime.broadcastKickAll = broadcastKickAllNow;
+
+export function broadcastKickAll(): number {
+  return hubRuntime.broadcastKickAll();
+}
 
 // ── 事务内延迟推送: emit 在 $transaction 内调用时,消息未 commit → 不能立即推 kick ──
 // queueKickKick 将 receiver userIds 入队; flushPendingKicks 在 transaction commit 后调用,
 // 才真正 broadcastKick。若 tx 回滚,queued kick 永远不会 flush(安全无副作用)。
-const pendingKickUsers = new Set<string>();
+const pendingKickUsers = hubRuntime.pendingKickUsers;
 
 /** 将 userIds 入队等待 flush (事务内 emit 调用)。 */
 export function queueKickKick(userIds: string[]): void {

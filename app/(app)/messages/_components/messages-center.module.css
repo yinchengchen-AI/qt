@@ -1,0 +1,47 @@
+.tabsBar {
+  border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  margin-bottom: 12px;
+}
+
+.tabsBar :global(.ant-tabs-nav) {
+  margin-bottom: -1px !important;
+}
+
+.tabsBar :global(.ant-tabs-tab) {
+  padding-top: 8px !important;
+}
+
+.messagePanel {
+  background: var(--ant-color-bg-container, #fff);
+  border: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.skeletonRow {
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.skeletonRow:last-child {
+  border-bottom: none;
+}
+
+.alertWrap {
+  padding: 12px 12px 0;
+}
+
+.paginationBar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  overflow-x: auto;
+}
+
+@media (max-width: 767px) {
+  .paginationBar {
+    justify-content: center;
+    padding: 12px 8px;
+  }
+}

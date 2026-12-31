@@ -53,7 +53,10 @@ const FIELD_LABELS: Record<string, string> = {
   profile: "档案",
   code: "代码",
   label: "标签",
-  sort: "排序"
+  sort: "排序",
+  content: "正文",
+  targetRoles: "接收角色",
+  effectiveRange: "生效期"
 };
 
 function normalizeNamePath(path: unknown): Array<string | number> | null {

@@ -9,8 +9,8 @@ const query = z.object({
   // 兼容老客户端: page/pageSize
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  // 新: cursor 分页
-  cursor: z.string().min(1).max(200).optional(),
+  // 新: cursor 分页; 显式传 ?cursor=(空串) 表示游标首页并返回 nextCursor
+  cursor: z.string().max(200).optional(),
   // ?unread=true|false; 保留 undefined = 不过滤(全部),不能折叠成 false
   unread: z
     .enum(["true", "false"])
@@ -54,7 +54,8 @@ export async function GET(req: Request) {
       const data = await listMessages(user, {
         page: params.page,
         pageSize: params.pageSize,
-        cursor: params.cursor ?? null,
+        cursor: params.cursor || null,
+        cursorMode: url.searchParams.has("cursor"),
         unread: params.unread,
         types: params.types,
         categories: params.categories as never,

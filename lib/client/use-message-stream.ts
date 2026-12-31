@@ -9,6 +9,7 @@
 //
 // 单例 EventSource,跨多个组件共享。组件各自注册 listener,卸载时移除。
 import { useEffect, useRef } from "react";
+import { MessageStreamDeduper, parseMessageNewEvent } from "@/lib/message/stream";
 import type { MessageRowPayload } from "@/lib/message/types";
 
 type KickListener = () => void;
@@ -17,11 +18,13 @@ type NewMessageListener = (row: MessageRowPayload) => void;
 let sharedEs: EventSource | null = null;
 const kickListeners = new Set<KickListener>();
 const newMessageListeners = new Set<NewMessageListener>();
+const streamDeduper = new MessageStreamDeduper();
 
 function ensureSharedStream() {
-  if (sharedEs) return;
   if (typeof window === "undefined") return;
   if (typeof EventSource === "undefined") return;
+  // readyState === 2 (CLOSED) 时允许下次挂载重建连接; CONNECTING/OPEN 继续复用单例
+  if (sharedEs && sharedEs.readyState !== 2) return;
 
   sharedEs = new EventSource("/api/messages/stream", { withCredentials: true });
 
@@ -32,14 +35,8 @@ function ensureSharedStream() {
   });
 
   sharedEs.addEventListener("message:new", (ev) => {
-    let row: MessageRowPayload | null = null;
-    try {
-      const data = JSON.parse((ev as MessageEvent).data) as { payload: MessageRowPayload };
-      row = data.payload ?? null;
-    } catch {
-      row = null;
-    }
-    if (!row) return;
+    const row = parseMessageNewEvent(String((ev as MessageEvent).data ?? ""));
+    if (!row || !streamDeduper.accept(row.id)) return;
     for (const fn of newMessageListeners) {
       try { fn(row); } catch { /* listener error */ }
     }

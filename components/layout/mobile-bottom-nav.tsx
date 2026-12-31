@@ -24,6 +24,7 @@ export function MobileBottomNav({ unreadMessages = 0 }: { unreadMessages?: numbe
     p === "/contracts" ? pathname.startsWith("/contracts") && !pathname.startsWith("/contracts/workbench") : pathname.startsWith(p);
   return (
     <nav
+      aria-label="底部导航"
       style={{
         position: "fixed",
         left: 0,
