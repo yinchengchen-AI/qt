@@ -345,7 +345,7 @@ vi.mock("@/server/db/prisma", () => {
 });
 
 import { ensureConfigFresh } from "@/server/services/system/config";
-import { isNoInvoiceOverdue, isInvoicePaymentGap } from "@/server/services/contract/linkage-checks";
+import { evaluateNoInvoiceStatus, isInvoicePaymentGap } from "@/server/services/contract/linkage-checks";
 import { shouldSendWithCooldown } from "@/server/jobs/notification-cooldown";
 import { contractExpiringJob, invoiceOverdueJob } from "@/server/jobs/runner";
 import { runCertificateExpiryCheck } from "@/server/jobs/certificate-expiry-check";
@@ -410,11 +410,11 @@ afterEach(() => {
 describe("参数消费点纯逻辑读取配置", () => {
   beforeEach(() => harness.state.cfg.set("reminder.cooldownDays", 14));
 
-  it("未开票判定支持 daysOverride 参数且缺省仍为 30 天", () => {
+  it("未开票判定支持显式 thresholdDays 参数", () => {
     const now = new Date("2026-12-29T00:00:00+08:00");
     const start = new Date("2026-12-10T00:00:00+08:00"); // 19 天前
-    expect(isNoInvoiceOverdue({ status: "ACTIVE", startDate: start }, false, now)).toBe(false);
-    expect(isNoInvoiceOverdue({ status: "ACTIVE", startDate: start }, false, now, 10)).toBe(true);
+    expect(evaluateNoInvoiceStatus({ startDate: start, netInvoiced: 0, asOf: now, thresholdDays: 30 }).isOverdue).toBe(false);
+    expect(evaluateNoInvoiceStatus({ startDate: start, netInvoiced: 0, asOf: now, thresholdDays: 10 }).isOverdue).toBe(true);
   });
 
   it("回款缺口天数支持 override", () => {
@@ -433,13 +433,14 @@ describe("参数消费点纯逻辑读取配置", () => {
     expect(shouldSendWithCooldown(last, "NO_INVOICE_BASE", now)).toBe(true); // 改成 3 天立即可发
   });
 
-  it("daysOverride 缺省与显式传 30 在 30 天边界逐毫秒一致（恰好 30 天 true，少 1ms false）", () => {
-    const noInvoiceBoundary = { status: "ACTIVE", startDate: new Date(NOW.getTime() - 30 * DAY_MS) };
-    expect(isNoInvoiceOverdue(noInvoiceBoundary, false, NOW)).toBe(true);
-    expect(isNoInvoiceOverdue(noInvoiceBoundary, false, NOW, 30)).toBe(true);
-    const noInvoiceYounger = { status: "ACTIVE", startDate: new Date(NOW.getTime() - 30 * DAY_MS + 1) };
-    expect(isNoInvoiceOverdue(noInvoiceYounger, false, NOW)).toBe(false);
-    expect(isNoInvoiceOverdue(noInvoiceYounger, false, NOW, 30)).toBe(false);
+  it("未开票按东八区业务日严格执行 days > threshold（恰好 30 天 false，31 天 true）", () => {
+    const noInvoiceBoundary = { startDate: new Date(NOW.getTime() - 30 * DAY_MS) };
+    expect(evaluateNoInvoiceStatus({ ...noInvoiceBoundary, netInvoiced: 0, asOf: NOW, thresholdDays: 30 }).isOverdue).toBe(false);
+    expect(evaluateNoInvoiceStatus({
+      startDate: new Date(NOW.getTime() - 31 * DAY_MS), netInvoiced: 0, asOf: NOW, thresholdDays: 30,
+    }).isOverdue).toBe(true);
+    const noInvoiceYounger = { startDate: new Date(NOW.getTime() - 30 * DAY_MS + 1) };
+    expect(evaluateNoInvoiceStatus({ ...noInvoiceYounger, netInvoiced: 0, asOf: NOW, thresholdDays: 30 }).isOverdue).toBe(false);
 
     const gapBoundary = {
       status: "ACTIVE",

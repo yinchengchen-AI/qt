@@ -10,6 +10,7 @@
 //   (与 INVOICE_OVERDUE_PAYMENT 按发票粒度互补: 本条按合同聚合, spec §6.1)
 import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { businessDayDiff } from "@/lib/shared/business-date";
 
 const DAY_MS = 86_400_000;
 /** 生效多久无已开票发票算超期 (天); 与工作台 no_invoice 待办口径同源 */
@@ -21,16 +22,29 @@ export const GAP_RATIO = 0.2;
 /** 最新发票开具超过多少天才算偏差 (天) */
 export const GAP_MIN_INVOICE_AGE_DAYS = 30;
 
-/** 判定 A: 超期未开票 */
-export function isNoInvoiceOverdue(
-  contract: { status: string; startDate: Date },
-  hasIssuedInvoice: boolean,
-  now: Date,
-  daysOverride?: number
-): boolean {
-  if (contract.status !== "ACTIVE") return false;
-  if (hasIssuedInvoice) return false;
-  return contract.startDate.getTime() <= now.getTime() - (daysOverride ?? NO_INVOICE_DAYS) * DAY_MS;
+export type NoInvoiceStatusInput = {
+  startDate: Date;
+  netInvoiced: Prisma.Decimal.Value;
+  asOf?: Date;
+  thresholdDays: number;
+};
+
+/** 判定 A：净有效开票不超过容差，且生效后的东八区业务日差严格大于阈值。 */
+export function evaluateNoInvoiceStatus(input: NoInvoiceStatusInput): {
+  daysSinceStart: number;
+  isOverdue: boolean;
+} {
+  const now = input.asOf ?? new Date();
+  const daysSinceStart = businessDayDiff(now, input.startDate);
+  const netInvoiced = new Prisma.Decimal(input.netInvoiced);
+  return {
+    daysSinceStart,
+    isOverdue: netInvoiced.lessThanOrEqualTo(MONEY_TOLERANCE) && daysSinceStart > input.thresholdDays,
+  };
+}
+
+export function isNoInvoiceOverdue(input: NoInvoiceStatusInput): boolean {
+  return evaluateNoInvoiceStatus(input).isOverdue;
 }
 
 export type GapCheckInput = {

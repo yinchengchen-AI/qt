@@ -3,7 +3,7 @@
 import { Prisma } from "@prisma/client";
 import { emit } from "@/server/events/bus";
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
-import { isNoInvoiceOverdue, isInvoicePaymentGap } from "@/server/services/contract/linkage-checks";
+import { evaluateNoInvoiceStatus, isInvoicePaymentGap, NO_INVOICE_DAYS } from "@/server/services/contract/linkage-checks";
 import { flushPendingKicks } from "@/server/notifications/hub";
 import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import type { JobResult } from "./runner";
@@ -30,10 +30,9 @@ export function gapRatioFingerprint(invoiced: Prisma.Decimal.Value, paid: Prisma
 export async function runDailyLinkageCheck(now = new Date()): Promise<JobResult> {
   const t0 = Date.now();
   await ensureConfigFresh();
-  const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays");
+  const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays") ?? NO_INVOICE_DAYS;
   const gapDays = getConfig<number>("linkage.invoicePaymentGapDays");
   const cooldownMs = getConfig<number>("reminder.cooldownDays") * DAY_MS;
-  const noInvoiceCutoff = new Date(now.getTime() - noInvoiceDays * DAY_MS);
 
   const outcome = await withJobLock("qt-job:daily-linkage-check", async (tx) => {
     const contracts = await tx.contract.findMany({
@@ -83,13 +82,16 @@ export async function runDailyLinkageCheck(now = new Date()): Promise<JobResult>
 
     for (const c of contracts) {
       const invoiced = invoicedByContract.get(c.id);
-      const hasIssuedInvoice = Boolean(invoiced && invoiced.amount.greaterThan(0));
       const lastMapNoInvoice = lastByType.get("LINKAGE_NO_INVOICE")!;
       const lastMapGap = lastByType.get("LINKAGE_INVOICE_PAYMENT_GAP")!;
 
-      const wantsNoInvoice =
-        c.startDate.getTime() <= noInvoiceCutoff.getTime() && isNoInvoiceOverdue(c, hasIssuedInvoice, now, noInvoiceDays);
-      if (wantsNoInvoice) {
+      const noInvoiceStatus = evaluateNoInvoiceStatus({
+        startDate: c.startDate,
+        netInvoiced: invoiced?.amount ?? 0,
+        asOf: now,
+        thresholdDays: noInvoiceDays,
+      });
+      if (noInvoiceStatus.isOverdue) {
         const fingerprint = "NO_INVOICE_BASE";
         const receivers = [c.ownerUserId].filter((uid) => {
           const last = lastMapNoInvoice.get(`${c.id}|${uid}`);
@@ -97,11 +99,10 @@ export async function runDailyLinkageCheck(now = new Date()): Promise<JobResult>
           return shouldSendWithCooldown(effectiveLast, fingerprint, now, cooldownMs);
         });
         if (receivers.length > 0) {
-          const daysSinceStart = Math.floor((now.getTime() - c.startDate.getTime()) / DAY_MS);
           try {
             const sent = await emit(tx, {
               type: "LINKAGE_NO_INVOICE",
-              payload: { contractId: c.id, contractNo: c.contractNo, customerName: c.customerName, daysSinceStart },
+              payload: { contractId: c.id, contractNo: c.contractNo, customerName: c.customerName, daysSinceStart: noInvoiceStatus.daysSinceStart },
               entityKey: buildCooldownEntityKey("LINKAGE_NO_INVOICE", c.id, now, fingerprint),
               receivers
             });

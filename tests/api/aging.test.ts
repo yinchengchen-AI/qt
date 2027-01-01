@@ -356,6 +356,6 @@ describe("getUninvoicedContracts", () => {
     const found = r.find((x) => x.contractId === ctrNoIssued.id);
     expect(found).toBeDefined();
     expect(found!.isOverdue).toBe(true);
-    expect(found!.daysSinceSign).toBeGreaterThanOrEqual(60);
+    expect(found!.daysSinceStart).toBeGreaterThanOrEqual(60);
   });
 });
