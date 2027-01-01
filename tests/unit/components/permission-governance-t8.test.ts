@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { Authority } from "@/app/(app)/statistics/aging/_components/authority";
@@ -17,8 +17,7 @@ function renderAuthority(data: unknown) {
   return renderToStaticMarkup(createElement(Authority, {
     code: "INVOICE:CREATE",
     fallback: createElement("span", null, "fallback-denied"),
-    children: createElement("span", null, "allowed-child"),
-  }));
+  } as unknown as ComponentProps<typeof Authority>, createElement("span", null, "allowed-child")));
 }
 
 describe("Authority 使用 session.user.permissions 运行时真源", () => {
@@ -40,8 +39,7 @@ describe("Authority 使用 session.user.permissions 运行时真源", () => {
     const invalid = renderToStaticMarkup(createElement(Authority, {
       code: "invalid",
       fallback: createElement("span", null, "fallback-denied"),
-      children: createElement("span", null, "allowed-child"),
-    }));
+    } as unknown as ComponentProps<typeof Authority>, createElement("span", null, "allowed-child")));
     expect(invalid).toContain("allowed-child");
   });
 });
