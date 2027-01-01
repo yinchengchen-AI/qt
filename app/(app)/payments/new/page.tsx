@@ -298,7 +298,7 @@ export default function NewPaymentPage() {
                     fieldProps={{ size: "large", maxLength: 500, showCount: true }}
                   />
                 ) : (
-<Alert type="warning" showIcon title="该合同已完结，仅管理员或财务可补录回款；如需登记请联系管理员或财务操作。" />
+                  <Alert type="warning" showIcon title="该合同已完结，仅管理员或财务可补录回款；如需登记请联系管理员或财务操作。" />
                 )}
               </FormGrid>
             </FormSection>
