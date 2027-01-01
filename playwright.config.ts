@@ -6,6 +6,7 @@ export default defineConfig({
   workers: 1,
   reporter: "list",
   timeout: 60000,
+  globalSetup: "./tests/e2e/_global-setup.ts",
   use: {
     baseURL: "http://localhost:3000",
     headless: true,
