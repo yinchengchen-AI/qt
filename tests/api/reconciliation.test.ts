@@ -22,6 +22,7 @@ import {
 } from "@/server/services/reconciliation";
 import { createPayment } from "@/server/services/payment";
 import { createInvoice, invoiceAction } from "@/server/services/invoice";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 
 let dbReachable = false;
 const TAG = `TEST-RECON-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -79,68 +80,65 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    const taggedTxs = await prisma.bankTransaction.findMany({
-      where: { bankRefNo: { contains: TAG } },
-      select: { id: true, importBatchId: true },
-    });
-    const allTxIds = [...new Set([...createdTxIds, ...taggedTxs.map((t) => t.id)])];
-    const allBatchIds = [...new Set([...createdBatchIds, ...taggedTxs.map((t) => t.importBatchId)])];
-    if (allBatchIds.length > 0) {
-      await prisma.operationLog.deleteMany({
-        where: { entity: "BankImportBatch", entityId: { in: allBatchIds } },
+  let contractIds: string[] = [];
+  let invoiceIds = [...createdInvoiceIds];
+  let paymentIds = [...createdPaymentIds];
+  let txIds = [...createdTxIds];
+  let batchIds = [...createdBatchIds];
+  let discrepancyIds: string[] = [];
+  const logWhere = () => ({
+    OR: [
+      { entity: "BankImportBatch", entityId: { in: batchIds } },
+      { entity: "BankTransaction", entityId: { in: txIds } },
+      { entity: "ReconciliationDiscrepancy", entityId: { in: discrepancyIds } },
+      { entity: "Payment", entityId: { in: paymentIds } },
+      { entity: "Invoice", entityId: { in: invoiceIds } },
+      { entity: "Contract", entityId: { in: contractIds } },
+      { entity: "Customer", entityId: testCustomerId ?? "__none__" },
+    ],
+  });
+  await runCleanupSteps([
+    { name: "collect own entities", run: async () => {
+      contractIds = (await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } })).map((row) => row.id);
+      invoiceIds = [...new Set([...invoiceIds, ...(await prisma.invoice.findMany({ where: { contractId: { in: contractIds } }, select: { id: true } })).map((row) => row.id)])];
+      paymentIds = [...new Set([...paymentIds, ...(await prisma.payment.findMany({
+        where: { OR: [{ id: { in: paymentIds } }, { invoiceId: { in: invoiceIds } }, { contractId: { in: contractIds } }] },
+        select: { id: true },
+      })).map((row) => row.id)])];
+      const txRows = await prisma.bankTransaction.findMany({
+        where: { OR: [{ id: { in: txIds } }, { bankRefNo: { contains: TAG } }, { importBatchId: { in: batchIds } }] },
+        select: { id: true, importBatchId: true },
       });
-      await prisma.bankImportBatch.deleteMany({ where: { id: { in: allBatchIds } } });
-    }
-    if (allTxIds.length > 0) {
-      await prisma.bankTransaction.deleteMany({ where: { id: { in: allTxIds } } });
-    }
-  } catch {
-    // 不影响后续其他清理
-  }
-  try {
-    if (createdTxIds.length > 0) {
-      await prisma.bankTransaction.deleteMany({ where: { id: { in: createdTxIds } } });
-    }
-    if (createdPaymentIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { id: { in: createdPaymentIds } } });
-    }
-    if (createdInvoiceIds.length > 0) {
-      await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-      await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
-    }
-    if (createdContractNos.length > 0) {
-      // 先删 Payment 再删合同, 避免外键约束
-      await prisma.payment.deleteMany({ where: { contract: { contractNo: { in: createdContractNos } } } });
-      await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
-    }
-    if (testCustomerId) {
-      await prisma.customer.delete({ where: { id: testCustomerId } });
-    }
-    await prisma.reconciliationDiscrepancy.deleteMany({
-      where: {
-        OR: [
-          { description: { contains: TAG } },
-          { bankTransactionId: { in: createdTxIds } },
-          { paymentId: { in: createdPaymentIds } },
-        ],
-      },
-    });
-    // emit 产生的消息: entityKey 是业务 id (不含 TAG), 但 title/content 里的
-    // 回款号/流水号/差异描述带 TAG, 三个字段一起兜住
-    await prisma.message.deleteMany({
-      where: {
-        OR: [
-          { entityKey: { contains: TAG } },
-          { title: { contains: TAG } },
-          { content: { contains: TAG } },
-        ],
-      },
-    });
-  } catch {
-    // ignore
-  }
-  await prisma.$disconnect();
+      txIds = [...new Set([...txIds, ...txRows.map((row) => row.id)])];
+      batchIds = [...new Set([...batchIds, ...txRows.map((row) => row.importBatchId)])];
+      discrepancyIds = (await prisma.reconciliationDiscrepancy.findMany({
+        where: { OR: [{ bankTransactionId: { in: txIds } }, { paymentId: { in: paymentIds } }, { invoiceId: { in: invoiceIds } }] },
+        select: { id: true },
+      })).map((row) => row.id);
+    } },
+    { name: "messages", run: () => prisma.message.deleteMany({
+      where: { OR: [...txIds, ...paymentIds, ...invoiceIds, ...discrepancyIds].flatMap((id) => [
+        { entityKey: { contains: id } },
+        { link: { path: ["id"], equals: id } },
+      ]) },
+    }) },
+    { name: "operation logs", run: () => prisma.operationLog.deleteMany({ where: logWhere() }) },
+    { name: "discrepancies", run: () => prisma.reconciliationDiscrepancy.deleteMany({ where: { id: { in: discrepancyIds } } }) },
+    { name: "allocations", run: () => prisma.paymentAllocation.deleteMany({
+      where: { OR: [{ paymentId: { in: paymentIds } }, { invoiceId: { in: invoiceIds } }] },
+    }) },
+    { name: "bank transactions", run: () => prisma.bankTransaction.deleteMany({ where: { id: { in: txIds } } }) },
+    { name: "bank batches", run: () => prisma.bankImportBatch.deleteMany({ where: { id: { in: batchIds } } }) },
+    { name: "invoice audit logs", run: () => prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: invoiceIds } } }) },
+    { name: "payments", run: () => prisma.payment.deleteMany({ where: { id: { in: paymentIds } } }) },
+    { name: "invoices", run: () => prisma.invoice.deleteMany({ where: { id: { in: invoiceIds } } }) },
+    { name: "contracts", run: () => prisma.contract.deleteMany({ where: { id: { in: contractIds } } }) },
+    { name: "customer", run: () => prisma.customer.deleteMany({ where: { id: testCustomerId ?? "__none__" } }) },
+    { name: "verify own logs zero", run: async () => {
+      const left = await prisma.operationLog.count({ where: logWhere() });
+      if (left !== 0) throw new Error(`reconciliation leftover OperationLog=${left}`);
+    } },
+  ], () => prisma.$disconnect());
 });
 
 const guard = (fn: () => Promise<void>) => async () => {

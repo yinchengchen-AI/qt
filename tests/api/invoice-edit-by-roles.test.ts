@@ -5,6 +5,7 @@ import { prisma } from "@/server/db/prisma";
 import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
 import { createInvoice, updateInvoice, listInvoices, getInvoice, invoiceAction } from "@/server/services/invoice";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 
 let dbReachable = false;
 const TAG = `TEST-INV-EDIT-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -70,22 +71,45 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    if (createdInvoiceIds.length > 0) {
-      await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-      await prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
-      await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
-    }
-    if (createdContractNos.length > 0) {
-      await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
-    }
-    if (testCustomerId) {
-      await prisma.customer.delete({ where: { id: testCustomerId } });
-    }
-  } catch {
-    // ignore
-  }
-  await prisma.$disconnect();
+  let contractIds: string[] = [];
+  let paymentIds: string[] = [];
+  const invoiceIds = [...createdInvoiceIds];
+  const logWhere = () => ({
+    OR: [
+      { entity: "Invoice", entityId: { in: invoiceIds } },
+      { entity: "Payment", entityId: { in: paymentIds } },
+      { entity: "Contract", entityId: { in: contractIds } },
+      { entity: "Customer", entityId: testCustomerId ?? "__none__" },
+    ],
+  });
+  await runCleanupSteps([
+    { name: "collect own entities", run: async () => {
+      contractIds = (await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } })).map((row) => row.id);
+      paymentIds = (await prisma.payment.findMany({
+        where: { OR: [{ invoiceId: { in: invoiceIds } }, { contractId: { in: contractIds } }] },
+        select: { id: true },
+      })).map((row) => row.id);
+    } },
+    { name: "messages", run: () => prisma.message.deleteMany({
+      where: { OR: [...invoiceIds, ...paymentIds].flatMap((id) => [
+        { entityKey: { contains: id } },
+        { link: { path: ["id"], equals: id } },
+      ]) },
+    }) },
+    { name: "operation logs", run: () => prisma.operationLog.deleteMany({ where: logWhere() }) },
+    { name: "allocations", run: () => prisma.paymentAllocation.deleteMany({
+      where: { OR: [{ paymentId: { in: paymentIds } }, { invoiceId: { in: invoiceIds } }] },
+    }) },
+    { name: "invoice audit logs", run: () => prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: invoiceIds } } }) },
+    { name: "payments", run: () => prisma.payment.deleteMany({ where: { id: { in: paymentIds } } }) },
+    { name: "invoices", run: () => prisma.invoice.deleteMany({ where: { id: { in: invoiceIds } } }) },
+    { name: "contracts", run: () => prisma.contract.deleteMany({ where: { id: { in: contractIds } } }) },
+    { name: "customer", run: () => prisma.customer.deleteMany({ where: { id: testCustomerId ?? "__none__" } }) },
+    { name: "verify own logs zero", run: async () => {
+      const left = await prisma.operationLog.count({ where: logWhere() });
+      if (left !== 0) throw new Error(`invoice-edit-by-roles leftover OperationLog=${left}`);
+    } },
+  ], () => prisma.$disconnect());
 });
 
 const guard = (fn: () => Promise<void>) => async () => {

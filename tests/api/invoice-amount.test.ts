@@ -17,6 +17,7 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
 import { createInvoice, updateInvoice, invoiceAction } from "@/server/services/invoice";
 import { nextBusinessNo } from "@/server/db/sequence";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 
 let dbReachable = false;
 const TAG = `TEST-INV-AMT-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -64,35 +65,51 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
-  try {
-    // 兜底按 TAG 收集所有本测试发票（含 RED-... 负数票，即使断言中途失败也不留外键孤儿）
-    const extraInvoices = await prisma.invoice.findMany({
-      where: { OR: [{ id: { in: createdInvoiceIds } }, { invoiceNo: { contains: TAG } }] },
-      select: { id: true },
-    });
-    const allInvIds = [...new Set(extraInvoices.map((i) => i.id))];
-    if (allInvIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { OR: [{ id: { in: createdPaymentIds } }, { invoiceId: { in: allInvIds } }] } });
-      await prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: allInvIds } } });
-      await prisma.operationLog.deleteMany({ where: { entityId: { in: allInvIds } } });
-      await prisma.invoice.deleteMany({ where: { id: { in: allInvIds } } });
-    }
-    if (createdPaymentIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { id: { in: createdPaymentIds } } });
-    }
-    if (createdContractNos.length > 0) {
-      const cRows = await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } });
-      await prisma.payment.deleteMany({ where: { contractId: { in: cRows.map((c) => c.id) } } });
-      await prisma.contract.deleteMany({ where: { contractNo: { in: createdContractNos } } });
-    }
-    if (testCustomerId) {
-      await prisma.customer.delete({ where: { id: testCustomerId } });
-    }
-    await prisma.operationLog.deleteMany({ where: { entity: "Invoice", action: { in: ["INVOICE_VOID", "INVOICE_RED_FLUSH", "PAYMENT_REFUND"] }, entityId: { in: createdInvoiceIds } } });
-  } catch {
-    // ignore
-  }
-  await prisma.$disconnect();
+  let contractIds: string[] = [];
+  let invoiceIds = [...createdInvoiceIds];
+  let paymentIds = [...createdPaymentIds];
+  const logWhere = () => ({
+    OR: [
+      { entity: "Invoice", entityId: { in: invoiceIds } },
+      { entity: "Payment", entityId: { in: paymentIds } },
+      { entity: "Contract", entityId: { in: contractIds } },
+      { entity: "Customer", entityId: testCustomerId ?? "__none__" },
+    ],
+  });
+  await runCleanupSteps([
+    { name: "collect own entities", run: async () => {
+      invoiceIds = [...new Set([...invoiceIds, ...(await prisma.invoice.findMany({
+        where: { OR: [{ id: { in: invoiceIds } }, { invoiceNo: { contains: TAG } }] },
+        select: { id: true },
+      })).map((row) => row.id)])];
+      contractIds = (await prisma.contract.findMany({ where: { contractNo: { in: createdContractNos } }, select: { id: true } })).map((row) => row.id);
+      const related = await prisma.payment.findMany({
+        where: { OR: [{ id: { in: paymentIds } }, { invoiceId: { in: invoiceIds } }, { contractId: { in: contractIds } }] },
+        select: { id: true },
+      });
+      paymentIds = [...new Set([...paymentIds, ...related.map((row) => row.id)])];
+    } },
+    { name: "messages", run: () => prisma.message.deleteMany({
+      where: { OR: [...invoiceIds, ...paymentIds].flatMap((id) => [
+        { entityKey: { contains: id } },
+        { link: { path: ["id"], equals: id } },
+      ]) },
+    }) },
+    { name: "operation logs", run: () => prisma.operationLog.deleteMany({ where: logWhere() }) },
+    { name: "allocations", run: () => prisma.paymentAllocation.deleteMany({
+      where: { OR: [{ paymentId: { in: paymentIds } }, { invoiceId: { in: invoiceIds } }] },
+    }) },
+    { name: "invoice audit logs", run: () => prisma.invoiceAuditLog.deleteMany({ where: { invoiceId: { in: invoiceIds } } }) },
+    { name: "payments", run: () => prisma.payment.deleteMany({ where: { id: { in: paymentIds } } }) },
+    { name: "clear red-flush links", run: () => prisma.invoice.updateMany({ where: { id: { in: invoiceIds } }, data: { linkedInvoiceId: null } }) },
+    { name: "invoices", run: () => prisma.invoice.deleteMany({ where: { id: { in: invoiceIds } } }) },
+    { name: "contracts", run: () => prisma.contract.deleteMany({ where: { id: { in: contractIds } } }) },
+    { name: "customer", run: () => prisma.customer.deleteMany({ where: { id: testCustomerId ?? "__none__" } }) },
+    { name: "verify own logs zero", run: async () => {
+      const left = await prisma.operationLog.count({ where: logWhere() });
+      if (left !== 0) throw new Error(`invoice-amount leftover OperationLog=${left}`);
+    } },
+  ], () => prisma.$disconnect());
 });
 
 const guard = (fn: () => Promise<void>) => async () => {
