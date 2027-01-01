@@ -288,7 +288,7 @@ export default function InvoiceDetailPage() {
             dataSource={auditRows}
             renderItem={(row) => (
               <List.Item>
-                <Space direction="vertical" size={2} style={{ width: "100%" }}>
+                <Space orientation="vertical" size={2} style={{ width: "100%" }}>
                   <Space wrap>
                     <Tag>{row.action}</Tag>
                     <span>{row.actorName || row.actorId}</span>
@@ -357,7 +357,7 @@ export default function InvoiceDetailPage() {
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message="红冲将生成等额负数抵减发票并取消未确认计划；不会自动把已收款改为退款，如需退款请到对应回款单操作。"
+          title="红冲将生成等额负数抵减发票并取消未确认计划；不会自动把已收款改为退款，如需退款请到对应回款单操作。"
         />
         <div style={{ marginBottom: 6 }}>红字发票号（选填，留空由系统自动生成）：</div>
         <Input
@@ -391,7 +391,7 @@ export default function InvoiceDetailPage() {
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message="作废会释放开票占额并取消未确认计划；不会自动把已收款改为退款，已收资金保持原记录。"
+          title="作废会释放开票占额并取消未确认计划；不会自动把已收款改为退款，已收资金保持原记录。"
         />
         <Input.TextArea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="请填写作废原因（必填）" maxLength={500} />
       </Modal>

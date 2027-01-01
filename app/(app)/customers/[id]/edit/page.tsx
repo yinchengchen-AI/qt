@@ -32,7 +32,20 @@ export default function EditCustomerPage() {
       </Page>
     );
   }
-  if (sessionStatus !== "loading" && !hasPermissionInList(session?.user?.permissions, RESOURCE.CUSTOMER, ACTION.UPDATE)) {
+  if (sessionStatus === "loading" || isLoading || !data) {
+    return (
+      <CustomerForm
+        mode="edit"
+        title="编辑客户"
+        back={goBack}
+        submitText="保存"
+        onSubmit={async () => ({ ok: false, message: "数据加载中，请稍候再试" })}
+      >
+        <FormPageSkeleton />
+      </CustomerForm>
+    );
+  }
+  if (!hasPermissionInList(session?.user?.permissions, RESOURCE.CUSTOMER, ACTION.UPDATE)) {
     return (
       <Page compact>
         <PageHeader back={goBack} title="编辑客户" />
@@ -47,20 +60,6 @@ export default function EditCustomerPage() {
         <PageHeader back={goBack} title="编辑客户" />
         <ErrorBox title="无权限">仅客户负责人或管理员可编辑该客户</ErrorBox>
       </Page>
-    );
-  }
-
-  if (isLoading || !data) {
-    return (
-      <CustomerForm
-        mode="edit"
-        title="编辑客户"
-        back={goBack}
-        submitText="保存"
-        onSubmit={async () => ({ ok: false, message: "数据加载中，请稍候再试" })}
-      >
-        <FormPageSkeleton />
-      </CustomerForm>
     );
   }
 

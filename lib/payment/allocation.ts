@@ -4,6 +4,10 @@
  */
 export const ALLOCATION_TOLERANCE_CENTS = 1;
 
+export function isPositiveAllocationInvoiceAmount(value: string | number): boolean {
+  return Number(value) > 0;
+}
+
 export function parseMoneyCents(value: string | number): number | null {
   const text = String(value).trim();
   if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return null;

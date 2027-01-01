@@ -7,6 +7,16 @@ async function serverMod() {
   return import("@/server/services/payment/allocation");
 }
 describe("客户端安全整数公分摊辅助（无浮点误差）", () => {
+  it("分摊发票候选只接受正金额，负红冲票与零金额票不进入下拉", async () => {
+    const m = await clientMod() as Awaited<ReturnType<typeof clientMod>> & {
+      isPositiveAllocationInvoiceAmount?: (value: string | number) => boolean;
+    };
+    expect(m.isPositiveAllocationInvoiceAmount?.("-100")).toBe(false);
+    expect(m.isPositiveAllocationInvoiceAmount?.(0)).toBe(false);
+    expect(m.isPositiveAllocationInvoiceAmount?.("0.01")).toBe(true);
+    expect(m.isPositiveAllocationInvoiceAmount?.(1000)).toBe(true);
+  });
+
   it("parseMoneyCents / sumAllocationCents / formatCents 严格校验两位小数与整数安全范围", async () => {
     const m = await clientMod();
     expect(m.parseMoneyCents("0.10")).toBe(10);

@@ -21,7 +21,7 @@ import Link from "next/link";
 import { useListRequest } from "@/lib/client/use-list-request";
 import { parseDelimitedText, getSourceRow } from "@/lib/reconciliation/statement-text";
 import { downloadExcel } from "@/lib/client/excel-client";
-import { buildImportIssueRows, buildImportIssuePreviewRows } from "@/lib/reconciliation/import-result";
+import { buildImportIssueRows, buildImportIssuePreviewRows, escapeImportCsvCell, sanitizeImportClipboardCell } from "@/lib/reconciliation/import-result";
 import { RECONCILIATION_SEARCH_ONLY_COLUMNS } from "@/lib/reconciliation/search-columns";
 
 // 对账状态映射
@@ -131,11 +131,7 @@ type DiscrepancyItem = {
 };
 
 function downloadCsv(filename: string, headers: string[], rows: unknown[][]) {
-  const escape = (v: unknown) => {
-    const s = v == null ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = "\uFEFF" + [headers, ...rows].map((r) => r.map(escape).join(",")).join("\n");
+  const csv = "\uFEFF" + [headers, ...rows].map((r) => r.map(escapeImportCsvCell).join(",")).join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -933,7 +929,7 @@ export default function ReconciliationPage() {
                     onClick={async () => {
                       const text = [
                         "行号\t类型\t原因",
-                        ...buildImportIssuePreviewRows(importResult).map((r) => r.join("\t")),
+                        ...buildImportIssuePreviewRows(importResult).map((r) => r.map(sanitizeImportClipboardCell).join("\t")),
                       ].join("\n");
                       const ok = await copyToClipboard(text);
                       if (ok) message.success("失败与跳过明细已全部复制");

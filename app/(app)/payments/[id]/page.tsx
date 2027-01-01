@@ -24,7 +24,7 @@ import { METHOD_MAP, PAYMENT_METHOD_MAP, serviceTypeLabel } from "@/lib/shared/e
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { formatCurrency, formatDateTime } from "@/lib/shared/format";
 import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
-import { formatCents, parseMoneyCents, sumAllocationCents, validateAllocationDraftRows } from "@/lib/payment/allocation";
+import { formatCents, isPositiveAllocationInvoiceAmount, parseMoneyCents, sumAllocationCents, validateAllocationDraftRows } from "@/lib/payment/allocation";
 
 const BANK_MATCH_LABEL: Record<string, string> = {
   UNMATCHED: "待匹配",
@@ -150,10 +150,11 @@ export default function PaymentDetailPage() {
       }
       const map = new Map<string, AllocOption>();
       for (const inv of collected) {
+        if (!isPositiveAllocationInvoiceAmount(inv.amount)) continue;
         map.set(inv.id, { value: inv.id, label: `${inv.invoiceNo || inv.applicationNo} · ${inv.status} · ${formatCurrency(inv.amount)}` });
       }
       for (const r of payment.allocations ?? []) {
-        if (r.invoice && !map.has(r.invoiceId)) {
+        if (r.invoice && isPositiveAllocationInvoiceAmount(r.invoice.amount) && !map.has(r.invoiceId)) {
           map.set(r.invoiceId, { value: r.invoiceId, label: `${r.invoice.invoiceNo || r.invoice.applicationNo} · ${r.invoice.status}` });
         }
       }
@@ -395,7 +396,7 @@ export default function PaymentDetailPage() {
             type="warning"
             showIcon
             style={{ marginBottom: 12 }}
-            message="退款会将该笔实收从合同/发票已回款口径扣除，请确认资金已实际退回客户。"
+            title="退款会将该笔实收从合同/发票已回款口径扣除，请确认资金已实际退回客户。"
           />
         )}
         <Form<ModalValues>
