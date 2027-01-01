@@ -6,12 +6,12 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Release](https://img.shields.io/badge/release-v0.31.1-blue)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.32.0-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 面向杭州企泰安全科技的内部业务管理平台，覆盖客户、合同、开票、回款、银行对账、统计分析、通知公告与系统治理。
 
-- **当前代码版本**：`v0.31.1`（与 `package.json` 一致）。2026-12-31 完成文档基线重整：纯文档改动，不单独 bump 版本、不触发部署。
+- **当前代码版本**：`v0.32.0`（与 `package.json` 一致）。2027-01-01 完成核心业务与财务分阶段落地：发票申请单号/正式号分离与专票资料门、同合同多票分摊与统一有效已收、银行流水方向/去重/批次与导入模板、对账状态机与快照恢复加固、催收跟进与数据质量在线治理、首次确认时点 `confirmedAt` 与冻结历史账龄快照、合同发布/重开闭环及核心资金并发/锁序治理。详细变更与升级注意事项见 [CHANGELOG](CHANGELOG.md)。
 - **文档入口**：[文档地图](docs/README.md) · [系统架构与业务设计](docs/architecture/DESIGN-v3.md) · [用户手册](docs/user/USER_MANUAL.md) · [部署说明](docs/ops/deploy-current.md) · [更新日志](CHANGELOG.md)
 - **贡献规则**：[AGENTS.md](AGENTS.md)（Claude Code 入口 [CLAUDE.md](CLAUDE.md) 指向同一套规则）
 
@@ -20,11 +20,11 @@
 | 模块 | 当前能力 |
 |---|---|
 | 工作台与全局搜索 | 区间合同/开票净额/回款流量与同期对比、时点应收三类拆分、履约与风险行动、明细钻取；跨客户/合同/发票/回款关键词与自然语言条件搜索 |
-| 客户管理 | 客户 CRUD、负责人转移（ADMIN）、统一社会信用代码校验与未删行唯一、地区/行业/来源筛选、客户 360° 概览、Excel/PDF 导出、软删与回收站恢复 |
-| 合同管理 | 3 态状态机（`DRAFT` / `ACTIVE` / `CLOSED`）、自动发布与完结、合同工作台与续签、五维风险评分、交付物与附件、AI 原件预填与研判、PDF 导出 |
-| 开票与回款 | 发票 6 态流转（提交/撤回/重提/开票/驳回/精确开票后 24 小时内作废/红冲）、票面编辑仅限草稿/已驳回（含 ADMIN）、作废/红冲不自动改写已确认实收、回款 5 态流转、金额与流水号并发校验 |
-| 对账中心 | 银行流水 Excel/CSV 导入、候选评分与自动/建议匹配、确认/手工匹配、取消匹配回滚、忽略与差异处理（写操作限 FINANCE/ADMIN） |
-| 统计分析 | 总览、年度总结、账龄分析（到期日/开票日双基准、快照趋势、未开票合同）、业绩排行（员工/签约人/区域）、异常数据台账；Excel 与打印 PDF 导出 |
+| 客户管理 | 客户 CRUD、负责人转移（ADMIN，编辑页可选 ACTIVE 员工并审计）、6 项开票资料维护与空白归 NULL/敏感字段审计脱敏、统一社会信用代码校验与未删行唯一、地区/行业/来源筛选、客户 360° 概览、Excel/PDF 导出、软删与回收站恢复 |
+| 合同管理 | 3 态状态机（`DRAFT` / `ACTIVE` / `CLOSED`）、手动发布完整性检查与 ADMIN 强制发布（必填原因）/重开闭环、东八区止期次日自动完结、分期计划合计校验与详情只读展示、合同工作台与续签、五维风险评分、交付物与附件、AI 原件预填与研判、PDF 导出 |
+| 开票与回款 | 申请单号（`QT-INV-YYYY-####`）与正式发票号分离（部分唯一含软删占号）、专票资料门、发票 6 态流转、票面编辑全员限草稿/已驳回（含 ADMIN）并双审计、作废/红冲不改写已确认实收、回款 5 态流转与首次确认时点 `confirmedAt`、同合同多票分摊与统一有效已收（R-11 逐票上限、R-12 合同现金口径分离）、自动计划重激活、append-only 催收跟进记录 |
+| 对账中心 | 标准导入模板下载、Excel/CSV/粘贴导入（UTF-8 BOM/GBK 解码、真实物理行号、借贷/方向列与负数支出 `OUT` 正金额、账号+方向+币种六元组去重、导入批次台账与完整明细下载）、候选评分与自动/建议匹配、确认/手工匹配（并发占用唯一与状态机原子条件更新）、取消匹配按完整快照恢复与分摊联动、忽略与差异处理（写操作限 FINANCE/ADMIN） |
+| 统计分析 | 总览、年度总结、账龄分析（到期日/开票日双基准、历史快照冻结与今日刷新、趋势批量计算、统一有效已收与 `confirmedAt` cutoff、未开票合同五方统一净额/生效日口径、`asOf` 时点参数、账龄明细完整分页导出）、业绩排行（员工/签约人/区域）、异常数据在线重分类治理；Excel 与打印 PDF 导出 |
 | 通知与发布记录 | `/messages` 四页签（全部/未读/已读/公告）、SSE 实时推送、抽屉游标加载、公告已读回执与归属管理；头像菜单查看 `AppRelease` 更新日志 |
 | 系统治理 | 员工与 5 步档案向导、固定 5 角色的 DB 动态权限、部门树、字典与 23 项在线参数、系统概览与任务执行、审计/安全审计/留存归档、回收与消息归档、AI 用量与队列 |
 
