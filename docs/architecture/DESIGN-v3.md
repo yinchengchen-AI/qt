@@ -105,6 +105,7 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 
 - **5 个固定角色 code**：`ADMIN`、`SALES`、`FINANCE`、`OPS`、`EXPERT`。`Role` 表虽然有 `createRole` API，但 service 固定抛 403“自定义角色已停用”；系统角色不可删除。修改现有角色权限、名称、描述走角色页与 `ROLE.UPDATE`；`ADMIN` 角色必须保留 `ROLE.READ` 与 `ROLE.UPDATE`，否则拒绝保存。
 - **运行时真源是 DB `Role.permissions`**：`requirePermission` / `hasPermission` 先查 2 秒 TTL 的进程内 `runtimePermissions`（由 session callback / `loadRolePermissions` 从 DB 刷新），未命中才回退 `lib/shared/permissions.ts` 的 `ROLE_PERMISSIONS`。
+- **客户端只消费会话快照**：账龄 `Authority` 使用 `hasPermissionInList(session.user.permissions, ...)`，不再按 `roleCode` 重查静态默认矩阵。角色详情与编辑页的权限矩阵上方均展示只读治理 Alert，说明第一层 DB 权限、service 角色硬门、读开放/写归属及矩阵不能绕过硬门；Alert 使用 AntD v6 `title` API。
 - **跨部署持久化**：日常部署运行 `seed-roles.ts --preserve-permissions`，不覆盖已有角色的 `permissions/name/description`；代码默认权限的新增通过新迁移一次性幂等合入。只有手动无参 `seed-roles` 或全量 `seed` 会重置内置角色权限。
 - **菜单不是安全边界**：侧边栏按 `session.user.permissions` 过滤（`components/layout/menu-config.tsx`），页面与 service 仍各自校验权限；直接把非 ADMIN 角色授 `SYSTEM_*` 或写权限时，要同时核对下表的 service 角色硬门。
 
@@ -152,8 +153,8 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 
 - 合同手动发布（`POST /api/contracts/[id]/publish`）：ADMIN 或有 `CONTRACT.UPDATE` 的合同负责人，正常发布须通过 `checkPublishable` 完整性校验；`force=true` 强制发布仅 ADMIN 且必填非空 reason。强制完结、重新打开（reopen）：仅 ADMIN；合同软删及删除预检：仅 ADMIN 且有 `CONTRACT.DELETE`。
 - 客户负责人转移、合同负责人/签订人改为他人：仅 ADMIN（非 ADMIN 创建合同时负责人只能是本人，ADMIN 默认继承客户负责人）。
-- 发票 `issue/reject/void/red-flush`：仅 FINANCE 或 ADMIN，且有 `INVOICE.UPDATE`；`submit/withdraw/resubmit` 需 `INVOICE.UPDATE`，SALES/EXPERT 还需合同负责人是本人。
-- 回款 `confirm/reconcile/refund/return`：仅 FINANCE 或 ADMIN，且有 `PAYMENT.UPDATE`；`cancel` 需 `PAYMENT.CREATE`，且限创建人本人或 ADMIN/FINANCE（受限角色还受查询归属约束）。
+- 发票 `issue/reject/void/red-flush`：仅 FINANCE 或 ADMIN，且有 `INVOICE.UPDATE`；force 完结补开与 DQ 重分类同样限 FINANCE/ADMIN；`submit/withdraw/resubmit` 需 `INVOICE.UPDATE`，SALES/EXPERT 还需合同负责人是本人。
+- 回款 `confirm/reconcile/refund/return`：仅 FINANCE 或 ADMIN，且有 `PAYMENT.UPDATE`；force 补录与多票分摊编辑同样限 FINANCE/ADMIN；`cancel` 需 `PAYMENT.CREATE`，且限创建人本人或 ADMIN/FINANCE（受限角色还受查询归属约束）。
 - 对账中心的导入、自动/手工匹配、确认匹配、取消匹配、忽略、差异处理：即使资源矩阵给了 `RECONCILIATION.CREATE/UPDATE`，service 仍额外要求 `roleCode` 为 FINANCE 或 ADMIN。
 - 合同附件与交付物另有归属规则（见 §7）；员工档案完整读取限本人 / ADMIN / OPS（OPS 看他人时 `salary` 置空），编辑向导页前端仅允许 ADMIN，service 要求 `USER.UPDATE`。
 - 用户禁用、软删、降级保护：不能对自己执行禁用/软删/降级，不能移除最后一位 ACTIVE ADMIN；管理员踢出他人会话需 `USER.UPDATE`，不能踢自己。

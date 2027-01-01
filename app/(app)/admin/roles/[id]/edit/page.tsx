@@ -11,6 +11,7 @@ import { ErrorBox } from "@/components/ui/callout";
 import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
 import { useGoBack } from "@/lib/client/navigation";
 import { PermissionMatrix, type Permission } from "@/app/(app)/admin/roles/_components/permission-matrix";
+import { PermissionGovernanceNotice } from "@/app/(app)/admin/roles/_components/permission-governance-notice";
 
 const { Text } = Typography;
 
@@ -148,7 +149,7 @@ export default function EditRolePage() {
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          message="ADMIN 锁死护栏"
+          title="ADMIN 锁死护栏"
           description={
             <span>
               ADMIN 角色的 <strong>[角色] 资源</strong> 必须保留 <strong>读+改</strong> 权限,
@@ -185,6 +186,7 @@ export default function EditRolePage() {
         </div>
       </ProCard>
 
+      <PermissionGovernanceNotice />
       <ProCard
         title="权限矩阵"
         extra={
@@ -200,7 +202,7 @@ export default function EditRolePage() {
             type="error"
             showIcon
             style={{ marginTop: 12 }}
-            message="ADMIN 角色的 [角色] 资源缺少 READ 或 UPDATE 权限"
+            title="ADMIN 角色的 [角色] 资源缺少 READ 或 UPDATE 权限"
             description="保存按钮已禁用;勾回 [角色] 资源的读+改后再保存。"
           />
         ) : null}

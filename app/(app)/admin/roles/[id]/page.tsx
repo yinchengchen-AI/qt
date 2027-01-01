@@ -11,6 +11,7 @@ import { ErrorBox } from "@/components/ui/callout";
 import { DateCell } from "@/components/ui/table-cells";
 import { useGoBack } from "@/lib/client/navigation";
 import { PermissionMatrix, type Permission } from "@/app/(app)/admin/roles/_components/permission-matrix";
+import { PermissionGovernanceNotice } from "@/app/(app)/admin/roles/_components/permission-governance-notice";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 
@@ -100,6 +101,7 @@ export default function RoleDetailPage() {
       </ProCard>
 
       <PageHeader level="section" title={`权限矩阵 (${data.permissions.length} 资源)`} />
+      <PermissionGovernanceNotice />
       <ProCard>
         <PermissionMatrix value={data.permissions} readOnly />
       </ProCard>

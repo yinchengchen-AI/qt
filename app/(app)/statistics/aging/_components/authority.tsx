@@ -6,7 +6,7 @@
 
 import type { ReactNode } from "react";
 import { useSession } from "next-auth/react";
-import { hasPermission, RESOURCE, ACTION, type Resource, type Action } from "@/lib/shared/permissions";
+import { hasPermissionInList, RESOURCE, ACTION, type Resource, type Action } from "@/lib/shared/permissions";
 
 type Props = {
   children: ReactNode;
@@ -26,8 +26,7 @@ function parseCode(code: string): { resource?: Resource; action?: Action } {
 
 export function Authority({ children, code, resource, action, fallback = null }: Props) {
   const { data: session } = useSession();
-  const role = session?.user?.roleCode;
-  if (!role) return <>{fallback}</>;
+  if (!session) return <>{fallback}</>;
   let r = resource;
   let a = action;
   if (!r || !a) {
@@ -38,7 +37,7 @@ export function Authority({ children, code, resource, action, fallback = null }:
     }
   }
   if (!r || !a) return <>{children}</>;
-  const allowed = hasPermission(role, r, a);
+  const allowed = hasPermissionInList(session.user.permissions, r, a);
   return <>{allowed ? children : fallback}</>;
 }
 
