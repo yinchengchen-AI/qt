@@ -5,7 +5,7 @@ import type { SessionUser } from "@/lib/types/session";
 import { assertAllowedTestDatabaseUrl } from "@/tests/helpers/test-db-guard";
 import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 import { computeEffectivePaidMap, getEffectivePaidByInvoiceIds, getEffectivePaidForInvoice } from "@/server/services/payment/allocation";
-import { getInvoice, listInvoices } from "@/server/services/invoice/crud";
+import { getInvoice, listInvoices, updateInvoice } from "@/server/services/invoice/crud";
 import { getInvoiceAging, getReceivablePositionDetail } from "@/server/services/statistics";
 import { createPayment, getPayment, paymentAction, refundPaymentInTx } from "@/server/services/payment";
 import { manualMatch, unmatchTransaction } from "@/server/services/reconciliation";
@@ -242,6 +242,22 @@ describe("多票分摊 service：权限、校验、写库规则与统一已收",
     await replacePaymentAllocations(financeUser, p.id, [{ invoiceId: invB.id, amount: "450" }]);
     expect((await getEffectivePaidForInvoice(prisma, invB.id)).toFixed(2)).toBe("800.00");
     expect((await getEffectivePaidForInvoice(prisma, invA.id)).toFixed(2)).toBe("600.00");
+  });
+  it("调小票面 R-11 复检使用有效分摊已收+手工 PLANNED：单行部分分摊不按整笔误拦，多行分摊不漏算", async () => {
+    const { ct } = await mkContract("500000");
+    const invPartial = await mkInvoice(ct, { amount: "1000", status: "DRAFT" });
+    const invMulti = await mkInvoice(ct, { amount: "1000", status: "DRAFT" });
+    const invOther = await mkInvoice(ct, { amount: "5000" });
+    const pPart = await mkPayment(ct, { amount: "1000", status: "CONFIRMED", invoiceId: invPartial.id });
+    await directAlloc(pPart.id, invPartial.id, "300");
+    await updateInvoice(financeUser, invPartial.id, { amount: 500 });
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: invPartial.id } })).amount.toFixed(2)).toBe("500.00");
+    const pMulti = await mkPayment(ct, { amount: "1000", status: "CONFIRMED", invoiceId: null });
+    await directAlloc(pMulti.id, invMulti.id, "400");
+    await directAlloc(pMulti.id, invOther.id, "600");
+    await mkPayment(ct, { amount: "100", status: "PLANNED", invoiceId: invMulti.id });
+    await expect(updateInvoice(financeUser, invMulti.id, { amount: 450 })).rejects.toMatchObject({ status: 422, errorCode: "PAYMENT_OVER_INVOICE" });
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: invMulti.id } })).amount.toFixed(2)).toBe("1000.00");
   });
 });
 describe("生命周期（refund/return/cancel/refundPaymentInTx）与对账联动", () => {

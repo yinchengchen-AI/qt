@@ -127,6 +127,7 @@ API 白名单 ALLOWED（16）          = 上述 17 项去掉 REGION（含归档 
 
 - **三级回退**：`resolveEffective(spec)` 候选顺序为 **DB 覆盖 → 该 spec 声明了 `envKey` 且 env 非空的 env 值（按类型 parse）→ `defaultValue`**。每层用 `spec.schema.safeParse` 校验，失败打 warn 落到下一级，不会让坏值击穿业务。“恢复默认”删除该 key 的 `SystemConfig` 行后回到 env/默认。
 - **`linkage.noInvoiceDays` 消费方**：合同工作台“未开票”待办（按 `startDate` 生效满 N 天且累计有效开票净额 ≤0.01）、合同详情预警与每日联动补盲 job，以及统计分析账龄页“未开票合同”Tab 的默认 `thresholdDays`（该 Tab 未显式传 `thresholdDays` 时读取本参数，按签订日东八区 `businessDayDiff > thresholdDays` 标红；显式 query 参数优先）。因此调大/调小本参数无需改代码或重启，最迟 15 秒缓存 TTL 后在各读取端生效（本进程保存后立即刷新缓存）。
+- **`invoice.overdueRemindDays` 消费方**：`invoice-overdue` 定时提醒任务对无 `dueDate` 发票的“开票满 N 天”回退窗口（有 `dueDate` 的发票仍按到期日次日判逾期），其剩余未收金额按多票有效分摊已收口径（`getEffectivePaidByInvoiceIds`）计算，部分/多票分摊不会按 `Payment.invoiceId` 漏算或误算整笔。
 - **档位类型 `daysList`**：接受 1～5 个 1～365 整数，Zod transform 自动**去重并按从大到小排序**（如 `[7,30,7]` 规范成 `[30,7]`）。
 - **跨字段校验**：保存和重置前基于“当前生效值 + 本次修改”计算合并结果；`ai.budgetMode === "BLOCK"` 时 `ai.monthlyBudgetUsd` 必须是 >0 且 ≤1,000,000 的数值字符串，否则整批拒绝。月 BLOCK 只拦真实上游调用，缓存命中免费放行；日成本上限 `ai.dailyCostLimitUsd` 是独立护栏。
 - **登录锁定参数联动**：`security.userMaxFails` 与 `security.userLockMinutes` 在 `server/auth/login-rate-limit.ts` 的 `recordUserFail` 消费（消费前 `ensureConfigFresh`）。达到 `userMaxFails` 第 N 次失败锁 `userLockMinutes`；继续累加到阈值后一档（`nextCount > userMaxFails`）锁 `max(60 分钟, 4 × userLockMinutes)`。距上次失败超过 30 分钟计数先衰减归零。

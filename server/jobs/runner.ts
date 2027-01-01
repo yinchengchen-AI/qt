@@ -7,6 +7,7 @@ import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import { businessDayDiff, businessIsoDate, startOfBusinessDay } from "@/lib/shared/business-date";
 import { isContractPastEnd } from "@/lib/contract/schedule";
 import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
+import { getEffectivePaidByInvoiceIds } from "@/server/services/payment/allocation";
 
 /**
  * 单个 job 一次执行的统计。
@@ -144,16 +145,9 @@ export async function invoiceOverdueJob(now: Date, admins?: { id: string }[]): P
     return { job: "invoice-overdue", created: 0, scanned, durationMs: Date.now() - t0 };
   }
 
-  // 一次 groupBy 拿所有候选发票的"已确认回款"合计
+  // 一次批量读取所有候选发票的有效分摊已收（有 allocation 按行、无 allocation 回退 invoiceId 整笔）
   const invoiceIds = eligible.map((inv) => inv.id);
-  const paidAgg = await prisma.payment.groupBy({
-    by: ["invoiceId"],
-    where: { invoiceId: { in: invoiceIds }, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null },
-    _sum: { amount: true }
-  });
-  const paidByInvoice = new Map(
-    paidAgg.map((p) => [p.invoiceId, new Prisma.Decimal(p._sum.amount ?? 0)])
-  );
+  const paidByInvoice = await getEffectivePaidByInvoiceIds(prisma, invoiceIds);
 
   // 一次 findMany 拿今天所有 INVOICE_OVERDUE_PAYMENT 消息,再 JS 里按 link.id 过滤
   // (Prisma JsonFilter 不支持路径 in,改用"拉全量 + JS 过滤")

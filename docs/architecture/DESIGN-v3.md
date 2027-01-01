@@ -406,7 +406,7 @@ AI 是可选增强，不是主流程硬依赖：
 | 分组 | `code` | 说明与节流 |
 |---|---|---|
 | 合同提醒与状态 | `contract-expiring` | 生效合同到期前档位（默认 30/7/1 天）提醒负责人+ADMIN，按日去重 |
-| | `invoice-overdue` | 有 `dueDate` 按东八区到期日次日逾期判定，无 `dueDate` 回退 `actualIssueDate` 满 `invoice.overdueRemindDays`（默认 30）且未收余额 >0.01；排除 `NO_INVOICE_REQUIRED` 隔离项，提醒负责人+ADMIN+FINANCE，按东八区日期 `entityKey` 去重且按真实插入数计 `created` |
+| | `invoice-overdue` | 有 `dueDate` 按东八区到期日次日逾期判定，无 `dueDate` 回退 `actualIssueDate` 满 `invoice.overdueRemindDays`（默认 30）且未收余额 >0.01；未收余额按统一有效分摊已收口径（`getEffectivePaidByInvoiceIds`：分摊行优先、无分摊回退 `invoiceId` 整笔）计算 `remaining`，多票分摊足额不再误提醒、部分分摊通知准确本票剩余；排除 `NO_INVOICE_REQUIRED` 隔离项，提醒负责人+ADMIN+FINANCE，按东八区日期 `entityKey` 去重且按真实插入数计 `created` |
 | | `contract-auto-publish` | 扫描并自动发布满足条件的 DRAFT 合同 |
 | | `contract-auto-complete` | 扫描并完结过期且开票/回款双足额 ACTIVE 合同 |
 | | `contract-stale-notify` | 过期未结清（未足额回款或待补票）提醒负责人+ADMIN，按日去重；不强关 |

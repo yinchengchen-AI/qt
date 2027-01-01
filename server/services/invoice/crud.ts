@@ -16,7 +16,6 @@ import {
   INVOICE_LIMIT_COUNTED_STATUSES,
 } from "@/lib/invoice/amounts";
 import { assertTrustedLegacyAttachments, resolveAttachmentSnapshots } from "@/server/services/attachment/snapshot";
-import { manualPlannedPaymentWhere } from "@/lib/payment/policy";
 import { audit } from "@/server/audit";
 import { isInvoiceNumberUniqueConflict } from "@/server/services/invoice/unique-conflict";
 import { parseFlexibleBoundary } from "@/server/services/statistics/period";
@@ -446,20 +445,10 @@ export async function updateInvoice(user: SessionUser, id: string, input: Invoic
           422
         );
       }
-      // 改小金额时复检 R-11（已确认/已对账 + 手工在途 PLANNED，不含系统预建计划）
+      // 改小金额时复检 R-11（有效分摊已收 + 手工在途 PLANNED，不含系统预建计划）
       if (new Prisma.Decimal(newAmount.toString()).lessThan(current.amount.toString())) {
-        const paymentSum = await tx.payment.aggregate({
-          where: {
-            invoiceId: id,
-            deletedAt: null,
-            OR: [
-              { status: { in: ["CONFIRMED", "RECONCILED"] } },
-              manualPlannedPaymentWhere(),
-            ]
-          },
-          _sum: { amount: true }
-        });
-        const sumAmt = new Prisma.Decimal(paymentSum._sum.amount?.toString() ?? "0");
+        const occupiedMap = await getInvoiceOccupiedByInvoiceIds(tx, [id]);
+        const sumAmt = occupiedMap.get(id) ?? new Prisma.Decimal(0);
         if (sumAmt.greaterThan(new Prisma.Decimal(newAmount.toString()).plus(TOL))) {
           throw new ApiError(
             ERROR_CODES.PAYMENT_OVER_INVOICE,

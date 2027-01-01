@@ -26,7 +26,7 @@ const mockState = vi.hoisted(() => ({
     deletedAt: Date | null;
     contract: { ownerUserId: string };
   }>,
-  payments: [] as Array<{ invoiceId: string; amount: number | { toString(): string }; status: string }>,
+  payments: [] as Array<{ invoiceId: string | null; amount: number | { toString(): string }; status: string; allocations?: Array<{ invoiceId: string; amount: number | { toString(): string } }> }>,
   messages: [] as Array<{
     type: string;
     receiverUserId: string;
@@ -68,12 +68,41 @@ vi.mock("@/server/db/prisma", () => {
         })
       },
       payment: {
+        findMany: vi.fn(async (args: {
+          where?: {
+            status?: { in?: string[] };
+            OR?: Array<{
+              invoiceId?: { in?: string[] };
+              allocations?: { some?: { invoiceId?: { in?: string[] } } };
+            }>;
+          };
+        }) => {
+          const statusSet = args.where?.status?.in ? new Set(args.where.status.in) : null;
+          const ors = args.where?.OR;
+          return mockState.payments
+            .filter((p) => {
+              if (statusSet && !statusSet.has(p.status)) return false;
+              if (!ors || ors.length === 0) return true;
+              return ors.some((cond) => {
+                const directIds = cond.invoiceId?.in;
+                if (directIds && p.invoiceId && directIds.includes(p.invoiceId)) return true;
+                const allocIds = cond.allocations?.some?.invoiceId?.in;
+                if (allocIds) return (p.allocations ?? []).some((a) => allocIds.includes(a.invoiceId));
+                return false;
+              });
+            })
+            .map((p) => ({
+              invoiceId: p.invoiceId,
+              amount: p.amount,
+              allocations: (p.allocations ?? []).map((a) => ({ invoiceId: a.invoiceId, amount: a.amount })),
+            }));
+        }),
         groupBy: vi.fn(async (args: { where: { invoiceId?: { in: string[] }; status?: { in: string[] } } }) => {
           const inSet = new Set(args.where.invoiceId?.in ?? []);
           const statusSet = new Set(args.where.status?.in ?? []);
           const sums = new Map<string, number>();
           for (const p of mockState.payments) {
-            if (!inSet.has(p.invoiceId)) continue;
+            if (!p.invoiceId || !inSet.has(p.invoiceId)) continue;
             if (!statusSet.has(p.status)) continue;
             const amt = Number(p.amount.toString());
             sums.set(p.invoiceId, (sums.get(p.invoiceId) ?? 0) + amt);
@@ -241,6 +270,19 @@ describe("invoiceOverdueJob", () => {
     mockState.payments = [{ invoiceId: "inv-1", amount: 1000, status: "CONFIRMED" }];
     const r = await invoiceOverdueJob(now);
     expect(r.created).toBe(0);
+  });
+  it("多票分摊口径：分摊足额的发票不提醒，部分分摊发票 payload.remaining 为本票剩余额", async () => {
+    mockState.invoices = [invoice("inv-m1", "u-owner", 1000, 35), invoice("inv-m2", "u-owner", 1000, 35)];
+    mockState.payments = [{
+      invoiceId: null,
+      amount: 1200,
+      status: "CONFIRMED",
+      allocations: [{ invoiceId: "inv-m1", amount: 1000 }, { invoiceId: "inv-m2", amount: 200 }],
+    }];
+    const r = await invoiceOverdueJob(now);
+    expect(r.created).toBe(1);
+    expect(mockState.emitted).toHaveLength(1);
+    expect(mockState.emitted[0]?.payload).toMatchObject({ invoiceId: "inv-m2", remaining: "800.00" });
   });
 
   it("同发票同日第二次跑 → created=0 (按 entityId 维度去重)", async () => {

@@ -93,6 +93,7 @@ const harness = vi.hoisted(() => {
       status: string;
       receivedAt: Date;
       deletedAt: Date | null;
+      allocations?: Array<{ invoiceId: string; amount: number }>;
     }>,
     messages: [] as Array<{
       type: string;
@@ -240,11 +241,30 @@ vi.mock("@/server/db/prisma", () => {
       })
     },
     payment: {
-      findMany: vi.fn(async (args: { where?: { contractId?: string; deletedAt?: null } }) =>
-        s.payments.filter((p) =>
-          (args.where?.contractId === undefined || p.contractId === args.where.contractId) &&
-          (args.where?.deletedAt === undefined || p.deletedAt === args.where.deletedAt)
-        )
+      findMany: vi.fn(async (args: {
+        where?: {
+          contractId?: string;
+          deletedAt?: null;
+          status?: { in?: string[] };
+          OR?: Array<{
+            invoiceId?: { in?: string[] };
+            allocations?: { some?: { invoiceId?: { in?: string[] } } };
+          }>;
+        };
+      }) =>
+        s.payments
+          .filter((p) =>
+            (args.where?.contractId === undefined || p.contractId === args.where.contractId) &&
+            (args.where?.deletedAt === undefined || p.deletedAt === args.where.deletedAt) &&
+            (!args.where?.status?.in || args.where.status.in.includes(p.status)) &&
+            (!args.where?.OR?.length || args.where.OR.some((cond) => {
+              const directIds = cond.invoiceId?.in;
+              if (directIds && p.invoiceId && directIds.includes(p.invoiceId)) return true;
+              const allocIds = cond.allocations?.some?.invoiceId?.in;
+              return allocIds ? (p.allocations ?? []).some((a) => allocIds.includes(a.invoiceId)) : false;
+            }))
+          )
+          .map((p) => ({ ...p, allocations: p.allocations ?? [] }))
       ),
       groupBy: vi.fn(async (args: {
         by: string[];
