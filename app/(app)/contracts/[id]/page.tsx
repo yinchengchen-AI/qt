@@ -725,7 +725,6 @@ export default function ContractDetailPage() {
         okText="确认发布"
         cancelText="取消"
         confirmLoading={publishSubmitting}
-        okButtonProps={{ disabled: eligibility !== null && !eligibility.eligible && !(isAdmin && publishForce) }}
         onOk={() => void submitPublish()}
         onCancel={() => {
           if (publishSubmitting) return;

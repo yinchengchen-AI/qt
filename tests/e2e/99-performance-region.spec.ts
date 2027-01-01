@@ -65,7 +65,11 @@ async function createRegionFixture(page: Page) {
   expect(contractRes.ok()).toBeTruthy();
   const contractBody = await contractRes.json();
   expect(contractBody.code).toBe(0);
-  const pub = await page.request.post(`/api/contracts/${contractBody.data.id}/publish`, { data: {} });
+  // 正常发布要求 checkPublishable (含附件 ≥1); 本用例专测区域排行而非发布门槛,
+  // 用 ADMIN 强制发布跳过完整性校验 (仍要求 DRAFT)
+  const pub = await page.request.post(`/api/contracts/${contractBody.data.id}/publish`, {
+    data: { force: true, reason: "E2E 链路准备: 强制发布测试合同" }
+  });
   expect(pub.ok()).toBeTruthy();
 }
 

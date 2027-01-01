@@ -68,8 +68,11 @@ async function createAndPublishContract(request: APIRequestContext, adminCookie:
   const contractId = contractJson.data.id as string;
   createdContractIds.push(contractId);
 
+  // 正常发布要求 checkPublishable (含附件 ≥1); 本用例专测编辑权限而非发布门槛,
+  // 用 ADMIN 强制发布跳过完整性校验 (仍要求 DRAFT)
   const publishRes = await request.post(`/api/contracts/${contractId}/publish`, {
-    headers: { cookie: adminCookie }
+    headers: { cookie: adminCookie, "content-type": "application/json" },
+    data: { force: true, reason: "E2E 链路准备: 强制发布测试合同" }
   });
   const publishJson = await publishRes.json();
   expect(publishJson.code, `publish contract: ${JSON.stringify(publishJson)}`).toBe(0);

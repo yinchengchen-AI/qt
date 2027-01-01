@@ -11,6 +11,9 @@ import { computeNextAutoTitle, toSafeName } from "@/lib/client/use-contract-titl
 
 const labels = new Map([["CONSULTING", "管理咨询"]]);
 
+// 未传 signDate 时使用当前年, 不能把期望值写死成某个具体年份 (跨年必挂)
+const CURRENT_YEAR_TITLE = `碧海建设集团有限公司${new Date().getFullYear()}年管理咨询合同`;
+
 describe("toSafeName", () => {
   it("字符串原样 trim 首尾空白", () => {
     expect(toSafeName("  hello  ")).toBe("hello");
@@ -87,7 +90,7 @@ describe("computeNextAutoTitle — 正常路径", () => {
         overrides: { customerName: "碧海建设集团有限公司" },
         serviceTypeLabelByCode: labels
       })
-    ).toBe("碧海建设集团有限公司2026年管理咨询合同");
+    ).toBe(CURRENT_YEAR_TITLE);
   });
 
   it("当前标题 = lastAutoFilled → 视为可覆盖,生成新标题", () => {
@@ -98,7 +101,7 @@ describe("computeNextAutoTitle — 正常路径", () => {
         lastAutoFilled: "旧标题",
         serviceTypeLabelByCode: labels
       })
-    ).toBe("碧海建设集团有限公司2026年管理咨询合同");
+    ).toBe(CURRENT_YEAR_TITLE);
   });
 
   it("当前标题 ≠ lastAutoFilled → 视为用户手动改过,返回 null 不覆盖", () => {

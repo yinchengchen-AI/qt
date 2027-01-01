@@ -21,6 +21,7 @@ import { useUserName } from "@/lib/client/user-lookup";
 import { ZHEJIANG_DIVISIONS } from "@/lib/shared/china-divisions";
 import { isValidCreditCode } from "@/lib/customer/credit-code";
 import { applyApiFormError } from "@/lib/client/form-error";
+import { buildCustomerFormPayload } from "@/lib/customer/form-payload";
 import { codesForDivisionLabels, labelsForDivisionCodes, mergeRegionIntoAddress } from "@/lib/customer/region-form";
 
 export type CustomerFormValues = {
@@ -113,18 +114,16 @@ export function CustomerForm(props: Props) {
         }}
         onFinish={async (values) => {
           if (submitting) return false;
-          const { region, ...rest } = values;
+          const region = values.region;
           const labels = labelsForDivisionCodes(ZHEJIANG_DIVISIONS, region ?? []) ?? [];
-          const payload: CustomerFormValues = {
-            ...rest,
+          const rawValues = (formRef.current?.getFieldsValue?.(true) ?? {}) as Record<string, unknown>;
+          const payload = buildCustomerFormPayload(values, rawValues, {
+            isAdmin,
             province: labels[0] ?? "",
             city: labels[1] ?? "",
             district: labels[2] || undefined,
             town: labels[3] || undefined
-          };
-          // 非 ADMIN 不显示负责人控件, 提交也必须剥离 ownerUserId
-          // (避免把 initialValues 里的只读值原样回传触发服务端 403)
-          if (!isAdmin) delete payload.ownerUserId;
+          }) as unknown as CustomerFormValues;
           setSubmitting(true);
           try {
             const res = await onSubmit(payload);

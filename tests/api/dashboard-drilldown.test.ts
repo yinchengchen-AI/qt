@@ -238,7 +238,8 @@ describe("Dashboard 钻取与卡片同源对账", () => {
 
   it("行级隔离与逐资源权限：SALES 钻取不含他人单据，缺资源 READ 返回 403", async () => {
     sessionHolder.actor = salesA;
-    const res = await drilldownRoute(new Request("http://localhost/api/dashboard/drilldown?type=contract-sign&range=month&pageSize=50"));
+    // 路由走真实当前时间, range=month 会随跨月/跨年漂移; 用覆盖 FIXED_NOW 的显式区间, 保持用例与时间无关
+    const res = await drilldownRoute(new Request("http://localhost/api/dashboard/drilldown?type=contract-sign&from=2026-12-01&to=2026-12-31&pageSize=50"));
     expect(res.status).toBe(200);
     const body = await res.json();
     const ids = body.data.items.map((i: { id: string }) => i.id);
