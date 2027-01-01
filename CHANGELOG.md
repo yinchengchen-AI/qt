@@ -89,9 +89,25 @@
 
 ### 验证
 
-两条主线合并前均已分别通过全量 typecheck/lint/Vitest/生产构建/迁移重放与 Playwright 验收（财务分支在独立 worktree、年度回顾在隔离库 `qt_biz_ci_test` 实测 315 文件 2,330 用例全过）。**合并后提交的最终全量门禁与合并代码浏览器验收结果在发版前实测并更新到本段。**
+以下结果均在两条主线合并后的最终代码提交上实测（代码/测试提交 `ae32e0a4`；其后仅追加纯 `CHANGELOG.md` 发布说明提交，已用 `git diff` 核实产品代码、测试与迁移零差异）：
 
-
+- **代码门禁与生产构建**：`npm run typecheck`（退出码 0）、`npm run lint`（退出码 0）、`npm run build`（退出码 0，Next 16 Turbopack 编译 9.2s，含 `/annual-review/[year]` 与 `/api/annual-review/*` 路由；仓库 `ignoreBuildErrors` 由独立 typecheck 兜底）。
+- **全量 Vitest**（显式 `DATABASE_URL` 指向隔离库 `/qt_biz_ci_test`、默认 `hookTimeout` 配置、机器无并发构建/迁移负载）：**323 个测试文件、2356 个用例全部通过（0 failed / 0 skipped，退出码 0，耗时 87.19s）**。曾有一次与后台迁移演练并发跑出的单文件 `beforeAll` 超时，已在无并发负载下用两次全量运行（88.22s 与 87.19s）证实为环境并发抖动而非代码缺陷。
+- **迁移双路径与 `qt_app` 权限演练**（`qt_app` 角色均已预建）：
+  - 全新库 0→74（`migrate-deploy.sh`）：一次通过，`prisma migrate status` = `Database schema is up to date!`；`_prisma_migrations` finished 目录数 74、未解决 failed = 0、`1300–1306` + `202701010001` 共 8 个新迁移全 finished；`PaymentAllocation`、`BankImportBatch`、`AnnualReviewUserState` 对 `qt_app` 的 SELECT/INSERT/UPDATE/DELETE 权限全部 `true`，`SET LOCAL ROLE qt_app` 对三表运行时增删改查实测成功且 `ROLLBACK` 零残留；`Invoice.applicationNo` NULL 数 = 0。
+  - 模拟生产 66→74（严格按 `scripts/prod/deploy.sh` 原样顺序：先 `npx prisma db execute --file scripts/shared/pre-migrate-invoice-app.sql`（`MIGRATION_DATABASE_URL` owner 连接），再 `DATABASE_URL="$MIGRATION_DATABASE_URL" npx prisma migrate deploy`）：在精确 66 迁移基线注入 `'INV-A'` 与 `' INV-A '` 两条 `BTRIM` 冲突发票，`migrate deploy` **一次通过退出码 0、未走 20260630 fallback**；升级后两条 `applicationNo` 分别为 `INV-A`、`APP-sim_i2`，`applicationNo` NULL=0；旧全表 `Invoice_invoiceNo_key` 约束已移除、部分唯一索引 `WHERE ("invoiceNo" IS NOT NULL)` 生效（实测插入两条 `invoiceNo=NULL` 成功、重复非空正式号触发 `unique_violation` 被拒）；预兼容 SQL 重复执行纯 no-op 不改已回填值；8 个新迁移全部 finished、未解决 failed=0；`qt_app` 对三张新表增删改查实测全通过且回滚零残留。
+- **合并后 Playwright 与真实浏览器验收**（隔离 worktree 以生产构建 `next start` 跑在 `3126` 端口，服务与 Playwright 进程均只连从 `/qt_biz_ci_test` 克隆出的专用库 `qt_biz_ci_e2e_verify`，已核实服务器连接不触及本地日常库 `/qt_biz`）：
+  - `tests/e2e/30-annual-review.spec.ts` 三项目（chromium / ipad-portrait / iphone-13）：**11 passed / 10 skipped / 0 failed**（10 个均为 spec 内显式声明的桌面专属条件跳过，桌面项目对应全部执行）。
+  - 自定义真实后端与真实数据库端到端脚本（非 mock 数据）：**5/5 通过**——ADMIN 实名榜返回且带 `Cache-Control: private, no-store`、SALES `topCustomers`/`teams.topOwners` 由服务端返回 `null`；未来年份 API 返回 `400 VALIDATION_FAILED` 且页面路由返回 `404`；真实 PG 上首次 `prompt` 认领 `shouldPrompt=true` → 同会话第二次 `false` 且 `lastPromptedSessionVersion` 精确落库、`POST state` strict Zod 拒绝多余字段且不改变数据、`optOut` false→true 后不再弹；浏览器播放器 `start` 与末幕 `complete` 均真实完成 NULL→非空落库；桌面 Chrome 与移动端 WebKit（390px）舞台切幕/暂停/触控正常，`pageerror=0`；测试状态行快照恢复后基线零丢失、新增零残留。
+  - 财务 UI 回归 `03-finance-flow.spec.ts` + `05-invoice-payment-flow.spec.ts`（chromium）：**11 passed / 0 failed**（覆盖财务各页可达、客户/合同创建与强制发布准备、UI 新建开票自动生成 `QT-INV-YYYY-####` 申请单号、提交与录入 20 位正式号确认开票、UI 登记回款、确认并对账）。
+  - 移动端 PWA `20-mobile-pwa.spec.ts`（三项目）：**10 passed / 5 skipped / 0 failed**（5 个均为文件内既有的手机/非手机视口条件跳过；含 `20.3` 手机底部导航消息跳转、`20.5` 平板不渲染手机底部导航、manifest 与 `/sw.js` 可达）。
+  - 真实账号密码登录主链路 `01-admin-full-flow.spec.ts`（chromium）：**9 passed / 0 failed**（含表单提交、列表检索、工作台/消息/公告/统计页）。桌面与手机年度回顾截图已人工核查，全屏 Portal 舞台无底部导航遮挡、控制栏无重叠。
+- **合并后 E2E 隔离加固（发版前实测发现并修复，仅测试侧改动、生产代码零改动）**：
+  - `tests/e2e/30-annual-review.spec.ts` 增加 `test.use({ serviceWorkers: "block" })`：生产构建 `PwaRegister` 会注册 `/sw.js`，WebKit 受控页面的透传请求会绕过 `page.route` 使 `/api/annual-review/2026` mock 漏拦截打到真实后端（已在 `next start` 下复现 ipad/iphone 2 例失败并验证修复后全过）。
+  - 新增 `tests/e2e/_global-setup.ts` 并挂入 `playwright.config.ts#globalSetup`：对 5 个种子测试账号按活动年份幂等写入 `lastPromptedSessionVersion = sessionVersion`（不改 `completedAt`/`optOut`），消除 1 月邀请弹窗在旧 E2E 用例首屏遮罩拦截点击的顺序依赖（已在 `next start` 下复现 `05.2` 表单、`20.3` 底部导航被弹窗拦截并验证修复后全过）；同时增加 E2E `DATABASE_URL` 隔离库守卫（仅放行 loopback `/qt_biz_ci_*` 或 GitHub Actions loopback 临时库，拒绝本地日常 `/qt_biz`）。
+  - 补充非阻塞观察：`server/services/annual-review/prompt.ts` 有意采用“先 `create` 撞 P2002 捕获降级再 `updateMany`”的并发幂等模式（已有 12 并发集成测试锁定语义），但 Prisma 客户端全局 `log: ['error']` 会把已捕获的 P2002 也打印到服务端日志；接口与状态结果正确，本次不改变该并发实现。
+- **发版前保护与 `publish` 预检**：生产当前 HEAD 为 `v0.31.1`（`ae052a53`）、`git status` 干净、`qt-app.service` active、`_prisma_migrations` 未解决 failed=0、线上尚无 `v0.32.0` 的 `AppRelease`。已执行生产手动备份 `qt_biz_20270101_214535.dump`（12,782,424 字节，`last-backup.json` `ok=true, minioMirrored=true`），并在备份脚本之外独立复跑 `pg_restore --list`（360 条目通过）与 `mc stat` 远端对象核验（OK）；已建手工回滚分支 `rollback-backup-20270101214556` 指向 `ae052a53`（注意回滚不回滚 DB，本次迁移均为增量前向）。已记录线上基线：`Role.permissions` 聚合 md5 `01a858d1967747b4bdba8c31d261e326`、角色数 5、未软删用户数 52。`publish` 纯函数预检 `planFromTag` = `v0.31.1`、`gitCommitCount` 54、无发版噪音 commit 混入，`title/summary/content` 长度（23/33/1810）均远低于 `200/500/10000` 上限。
+- **发布边界**：用户已明确指令“年度回顾已完成，推送并部署”，本次按该授权执行非强制 `git push`（`main` 与 annotated tag `v0.32.0`）并运行 `./scripts/prod/remote-deploy.sh` 标准生产部署；绝不使用 `--force`，不修改任何已提交迁移 SQL。
 
 ## v0.31.1(2026-12-31)消息归档 qt_app GRANT 权限回填热修
 
