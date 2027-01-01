@@ -532,6 +532,7 @@ model Invoice {
   attachmentRefs    Attachment[]              @relation("InvoiceAttachments")
   dunningNotes      DunningNote[]
   dataQualityIssues InvoiceDataQualityIssue[]
+  allocations       PaymentAllocation[]
 
   @@index([status])
   @@index([actualIssueDate])
@@ -586,6 +587,7 @@ model Payment {
 
   // 对账中心: 关联的银行流水
   bankTransactions BankTransaction[]
+  allocations      PaymentAllocation[]
 
   @@index([invoiceId])
   @@index([contractId])
@@ -593,6 +595,22 @@ model Payment {
   @@index([receivedAt])
   @@index([customerId])
   @@index([origin, status])
+}
+
+// 回款对发票的有效分摊（同一合同内；按回款逐笔决定已收归属：有行按行、无行回退 invoiceId 全额）
+model PaymentAllocation {
+  id          String    @id @default(cuid())
+  paymentId   String
+  payment     Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoiceId   String
+  invoice     Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  amount      Decimal   @db.Decimal(18, 2)
+  createdById String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([paymentId, invoiceId])
+  @@index([invoiceId])
 }
 
 // =====================================================

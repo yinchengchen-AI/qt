@@ -115,6 +115,7 @@ END $$;
 | 69 | `202612311302_invoice_app_and_customer_invoice_profile` | Invoice 增加全表唯一 `applicationNo` 申请单号（存量回填 `COALESCE(NULLIF(BTRIM(invoiceNo),''),'APP-'||id)`），`invoiceNo` 正式号改可空并降级为仅约束非空值的部分唯一索引（软删行仍占号）；Customer 新增 6 个可空开票资料字段 | `Invoice`、`Customer` |
 | 70 | `202612311303_normalize_blank_invoice_no` | 历史空串/纯空格 `invoiceNo` 归一为 NULL（避免占住 #69 部分唯一索引槽位；幂等短锁事务） | `Invoice` |
 | 71 | `202612311304_reconciliation_hardening` | BankTransaction 新增 `direction`（IN/OUT）/`accountNo` 与 4 个 unmatch 回滚快照列；去重改为 `BankTx_Dedupe_Key`（账号+流水号+日期+金额+方向+币种）六元组唯一；预清理重复占用后建 `BankTransaction_active_payment_uidx` 活跃回款占用部分唯一索引；新增无外键导入批次台账表 `BankImportBatch`（存量按批次聚合回填并 GRANT qt_app） | `BankTransaction`、`BankImportBatch` |
+| 72 | `202612311305_payment_allocations` | 重建多票分摊表 `PaymentAllocation`（`(paymentId, invoiceId)` 唯一、`invoiceId` 索引、双向 `onDelete: Cascade` FK、`qt_app` 幂等 GRANT）；回填存量未软删 `CONFIRMED/RECONCILED` 且 `invoiceId` 非空回款为整笔分摊（`id='pa_'||paymentId`，`ON CONFLICT DO NOTHING` 幂等） | `PaymentAllocation`、`Payment`、`Invoice` |
 
 ## 4. 三个特别需要记住的历史点
 
