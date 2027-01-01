@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
+import { lockPaymentInvoiceScopeInTx } from "./allocation";
 
 const ACTIVE_MATCH_STATUSES = ["AUTO_MATCHED", "CONFIRMED_MATCHED", "MANUAL_MATCHED"] as const;
 
@@ -23,10 +24,6 @@ export async function lockAndAssertRefundableNoMatch(
   tx: Prisma.TransactionClient,
   info: { id: string; contractId: string; invoiceId: string | null },
 ): Promise<void> {
-  await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${info.contractId} FOR UPDATE`;
-  if (info.invoiceId) {
-    await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${info.invoiceId} FOR UPDATE`;
-  }
-  await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${info.id} FOR UPDATE`;
+  await lockPaymentInvoiceScopeInTx(tx, info);
   await assertPaymentNotMatchedForRefund(tx, info.id);
 }

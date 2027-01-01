@@ -170,3 +170,46 @@ export async function assertInvoicePaidLimitInTx(
     }
   }
 }
+
+export function collectSortedInvoiceIds(
+  ...lists: ReadonlyArray<ReadonlyArray<string | null | undefined>>
+): string[] {
+  const set = new Set<string>();
+  for (const list of lists) {
+    for (const id of list) {
+      if (typeof id === "string" && id.length > 0) set.add(id);
+    }
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+/** 按 id 字典序逐行锁 Invoice（避免并发批次以不同顺序锁多票造成死锁）。 */
+export async function lockInvoicesSortedForUpdate(
+  tx: Prisma.TransactionClient,
+  invoiceIds: readonly string[],
+): Promise<void> {
+  for (const id of collectSortedInvoiceIds(invoiceIds)) {
+    await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${id} FOR UPDATE`;
+  }
+}
+/**
+ * 通用回款资金作用域行锁（严格顺序：Contract → Invoice 按 id 排序（含当前分摊票与 invoiceId 并集）→ Payment）。
+ * 合同锁持有期间，所有经 replacePaymentAllocations 的分摊写入都无法并发改动该合同下 allocation 集，
+ * 因而这里在 Contract 锁内读取的并集即完整锁集合。返回受影响发票 id 有序列表。
+ */
+export async function lockPaymentInvoiceScopeInTx(
+  tx: Prisma.TransactionClient,
+  info: { id: string; contractId: string; invoiceId: string | null },
+): Promise<string[]> {
+  await tx.$queryRaw`SELECT "id" FROM "Contract" WHERE "id" = ${info.contractId} FOR UPDATE`;
+  const allocRows = await tx.paymentAllocation.findMany({
+    where: { paymentId: info.id },
+    select: { invoiceId: true },
+  });
+  const invoiceIds = collectSortedInvoiceIds(
+    [info.invoiceId],
+    allocRows.map((r) => r.invoiceId),
+  );
+  await lockInvoicesSortedForUpdate(tx, invoiceIds);
+  await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${info.id} FOR UPDATE`;
+  return invoiceIds;
+}

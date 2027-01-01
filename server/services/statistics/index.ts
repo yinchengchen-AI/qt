@@ -14,6 +14,7 @@ import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
+import { getEffectivePaidByInvoiceIds } from "@/server/services/payment/allocation";
 import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
   AGING_BUCKET_KEYS,
@@ -341,18 +342,7 @@ async function getAgingBaseRows(
     }
   });
   const dqMap = await getOpenAgingExcludedIssues(invoices.map((i) => i.id));
-  const paid = await prisma.payment.groupBy({
-    by: ["invoiceId"],
-    where: {
-      invoiceId: { in: invoices.map((i) => i.id) },
-      status: { in: ["CONFIRMED", "RECONCILED"] },
-      deletedAt: null,
-      receivedAt: { lte: now }
-    },
-    _sum: { amount: true }
-  });
-  const paidMap = new Map<string, number>();
-  for (const p of paid) paidMap.set(p.invoiceId!, Number(p._sum.amount ?? 0));
+  const paidMap = await getEffectivePaidByInvoiceIds(prisma, invoices.map((i) => i.id), { receivedAtLte: now });
 
   const rows: AgingRow[] = [];
   const positionEntries: ReceivablePositionEntry[] = [];
@@ -610,19 +600,8 @@ async function getAgingByDimensionGrouped(
   });
   if (invoices.length === 0) return [];
   const dqMap = await getOpenAgingExcludedIssues(invoices.map((i) => i.id));
-  // 2) 一次 groupBy 拿所有"仍生效回款"
-  const paid = await prisma.payment.groupBy({
-    by: ["invoiceId"],
-    where: {
-      invoiceId: { in: invoices.map((i) => i.id) },
-      status: { in: ["CONFIRMED", "RECONCILED"] },
-      deletedAt: null,
-      receivedAt: { lte: asOf }
-    },
-    _sum: { amount: true }
-  });
-  const paidMap = new Map<string, number>();
-  for (const p of paid) paidMap.set(p.invoiceId!, Number(p._sum.amount ?? 0));
+  // 2) 批量取有效分摊已收（有分摊按分摊行、无分摊回退 invoiceId 全额，绝不双算）
+  const paidMap = await getEffectivePaidByInvoiceIds(prisma, invoices.map((i) => i.id), { receivedAtLte: asOf });
   // 3) 在内存里算 days/remaining/bucket, 然后按 dim key 聚合
   const now = asOf;
   const agg = new Map<string, AgingDimensionRow>();
@@ -897,20 +876,11 @@ async function getInvoiceAgingForDate(
     return { bucket0_30: 0, bucket31_60: 0, bucket61_90: 0, bucket90: 0, dataQualityExcluded: 0 };
   }
   const dqMap = await getOpenAgingExcludedIssues(invoices.map((i) => i.id));
-  const paid = await prisma.payment.groupBy({
-    by: ["invoiceId"],
-    where: {
-      invoiceId: { in: invoices.map((i) => i.id) },
-      status: { in: ["CONFIRMED", "RECONCILED"] },
-      // asOf 当日 23:59:59 之前已到账的回款都算"已到账" — 避免 UTC 0 点切分
-      // 把当天已发生但晚于 0 点的回款漏掉,导致趋势在边界日跳变.
-      receivedAt: { lte: endOfDayUtc(asOf) },
-      deletedAt: null
-    },
-    _sum: { amount: true }
-  });
-  const paidMap = new Map<string, number>();
-  for (const p of paid) paidMap.set(p.invoiceId!, Number(p._sum.amount ?? 0));
+  const paidMap = await getEffectivePaidByInvoiceIds(
+    prisma,
+    invoices.map((i) => i.id),
+    { receivedAtLte: endOfDayUtc(asOf) },
+  );
 
   const out = { bucket0_30: 0, bucket31_60: 0, bucket61_90: 0, bucket90: 0, dataQualityExcluded: 0 } as TrendBucket;
   for (const inv of invoices) {
@@ -964,20 +934,10 @@ export async function getAnnualAgingAt(user: SessionUser, asOf: Date): Promise<A
   });
   if (invoices.length === 0) return empty;
 
-  const [dqMap, paid] = await Promise.all([
+  const [dqMap, paidMap] = await Promise.all([
     getOpenAgingExcludedIssues(invoices.map((invoice) => invoice.id)),
-    prisma.payment.groupBy({
-      by: ["invoiceId"],
-      where: {
-        invoiceId: { in: invoices.map((invoice) => invoice.id) },
-        status: { in: ["CONFIRMED", "RECONCILED"] },
-        receivedAt: { lte: asOf },
-        deletedAt: null
-      },
-      _sum: { amount: true }
-    })
+    getEffectivePaidByInvoiceIds(prisma, invoices.map((invoice) => invoice.id), { receivedAtLte: asOf }),
   ]);
-  const paidMap = new Map(paid.map((row) => [row.invoiceId, new Prisma.Decimal(row._sum.amount ?? 0)]));
   const customerMap = new Map<string, { name: string; total: Prisma.Decimal; over90: Prisma.Decimal; count: number }>();
   let dataQualityExcludedAmount = new Prisma.Decimal(0);
   let dataQualityExcludedInvoiceCount = 0;

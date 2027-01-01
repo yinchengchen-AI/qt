@@ -12,7 +12,15 @@ import { decodeStatementBuffer, getSourceRow } from "@/lib/reconciliation/statem
 import { parseBankTransactionDate } from "@/lib/reconciliation/parse-date";
 import { buildBankImportTemplate } from "@/lib/reconciliation/template";
 import { audit } from "@/server/audit";
-import { syncAutoPlannedPaymentsForInvoice } from "@/server/services/payment/planned-sync";
+import {
+  assertInvoicePaidLimitInTx,
+  collectSortedInvoiceIds,
+  lockInvoicesSortedForUpdate,
+} from "@/server/services/payment/allocation";
+import {
+  clearPaymentAllocationsAndSyncPlansInTx,
+  syncPaymentPlansForInvoiceIdsInTx,
+} from "@/server/services/payment/allocation-service";
 import { emit } from "@/server/events/bus";
 import { listAdminUserIds } from "@/server/events/bus";
 import { runWithKickScope } from "@/server/notifications/kick-scope";
@@ -947,21 +955,20 @@ async function writebackPaymentOnMatch(
   });
   if (dup) throw new ApiError(ERROR_CODES.PAYMENT_DUPLICATE_REF, `流水号 ${ref} 已存在`, 409);
 
+  let matchedAllocInvoiceIds: string[] = [];
   if (wasPlanned) {
     // R-11/R-12 仅在新入账 (PLANNED → 入池) 时校验; 已 CONFIRMED 的回款在原 confirm 时已校验过
     const TOL = MONEY_TOLERANCE;
-    if (payment.invoiceId) {
-      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: payment.invoiceId } });
-      const sum = await tx.payment.aggregate({
-        where: { invoiceId: payment.invoiceId, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: payment.id } },
-        _sum: { amount: true },
-      });
-      const sumAmt = new Prisma.Decimal(sum._sum.amount?.toString() ?? "0");
-      const invAmt = new Prisma.Decimal(inv.amount.toString());
-      if (sumAmt.plus(payment.amount.toString()).greaterThan(invAmt.plus(TOL))) {
-        throw new ApiError(ERROR_CODES.PAYMENT_OVER_INVOICE, "该发票累计回款将超过发票金额", 422);
-      }
-    }
+    const allocRows = await tx.paymentAllocation.findMany({
+      where: { paymentId: payment.id },
+      select: { invoiceId: true, amount: true },
+    });
+    matchedAllocInvoiceIds = allocRows.map((a) => a.invoiceId);
+    await assertInvoicePaidLimitInTx(tx, {
+      excludePaymentId: payment.id,
+      proposed: { invoiceId: payment.invoiceId, amount: payment.amount, allocations: allocRows },
+      invoiceIdsToCheck: collectSortedInvoiceIds([payment.invoiceId], matchedAllocInvoiceIds),
+    });
     const sumC = await tx.payment.aggregate({
       where: { contractId: payment.contractId, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: payment.id } },
       _sum: { amount: true },
@@ -1019,8 +1026,12 @@ async function writebackPaymentOnMatch(
           ...(wasPlanned ? { receivedAt: transaction.transactionDate } : {}),
         },
   });
-  if (wasPlanned && payment.invoiceId) {
-    await syncAutoPlannedPaymentsForInvoice(tx, payment.invoiceId, user.id);
+  if (wasPlanned) {
+    await syncPaymentPlansForInvoiceIdsInTx(
+      tx,
+      collectSortedInvoiceIds([payment.invoiceId], matchedAllocInvoiceIds),
+      user.id,
+    );
   }
 
   await audit(tx, {
@@ -1069,7 +1080,10 @@ async function writebackPaymentOnMatch(
   return updated;
 }
 
-/** 锁顺序：BankTransaction → advisory(ref) → Contract → Invoice → Payment；锁后重读校验，防并发重复占用与 TOCTOU。 */
+class MatchLockSetChangedError extends Error {
+  readonly code = "P2034";
+}
+/** 锁顺序：BankTransaction → advisory(ref) → Contract → Invoice(sorted) → Payment；锁后重读校验，防并发重复占用与 TOCTOU。 */
 async function executeMatchInTx(
   tx: Prisma.TransactionClient,
   user: SessionUser,
@@ -1109,15 +1123,25 @@ async function executeMatchInTx(
   });
   if (!prePay) throw new ApiError(ERROR_CODES.NOT_FOUND, "回款记录不存在", 404);
   await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${prePay.contractId} AND "deletedAt" IS NULL FOR UPDATE`;
-  if (prePay.invoiceId) {
-    await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${prePay.invoiceId} AND "deletedAt" IS NULL FOR UPDATE`;
-  }
+  const preAllocIds = (await tx.paymentAllocation.findMany({
+    where: { paymentId },
+    select: { invoiceId: true },
+  })).map((r) => r.invoiceId);
+  const lockedInvoiceIds = collectSortedInvoiceIds([prePay.invoiceId], preAllocIds);
+  await lockInvoicesSortedForUpdate(tx, lockedInvoiceIds);
   const lockedPay = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Payment" WHERE id = ${paymentId} AND "deletedAt" IS NULL FOR UPDATE`;
   if (lockedPay.length === 0) throw new ApiError(ERROR_CODES.NOT_FOUND, "回款记录不存在", 404);
   const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
   if (payment.deletedAt) throw new ApiError(ERROR_CODES.NOT_FOUND, "回款记录不存在", 404);
   if (payment.contractId !== prePay.contractId || payment.invoiceId !== prePay.invoiceId) {
     throw new ApiError(ERROR_CODES.CONFLICT, "回款关联信息在匹配期间发生变化，请重试", 409);
+  }
+  const postAllocIds = (await tx.paymentAllocation.findMany({
+    where: { paymentId },
+    select: { invoiceId: true },
+  })).map((r) => r.invoiceId);
+  if (postAllocIds.some((id) => !lockedInvoiceIds.includes(id))) {
+    throw new MatchLockSetChangedError("分摊发票集在匹配加锁期间发生变化");
   }
 
   return writebackPaymentOnMatch(tx, user, transaction, payment, matchedStatus, auditAction);
@@ -1224,9 +1248,11 @@ export async function unmatchTransaction(
       const prePay = await tx.payment.findUnique({ where: { id: transaction.paymentId }, select: { id: true, contractId: true, invoiceId: true } });
       if (prePay) {
         await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${prePay.contractId} FOR UPDATE`;
-        if (prePay.invoiceId) {
-          await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${prePay.invoiceId} FOR UPDATE`;
-        }
+        const preAllocIds = (await tx.paymentAllocation.findMany({
+          where: { paymentId: prePay.id },
+          select: { invoiceId: true },
+        })).map((r) => r.invoiceId);
+        await lockInvoicesSortedForUpdate(tx, collectSortedInvoiceIds([prePay.invoiceId], preAllocIds));
         await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${prePay.id} FOR UPDATE`;
         const payment = await tx.payment.findUnique({ where: { id: prePay.id } });
         if (payment && payment.deletedAt === null && (payment.status === "CONFIRMED" || payment.status === "RECONCILED")) {
@@ -1253,8 +1279,8 @@ export async function unmatchTransaction(
             },
           });
           paymentTouched = true;
-          if (prevStatus === "PLANNED" && payment.invoiceId) {
-            await syncAutoPlannedPaymentsForInvoice(tx, payment.invoiceId, user.id);
+          if (prevStatus !== "CONFIRMED" && prevStatus !== "RECONCILED") {
+            await clearPaymentAllocationsAndSyncPlansInTx(tx, payment.id, payment.invoiceId, user.id);
           }
         } else {
           skippedReason = "PAYMENT_STATUS_CHANGED";

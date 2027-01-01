@@ -20,6 +20,11 @@ import { manualPlannedPaymentWhere } from "@/lib/payment/policy";
 import { audit } from "@/server/audit";
 import { isInvoiceNumberUniqueConflict } from "@/server/services/invoice/unique-conflict";
 import { parseFlexibleBoundary } from "@/server/services/statistics/period";
+import {
+  computeEffectivePaidMap,
+  getEffectivePaidByInvoiceIds,
+  getInvoiceOccupiedByInvoiceIds,
+} from "@/server/services/payment/allocation";
 
 const INVOICE_AUDIT_FIELDS = [
   "invoiceType", "titleType", "titleName", "amount", "taxRate", "taxAmount",
@@ -114,34 +119,11 @@ export async function listInvoices(
 }
 
 async function loadPaymentOccupiedByInvoice(invoiceIds: string[]): Promise<Map<string, Prisma.Decimal>> {
-  if (invoiceIds.length === 0) return new Map();
-  const agg = await prisma.payment.groupBy({
-    by: ["invoiceId"],
-    where: {
-      invoiceId: { in: invoiceIds },
-      deletedAt: null,
-      OR: [
-        { status: { in: ["CONFIRMED", "RECONCILED"] } },
-        manualPlannedPaymentWhere(),
-      ],
-    },
-    _sum: { amount: true },
-  });
-  return new Map(agg.map((r) => [String(r.invoiceId), new Prisma.Decimal(r._sum.amount ?? 0)]));
+  return getInvoiceOccupiedByInvoiceIds(prisma, invoiceIds);
 }
 
 async function loadConfirmedPaidByInvoice(invoiceIds: string[]): Promise<Map<string, Prisma.Decimal>> {
-  if (invoiceIds.length === 0) return new Map();
-  const agg = await prisma.payment.groupBy({
-    by: ["invoiceId"],
-    where: {
-      invoiceId: { in: invoiceIds },
-      deletedAt: null,
-      status: { in: ["CONFIRMED", "RECONCILED"] },
-    },
-    _sum: { amount: true },
-  });
-  return new Map(agg.map((r) => [String(r.invoiceId), new Prisma.Decimal(r._sum.amount ?? 0)]));
+  return getEffectivePaidByInvoiceIds(prisma, invoiceIds);
 }
 
 
@@ -153,15 +135,6 @@ export async function getInvoice(user: SessionUser, id: string) {
       contract: { select: { contractNo: true, ownerUserId: true } },
       linkedInvoice: { select: { id: true, invoiceNo: true, applicationNo: true, amount: true, status: true } },
       redFlushInverse: { select: { id: true, invoiceNo: true, applicationNo: true, amount: true, status: true } },
-      payments: {
-        where: { deletedAt: null },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: 100,
-        select: {
-          id: true, paymentNo: true, amount: true, status: true, receivedAt: true,
-          method: true, bankRefNo: true, recorderUserId: true, createdAt: true,
-        },
-      },
       auditLogs: { orderBy: [{ at: "desc" }, { id: "desc" }], take: 50 },
     }
   });
@@ -169,9 +142,38 @@ export async function getInvoice(user: SessionUser, id: string) {
   // 平铺合同编号:Invoice 表只有 contractId,前端编辑页"合同编号"需要 contractNo 展示;
   // 同时带出 contract.ownerUserId,供前端对 SALES/EXPERT 做编辑/提交入口的 owner 判定 (与后端 assertRecordWritable 同口径)
   const { contract, ...rest } = inv;
-  const occupied = await loadPaymentOccupiedByInvoice([inv.id]);
-  const confirmedPaid = await loadConfirmedPaidByInvoice([inv.id]);
+  const [occupied, confirmedPaid, paymentCandidates] = await Promise.all([
+    loadPaymentOccupiedByInvoice([inv.id]),
+    loadConfirmedPaidByInvoice([inv.id]),
+    // 同时包含直接挂票回款与通过分摊指向本票的回款；最终每张回款展示对本票的真实贡献而非全额重复展示
+    prisma.payment.findMany({
+      where: {
+        deletedAt: null,
+        OR: [{ invoiceId: inv.id }, { allocations: { some: { invoiceId: inv.id } } }],
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 500,
+      select: {
+        id: true, paymentNo: true, amount: true, status: true, receivedAt: true,
+        method: true, bankRefNo: true, recorderUserId: true, createdAt: true,
+        invoiceId: true, allocations: { select: { invoiceId: true, amount: true } },
+      },
+    }),
+  ]);
   const paidDec = confirmedPaid.get(inv.id) ?? new Prisma.Decimal(0);
+  const relatedPayments = paymentCandidates
+    .map((p) => {
+      const share = computeEffectivePaidMap([{ invoiceId: p.invoiceId, amount: p.amount, allocations: p.allocations }]).get(inv.id);
+      if (!share || share.lessThanOrEqualTo(0)) return null;
+      return {
+        id: p.id, paymentNo: p.paymentNo, amount: p.amount, status: p.status, receivedAt: p.receivedAt,
+        method: p.method, bankRefNo: p.bankRefNo, recorderUserId: p.recorderUserId, createdAt: p.createdAt,
+        allocatedAmount: share.toDecimalPlaces(2).toNumber(),
+        paymentAmount: p.amount.toDecimalPlaces(2).toNumber(),
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null)
+    .slice(0, 100);
   const actorIds = [...new Set(inv.auditLogs.map((l) => l.actorId))];
   const actors = actorIds.length
     ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })
@@ -179,6 +181,7 @@ export async function getInvoice(user: SessionUser, id: string) {
   const actorNameById = new Map(actors.map((u) => [u.id, u.name]));
   return {
     ...rest,
+    payments: relatedPayments,
     remainingPayableAmount: computeRemainingPayableAmount(inv.amount, occupied.get(inv.id) ?? 0),
     confirmedPaidAmount: paidDec.toDecimalPlaces(2).toNumber(),
     unpaidAmount: computeUnpaidInvoiceAmount(inv.amount, paidDec),

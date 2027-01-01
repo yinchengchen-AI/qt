@@ -118,6 +118,8 @@ export type Invoice = {
     receivedAt: string;
     method: string;
     bankRefNo?: string | null;
+    allocatedAmount?: number;
+    paymentAmount?: number;
   }>;
   auditLogs?: Array<{
     id: string;

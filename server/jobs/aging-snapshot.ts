@@ -8,6 +8,7 @@ import { prisma } from "@/server/db/prisma";
 import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
+import { getEffectivePaidByInvoiceIds } from "@/server/services/payment/allocation";
 
 export type AgingSnapshotResult = {
   upserted: number;
@@ -64,18 +65,11 @@ async function computeSnapshotForDate(
     };
   }
   const dqMap = await getOpenAgingExcludedIssues(invoices.map((i) => i.id));
-  const paid = await prisma.payment.groupBy({
-    by: ["invoiceId"],
-    where: {
-      invoiceId: { in: invoices.map((i) => i.id) },
-      status: { in: ["CONFIRMED", "RECONCILED"] },
-      receivedAt: { lte: endOfDayUtc(asOf) },
-      deletedAt: null
-    },
-    _sum: { amount: true }
-  });
-  const paidMap = new Map<string, number>();
-  for (const p of paid) paidMap.set(p.invoiceId!, Number(p._sum.amount ?? 0));
+  const paidMap = await getEffectivePaidByInvoiceIds(
+    prisma,
+    invoices.map((i) => i.id),
+    { receivedAtLte: endOfDayUtc(asOf) },
+  );
 
   const buckets: AgingBucketTotals = { "0-30": 0, "31-60": 0, "61-90": 0, "90+": 0 };
   let totalReceivable = 0;

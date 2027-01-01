@@ -16,6 +16,17 @@ import { lockAndAssertRefundableNoMatch } from "./refund-guard";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
 import { syncAutoPlannedPaymentsForInvoice } from "./planned-sync";
+import {
+  assertInvoicePaidLimitInTx,
+  collectSortedInvoiceIds,
+  getInvoiceOccupiedByInvoiceIds,
+  lockPaymentInvoiceScopeInTx,
+} from "./allocation";
+import {
+  clearPaymentAllocationsAndSyncPlansInTx,
+  syncPaymentPlansForInvoiceIdsInTx,
+} from "./allocation-service";
+export { replacePaymentAllocations } from "./allocation-service";
 import { manualPlannedPaymentWhere, PAYMENT_ORIGIN } from "@/lib/payment/policy";
 import { parseFlexibleBoundary } from "@/server/services/statistics/period";
 
@@ -104,6 +115,13 @@ export async function getPayment(user: SessionUser, id: string) {
     where: { id, deletedAt: null },
     include: {
       invoice: { select: { id: true, invoiceNo: true, applicationNo: true, amount: true } },
+      allocations: {
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: {
+          id: true, invoiceId: true, amount: true, createdAt: true,
+          invoice: { select: { id: true, invoiceNo: true, applicationNo: true, amount: true, status: true } },
+        },
+      },
       bankTransactions: {
         where: { deletedAt: null },
         orderBy: { createdAt: "desc" },
@@ -203,19 +221,9 @@ export async function createPayment(
     const TOL = MONEY_TOLERANCE;
     const inputAmt = new Prisma.Decimal(input.amount.toString());
     if (input.invoiceId && inv) {
-      const sum = await tx.payment.aggregate({
-        where: {
-          invoiceId: inv.id,
-          deletedAt: null,
-          OR: [
-            { status: { in: ["CONFIRMED", "RECONCILED"] } },
-            // 手工登记的 PLANNED 计入预检, 排除系统预建计划（origin + 历史后缀双判定）
-            manualPlannedPaymentWhere(),
-          ]
-        },
-        _sum: { amount: true }
-      });
-      const sumAmt = new Prisma.Decimal(sum._sum.amount?.toString() ?? "0");
+      // 有效已收（分摊口径）+ 手工在途 PLANNED；多票分摊回款 invoiceId 为 null 时也不能漏算本票分摊。
+      const occupiedMap = await getInvoiceOccupiedByInvoiceIds(tx, [inv.id]);
+      const sumAmt = occupiedMap.get(inv.id) ?? new Prisma.Decimal(0);
       const invAmt = new Prisma.Decimal(inv.amount.toString());
       if (sumAmt.plus(inputAmt).greaterThan(invAmt.plus(TOL))) {
         throw new ApiError(ERROR_CODES.PAYMENT_OVER_INVOICE, "该发票累计回款将超过发票金额（已存在待确认回款，请先确认或取消）", 422);
@@ -348,6 +356,7 @@ export async function refundPaymentInTx(
     mismatchError: { code: ERROR_CODES.ENTITY_IMMUTABLE, status: 403, message: (_c, to) => `当前状态不可退款(目标: ${to})` },
   });
   if (!result.updated) throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, "退款状态迁移失败", 403);
+  await clearPaymentAllocationsAndSyncPlansInTx(tx, payment.id, result.updated.invoiceId, userId);
   return result.updated;
 }
 
@@ -374,6 +383,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
     };
     const mismatch = { code: ERROR_CODES.ENTITY_IMMUTABLE, status: 403 } as const;
     const TOL = MONEY_TOLERANCE;
+    let confirmAllocationInvoiceIds: string[] = [];
 
     if (input.action === "confirm") {
       requireFinance();
@@ -387,29 +397,25 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
           if (!ref) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "请填写银行流水号", 400);
           // 加分布式锁防止同一流水号并发确认导致重复
           await t.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref})::bigint)`;
-          // 对合同/发票行加锁, 序列化同一合同/发票下的并发确认, 防止累计金额超限
-          await t.$queryRaw`SELECT id FROM "Contract" WHERE id = ${current.contractId} AND "deletedAt" IS NULL FOR UPDATE`;
-          if (current.invoiceId) {
-            await t.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${current.invoiceId} AND "deletedAt" IS NULL FOR UPDATE`;
-          }
+          // 严格锁顺序 Contract → Invoice(sorted, 含分摊票并集) → Payment，序列化同合同并发确认
+          confirmAllocationInvoiceIds = await lockPaymentInvoiceScopeInTx(t, {
+            id: current.id, contractId: current.contractId, invoiceId: current.invoiceId,
+          });
           // R-10: 流水号唯一 (在 CONFIRMED/RECONCILED 池里, 已删除记录不占号)
           const dup = await t.payment.findFirst({
             where: { bankRefNo: ref, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: current.id } },
           });
           if (dup) throw new ApiError(ERROR_CODES.PAYMENT_DUPLICATE_REF, `流水号 ${ref} 已存在`, 409);
-          // R-11 (若挂发票): 累计回款 ≤ 发票金额
-          if (current.invoiceId) {
-            const inv = await t.invoice.findUniqueOrThrow({ where: { id: current.invoiceId } });
-            const sum = await t.payment.aggregate({
-              where: { invoiceId: current.invoiceId, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: current.id } },
-              _sum: { amount: true },
-            });
-            const sumAmt = new Prisma.Decimal(sum._sum.amount?.toString() ?? "0");
-            const invAmt = new Prisma.Decimal(inv.amount.toString());
-            if (sumAmt.plus(current.amount.toString()).greaterThan(invAmt.plus(TOL))) {
-              throw new ApiError(ERROR_CODES.PAYMENT_OVER_INVOICE, "该发票累计回款将超过发票金额", 422);
-            }
-          }
+          // R-11: 按有效分摊已收口径检查拟入池后每张受影响发票累计 ≤ 票面金额
+          const allocRows = await t.paymentAllocation.findMany({
+            where: { paymentId: current.id },
+            select: { invoiceId: true, amount: true },
+          });
+          await assertInvoicePaidLimitInTx(t, {
+            excludePaymentId: current.id,
+            proposed: { invoiceId: current.invoiceId, amount: current.amount, allocations: allocRows },
+            invoiceIdsToCheck: confirmAllocationInvoiceIds,
+          });
           // R-12: 累计回款 ≤ 合同总额
           const sumC = await t.payment.aggregate({
             where: { contractId: current.contractId, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: current.id } },
@@ -450,8 +456,12 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         },
         mismatchError: { ...mismatch, message: (_c, to) => `仅 PLANNED 可确认(目标: ${to})` },
       });
-      if (result.result === "DONE" && result.updated?.invoiceId) {
-        await syncAutoPlannedPaymentsForInvoice(tx, String(result.updated.invoiceId), user.id);
+      if (result.result === "DONE" && result.updated) {
+        await syncPaymentPlansForInvoiceIdsInTx(
+          tx,
+          collectSortedInvoiceIds([result.updated.invoiceId], confirmAllocationInvoiceIds),
+          user.id,
+        );
       }
       return result.updated!;
     }
@@ -497,8 +507,8 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         }),
         mismatchError: { ...mismatch, message: (_c, to) => `当前状态不可退款(目标: ${to})` },
       });
-      if (result.updated?.invoiceId) {
-        await syncAutoPlannedPaymentsForInvoice(tx, String(result.updated.invoiceId), user.id);
+      if (result.updated) {
+        await clearPaymentAllocationsAndSyncPlansInTx(tx, id, result.updated.invoiceId, user.id);
       }
       return result.updated!;
     }
@@ -509,7 +519,8 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         loadInTx: commonLoad,
         from: ["PLANNED"],
         to: "CANCELLED",
-        precondition: (current) => {
+        precondition: async (current, t) => {
+          await lockPaymentInvoiceScopeInTx(t, { id: current.id, contractId: current.contractId, invoiceId: current.invoiceId });
           if (current.recorderUserId !== user.id && user.roleCode !== "ADMIN" && user.roleCode !== "FINANCE") {
             throw new ApiError(ERROR_CODES.FORBIDDEN, "仅创建人或财务可取消", 403);
           }
@@ -522,8 +533,8 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 PLANNED 可取消(目标: ${to})` },
       });
-      if (result.updated?.invoiceId) {
-        await syncAutoPlannedPaymentsForInvoice(tx, String(result.updated.invoiceId), user.id);
+      if (result.updated) {
+        await clearPaymentAllocationsAndSyncPlansInTx(tx, id, result.updated.invoiceId, user.id);
       }
       return result.updated!;
     }
@@ -541,6 +552,9 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         loadInTx: commonLoad,
         from: ["CONFIRMED"],
         to: "PLANNED",
+        precondition: async (current, t) => {
+          await lockPaymentInvoiceScopeInTx(t, { id: current.id, contractId: current.contractId, invoiceId: current.invoiceId });
+        },
         extraData: (current) => ({
           remark: `退回重录:${reason}${current.remark ? ` | 原备注:${current.remark}` : ""}`,
           updatedById: user.id,
@@ -564,8 +578,8 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 CONFIRMED 可退回(目标: ${to})` },
       });
-      if (result.updated?.invoiceId) {
-        await syncAutoPlannedPaymentsForInvoice(tx, String(result.updated.invoiceId), user.id);
+      if (result.updated) {
+        await clearPaymentAllocationsAndSyncPlansInTx(tx, id, result.updated.invoiceId, user.id);
       }
       return result.updated!;
     }

@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
 import { audit } from "@/server/audit";
 import { isSystemPlanPayment } from "@/lib/payment/policy";
+import { getEffectivePaidForInvoice } from "./allocation";
 
 export function computeAutoPlannedTarget(
   invoiceAmount: PrismaNS.Decimal.Value,
@@ -31,19 +32,19 @@ export async function syncAutoPlannedPaymentsForInvoice(
   });
   if (!inv || inv.status !== "ISSUED") return;
 
-  const payments = await tx.payment.findMany({
-    where: { invoiceId, deletedAt: null },
-    select: { id: true, amount: true, status: true, paymentNo: true, origin: true },
-    orderBy: { createdAt: "asc" }
-  });
-
-  let confirmedSum = new PrismaNS.Decimal(0);
+  const [payments, confirmedSum] = await Promise.all([
+    tx.payment.findMany({
+      where: { invoiceId, deletedAt: null, status: "PLANNED" },
+      select: { id: true, amount: true, status: true, paymentNo: true, origin: true },
+      orderBy: { createdAt: "asc" }
+    }),
+    getEffectivePaidForInvoice(tx, invoiceId),
+  ]);
   let manualPlannedSum = new PrismaNS.Decimal(0);
   const autoPlanned = payments.filter((p) => p.status === "PLANNED" && isSystemPlanPayment(p));
   for (const p of payments) {
     const amt = new PrismaNS.Decimal(p.amount);
-    if (p.status === "CONFIRMED" || p.status === "RECONCILED") confirmedSum = confirmedSum.plus(amt);
-    else if (p.status === "PLANNED" && !isSystemPlanPayment(p)) manualPlannedSum = manualPlannedSum.plus(amt);
+    if (p.status === "PLANNED" && !isSystemPlanPayment(p)) manualPlannedSum = manualPlannedSum.plus(amt);
   }
 
   const target = computeAutoPlannedTarget(inv.amount, confirmedSum, manualPlannedSum);

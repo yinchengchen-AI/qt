@@ -31,6 +31,20 @@ export const paymentActionSchema = z.object({
   method: methodEnum.optional()
 });
 
+export const paymentAllocationsSchema = z.object({
+  allocations: z.array(
+    z.object({
+      invoiceId: z.string().trim().min(1, "请选择分摊发票").max(64),
+      amount: z.union([
+        z.string().trim().min(1).max(40),
+        z.number().finite(),
+      ]),
+    }),
+  ).max(100, "分摊明细最多 100 行"),
+});
+
+export type PaymentAllocationsBody = z.infer<typeof paymentAllocationsSchema>;
+
 export type PaymentCreateInput = z.infer<typeof paymentCreateSchema>;
 export type PaymentActionInput = z.infer<typeof paymentActionSchema>;
 
