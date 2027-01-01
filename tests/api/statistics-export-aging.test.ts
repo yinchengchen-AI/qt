@@ -107,4 +107,55 @@ describe("账龄 Excel 导出", () => {
     );
     expect(headers).toEqual(["发票号", "客户", "合同号", "业务人员", "账龄段", "逾期天数", "剩余未收", "状态", "基准"]);
   });
+
+  it("逐页汇总 205 条明细且每页保留相同筛选与全局排序", async () => {
+    const allRows = Array.from({ length: 205 }, (_, index) => ({
+      ...agingResult.rows[0]!,
+      invoiceId: `invoice-${index + 1}`,
+      invoiceNo: `INV-${String(index + 1).padStart(3, "0")}`,
+      basisUsed: "issue" as const,
+    }));
+    getInvoiceAgingMock.mockImplementation(async (_user: SessionUser, query: { page?: number }) => {
+      const page = query.page ?? 1;
+      const rows = page === 1 ? allRows.slice(0, 200) : allRows.slice(200);
+      return {
+        ...agingResult,
+        total: 205,
+        rows,
+        basisUsed: "issue",
+        pagination: { page, pageSize: 200, total: 205, totalPages: 2 },
+      };
+    });
+
+    const response = await GET(new Request(
+      "http://localhost/api/statistics/export?type=aging&basis=issue&buckets=0-30,90%2B&minAmount=12.5&customerId=customer-1&ownerUserId=owner-1&contractId=contract-1",
+    ));
+    expect(response.status).toBe(200);
+    const workbook = new ExcelJS.Workbook();
+    const buffer = Buffer.from(await response.arrayBuffer());
+    await workbook.xlsx.load(buffer as unknown as Parameters<ExcelJS.Workbook["xlsx"]["load"]>[0]);
+    const worksheet = workbook.getWorksheet("Sheet1")!;
+    const invoiceNumbers: string[] = [];
+    worksheet.eachRow((row, rowNumber) => {
+      if (rowNumber > 1) invoiceNumbers.push(row.getCell(1).text);
+    });
+    expect(invoiceNumbers).toHaveLength(205);
+    expect(new Set(invoiceNumbers).size).toBe(205);
+    expect(invoiceNumbers[0]).toBe("INV-001");
+    expect(invoiceNumbers[204]).toBe("INV-205");
+
+    expect(getInvoiceAgingMock).toHaveBeenCalledTimes(2);
+    for (const [index, call] of getInvoiceAgingMock.mock.calls.entries()) {
+      expect(call[1]).toMatchObject({
+        basis: "issue",
+        customerId: "customer-1",
+        ownerUserId: "owner-1",
+        contractId: "contract-1",
+        buckets: ["0-30", "90+"],
+        minAmount: 12.5,
+        page: index + 1,
+        pageSize: 200,
+      });
+    }
+  });
 });

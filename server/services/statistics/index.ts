@@ -723,6 +723,7 @@ export async function getUninvoicedContracts(
 // 实现:非受限角色优先读 AgingSnapshot 预计算表(job 每日 01:00 UTC 写近 30 天),
 //   单次 findMany 得到 N 天曲线;快照缺失的日期回退实时计算保持曲线连续。
 // 受限角色 (SALES/EXPERT) 因快照是全局口径(无 owner 维度),恒走实时计算以维持行级隔离。
+// 日粒度点统一取东八区业务日末（与当日快照一致）；实时 getInvoiceAging 列表则使用精确当前时刻。
 export async function getAgingTrend(
   user: SessionUser,
   query: { days?: number; basis?: "issue" | "due" } = {},
