@@ -426,7 +426,6 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
     }
   }
   const wasDraft = existing.status === "DRAFT";
-  if (input.attachments !== undefined) assertTrustedLegacyAttachments(input.attachments, existing.attachments);
   return runWithKickScope(() => prisma.$transaction(async (tx) => {
     // 用 UPDATE 先锁住合同行并重新读取当前值, 序列化并发总额调整,
     // 防止基于事务外快照的校验被覆盖(同时排除已软删行)
@@ -437,7 +436,7 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
         id: true, status: true, contractNo: true, title: true, serviceType: true,
         signDate: true, startDate: true, endDate: true,
         totalAmount: true, taxRate: true, taxAmount: true, amountExcludingTax: true,
-        paymentMethod: true, ownerUserId: true, signerId: true, remark: true, installmentPlan: true,
+        paymentMethod: true, ownerUserId: true, signerId: true, remark: true, installmentPlan: true, attachments: true,
       },
     });
     if (user.roleCode !== "ADMIN" && locked.status !== "DRAFT") {
@@ -466,6 +465,7 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
       amountExcludingTax = r.amountExcludingTax;
     }
 
+    if (input.attachments !== undefined) assertTrustedLegacyAttachments(input.attachments, locked.attachments);
     const attachments = input.attachments !== undefined
       ? await resolveAttachmentSnapshots(input.attachments, "Contract", id, tx, user.id)
       : undefined;

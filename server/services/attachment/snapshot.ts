@@ -104,10 +104,13 @@ export async function resolveAttachmentSnapshots(
       if (actorUserId && toBind.some((a) => a.uploadedById !== actorUserId)) {
         throw new ApiError(ERROR_CODES.FORBIDDEN, "不能绑定他人上传的临时附件", 403);
       }
-      await tx.attachment.updateMany({
-        where: { id: { in: toBind.map((a) => a.id) }, contractId: null, invoiceId: null, employeeProfileId: null },
+      const bound = await tx.attachment.updateMany({
+        where: { id: { in: toBind.map((a) => a.id) }, deletedAt: null, contractId: null, invoiceId: null, employeeProfileId: null },
         data: bind === "Contract" ? { contractId: entityId } : { invoiceId: entityId },
       });
+      if (bound.count !== toBind.length) {
+        throw new ApiError(ERROR_CODES.CONFLICT, "部分附件已被删除或绑定状态已变化，请重新选择附件", 409);
+      }
     }
     // 已绑当前 entity -> 放过; 已绑其它 -> 拒绝
     const isConflict = (a: typeof found[number]): boolean => {

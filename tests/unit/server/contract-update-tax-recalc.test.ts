@@ -57,6 +57,9 @@ function makeMockTx() {
             ownerUserId: "u-admin",
             remark: null,
             installmentPlan: null,
+            ...(args.select && typeof args.select === "object" && "attachments" in args.select
+              ? { attachments: [{ id: "legacy-current" }] }
+              : {}),
           };
         }
         // 业务 update: 抓 data 验证, 返回行 = locked + 应用的变更
@@ -130,5 +133,24 @@ describe("updateContract - 税额重算以事务内 locked 行为基准", () => 
     // 修复前这里会是 calcTaxBreakdown(10000, 0.13) 的结果 → 落库不一致
     expect(String(captured.updateData!.taxAmount)).toBe(expected.taxAmount.toString());
     expect(String(captured.updateData!.amountExcludingTax)).toBe(expected.amountExcludingTax.toString());
+  });
+
+  it("legacy 附件信任集取锁内快照，而不是事务外旧快照", async () => {
+    const { prisma } = await import("@/server/db/prisma");
+    const txMock = makeMockTx();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
+    const legacy = {
+      id: "legacy-current",
+      name: "current.pdf",
+      mimeType: "application/pdf",
+      size: 100,
+      uploadedBy: "legacy",
+      uploadedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    await updateContract(ADMIN, "c-1", { title: "锁内附件快照", attachments: [legacy] });
+
+    expect(captured.updateData?.attachments).toEqual([legacy]);
   });
 });

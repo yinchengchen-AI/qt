@@ -335,7 +335,7 @@ export default function NewInvoicePage() {
                     fieldProps={{ size: "large", maxLength: 500, showCount: true }}
                   />
                 ) : (
-                  <Alert type="warning" showIcon message="该合同已完结，仅管理员或财务可补开发票；如需补开请联系管理员或财务操作。" />
+                  <Alert type="warning" showIcon title="该合同已完结，仅管理员或财务可补开发票；如需补开请联系管理员或财务操作。" />
                 )}
               </FormGrid>
             </FormSection>

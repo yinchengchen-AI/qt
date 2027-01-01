@@ -24,6 +24,10 @@ const STRINGABLE_NULLABLE: ReadonlyArray<keyof CustomerUpdateInput> = [
   "invoicePhone"
 ];
 
+export function normalizeCustomerNullableString(value: string | null | undefined): string | null {
+  return typeof value === "string" && value.trim() === "" ? null : value ?? null;
+}
+
 /**
  * 把 CustomerUpdateInput 拼成 Prisma.CustomerUpdateInput.
  * 仅含 input 中实际出现的字段 - 不在 input 里的字段不会进 data, Prisma 也就不会触碰 DB 中的旧值.
@@ -49,7 +53,7 @@ export function buildCustomerUpdateData(
   for (const key of STRINGABLE_NULLABLE) {
     if (has(key)) {
       const v = input[key];
-      data[key as string] = v === "" || v === undefined ? null : v;
+      data[key as string] = normalizeCustomerNullableString(v);
     }
   }
 

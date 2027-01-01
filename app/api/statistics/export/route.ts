@@ -244,7 +244,7 @@ export async function GET(req: Request) {
       }
       if (parsed.type === "aging") {
         // 导出账龄明细(走 getInvoiceAging, 应用与页面同口径的过滤)
-        const agingResult = await getInvoiceAging(user, {
+        const agingQuery = {
           basis: parsed.basis as "issue" | "due" | undefined,
           customerId: parsed.customerId,
           ownerUserId: parsed.ownerUserId,
@@ -253,8 +253,20 @@ export async function GET(req: Request) {
             ? parsed.buckets.split(",").map((s) => s.trim()).filter(Boolean)
             : undefined,
           minAmount: parsed.minAmount,
-          pageSize: MAX_ROWS
-        });
+        };
+        // 公共查询单页上限 200；导出按相同过滤与全局排序逐页收集，仍受 MAX_ROWS 总上限约束。
+        const firstPage = await getInvoiceAging(user, { ...agingQuery, page: 1, pageSize: 200 });
+        const collectedRows = [...firstPage.rows];
+        const targetRows = Math.min(firstPage.pagination?.total ?? collectedRows.length, MAX_ROWS);
+        const totalPages = firstPage.pagination?.totalPages ?? 1;
+        let page = 1;
+        while (collectedRows.length < targetRows && page < totalPages) {
+          page += 1;
+          const nextPage = await getInvoiceAging(user, { ...agingQuery, page, pageSize: 200 });
+          collectedRows.push(...nextPage.rows);
+          if (nextPage.rows.length === 0) break;
+        }
+        const agingResult = { ...firstPage, rows: collectedRows.slice(0, MAX_ROWS) };
         const basisTag = agingResult.basisUsed;
         const rows = agingResult.rows.map((r: typeof agingResult.rows[number]) => ({
           发票号: r.invoiceNo,

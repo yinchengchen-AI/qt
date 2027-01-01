@@ -22,7 +22,23 @@ const captured = {
   manualPlannedWheres: [] as Array<Record<string, unknown>>,
 };
 
-function makeMockTx(opts: { paymentSum?: number | string; manualPlannedSum?: number | string; updatedCount?: number } = {}) {
+type MockPaymentWhere = {
+  status?: { in?: string[] };
+  deletedAt?: Date | null;
+  OR?: Array<{
+    invoiceId?: { in?: string[] };
+    allocations?: { some?: { invoiceId?: { in?: string[] } } };
+  }>;
+  AND?: Array<{
+    receivedAt?: { lte?: Date };
+    OR?: Array<{
+      confirmedAt?: { lte?: Date };
+      AND?: Array<{ confirmedAt?: null; receivedAt?: { lte?: Date } }>;
+    }>;
+  }>;
+};
+
+function makeMockTx(opts: { paymentSum?: number | string; paymentStatus?: string; manualPlannedSum?: number | string; updatedCount?: number } = {}) {
   return {
     $queryRaw: vi.fn(async () => [
       { totalAmount: new Prisma.Decimal(10000) } // FOR UPDATE 返回合同总额
@@ -50,9 +66,39 @@ function makeMockTx(opts: { paymentSum?: number | string; manualPlannedSum?: num
       })),
     },
     payment: {
-      findMany: vi.fn(async () => {
+      findMany: vi.fn(async (args: { where: MockPaymentWhere }) => {
         captured.paidFindManyCalls += 1;
-        return [{ invoiceId: "inv-1", amount: opts.paymentSum ?? 0, allocations: [] }];
+        const rows = [{
+          invoiceId: "inv-1",
+          amount: opts.paymentSum ?? 0,
+          status: opts.paymentStatus ?? "CONFIRMED",
+          deletedAt: null,
+          confirmedAt: null,
+          receivedAt: new Date("2020-01-01T00:00:00Z"),
+          allocations: [] as Array<{ invoiceId: string; amount: number | string }>,
+        }];
+        const where = args.where;
+        const invoiceIds = where.OR?.flatMap((row) => row.invoiceId?.in ?? []) ?? [];
+        const allocationInvoiceIds = where.OR?.flatMap((row) => row.allocations?.some?.invoiceId?.in ?? []) ?? [];
+        let receivedAtLte: Date | undefined;
+        let confirmedOrReceivedLte: Date | undefined;
+        for (const condition of where.AND ?? []) {
+          receivedAtLte = condition.receivedAt?.lte ?? receivedAtLte;
+          for (const cutoff of condition.OR ?? []) {
+            confirmedOrReceivedLte = cutoff.confirmedAt?.lte ?? confirmedOrReceivedLte;
+            for (const nested of cutoff.AND ?? []) {
+              confirmedOrReceivedLte = nested.receivedAt?.lte ?? confirmedOrReceivedLte;
+            }
+          }
+        }
+        return rows.filter((row) => {
+          if (where.status?.in && !where.status.in.includes(row.status)) return false;
+          if (where.deletedAt === null && row.deletedAt !== null) return false;
+          if (where.OR && !invoiceIds.includes(row.invoiceId) && !row.allocations.some((a) => allocationInvoiceIds.includes(a.invoiceId))) return false;
+          if (receivedAtLte && row.receivedAt > receivedAtLte) return false;
+          if (confirmedOrReceivedLte && (row.confirmedAt ?? row.receivedAt) > confirmedOrReceivedLte) return false;
+          return true;
+        });
       }),
       groupBy: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
         captured.manualPlannedWheres.push(where);
@@ -151,6 +197,15 @@ describe("updateInvoice - 降额 R-11 守卫", () => {
     await expect(
       updateInvoice(ADMIN, "inv-1", { amount: 500 })
     ).rejects.toMatchObject({ errorCode: ERROR_CODES.PAYMENT_OVER_INVOICE });
+  });
+
+  it("降额但关联行仍为 PLANNED → 不计入实收，不拦截", async () => {
+    const { prisma } = await import("@/server/db/prisma");
+    const txMock = makeMockTx({ paymentSum: 800, paymentStatus: "PLANNED" });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
+
+    await expect(updateInvoice(ADMIN, "inv-1", { amount: 500 })).resolves.toBeDefined();
   });
 
   it("不变金额: 不应触发 R-11 复检", async () => {

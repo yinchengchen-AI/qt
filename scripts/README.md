@@ -71,6 +71,8 @@ node -e 'const u=new URL(process.env.DATABASE_URL); console.log({user:u.username
 | `npm run loadtest` | `scripts/dev/loadtest.mjs` 压测 `/api/customers`（GET），**硬编码 admin/123456 登录**，直接跑极易触发锁定，见 §4.1 |
 | `npm run migrate:contract-status-dict` / `migrate:customer-district` / `migrate:legacy*` | 见 §5 历史迁移区。**其中 `migrate:legacy*` 已不适配当前 schema，禁止运行** |
 
+`bash scripts/shared/migrate-deploy.sh` 与生产 `prod/deploy.sh` 会在 `prisma migrate deploy` 前先执行 `scripts/shared/pre-migrate-invoice-app.sql`：空库（尚无 `Invoice` 表）或 `Invoice_applicationNo_key` 约束已存在的库通过 PL/pgSQL `RETURN` 直接早退跳过（**纯 no-op**）；仅对尚未建约束的旧库，为 `BTRIM(invoiceNo)` 非空重复组按 `id` 排序 `rn > 1` 的后序行预填 `APP-<id>`（其余 NULL 行由 `1302` 原 SQL 回填），事务 `lock_timeout` 10s。该文件是 1302 的前置兼容保护，不修改任何已发布迁移 SQL，也不走 `migrate resolve`；生产 wrapper 显式用 `DATABASE_URL="$MIGRATION_DATABASE_URL"`（owner），预兼容失败会中止后续迁移。
+
 ## 3. `scripts/shared/` 重点 CLI 参数与陷阱
 
 ### 3.1 `create-admin.ts`（`npm run create-admin`）
@@ -156,6 +158,8 @@ npx tsx scripts/dev/smoke-deepseek-contract.ts --confirm-paid
 | `backfill-invoice-dq-dates.ts` | 仅对 `OPEN INVALID_AGING_DATE` 的未删 `ISSUED` 发票按旧 TSV CSV 回填早于 2000-01-01 的异常日期字段（不改正常日期字段；源日期无效/<2000 跳过；金额保留原始字符串经 `Prisma.Decimal` 与 `MONEY_TOLERANCE` 比对，不经 Number 浮点）；`--apply` 分块事务内 `FOR UPDATE` 重读最新值后更新并写 `INVOICE_DQ_DATE_BACKFILL` 审计 | 先 `--dry-run`（默认）看 candidates/matched/skipped/samples，确认后 `--apply`；只处理异常日期，其它三类问题由分类脚本/在线重检测处理 |
 | `classify-invoice-dq.ts` | 调共享 DQ runner（`lib/invoice/data-quality.ts` + `server/services/invoice/data-quality.ts`）重分类四类问题：新增 OPEN、重开 RESOLVED（清 resolvedAt）、自动关闭 stale OPEN、更新 detail；`issueRows` 表示问题项数，另打印 `affectedInvoices` 与各变更计数 | 先 `--dry-run`（默认，零写入）看汇总，确认后 `--apply`（Serializable 事务，写 `INVOICE_DQ_RECLASSIFY` 审计，`actorId=system`、`entityId=SCRIPT`）；异常数据页对 FINANCE/ADMIN（有 `INVOICE.UPDATE`）也提供在线预览确认入口 |
 | `confirm-force-backfill-payments.ts` | 处理 v0.26.1 之前遗留为 PLANNED 的 force 补录回款，逐笔调用 `paymentAction(confirm)`（缺 `bankRefNo` 跳过并容错） | 先 `--dry-run` 预览，确认后 `--apply`；`--apply` 会改回款状态、发 `PAYMENT_RECEIVED` 消息并写审计，操作前务必备份 |
+
+其中 `backfill-invoice-dq-dates.ts` 只覆盖异常字段：`actualIssueDate` 异常时回填匹配旧票据的 `invoiceDate`；`dueDate` 异常时统一补为该旧票据 `invoiceDate + 30 天`，即使 `actualIssueDate` 正常也是如此。这个 +30 天是合成账期假设，不是原始票据的到期日数据，也不是按当前正常 `actualIssueDate` 再推 30 天，执行 `--apply` 前务必先审 `--dry-run` 样本。
 
 这些脚本读取 `DATABASE_URL`（部分直接连 DB、部分调 service），**没有“非本地库拒绝执行”保护**，执行前务必用 §1 的 URL 解析命令确认库名并先备份。
 

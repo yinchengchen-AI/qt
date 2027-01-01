@@ -98,8 +98,8 @@ describe("未开票合同净有效开票口径、在线阈值、东八区日差�
       expect(ids.has(cPartial.id)).toBe(false);
       expect(ids.has(cIssued.id)).toBe(false);
       const noneRow = scoped.find((r) => r.contractId === cNone.id)!;
-      expect(noneRow.daysSinceSign).toBe(businessDayDiff(new Date(), signDate));
-      expect(noneRow.daysSinceSign).toBe(9);
+      expect(noneRow.daysSinceStart).toBe(businessDayDiff(new Date(), signDate));
+      expect(noneRow.daysSinceStart).toBe(9);
       expect(noneRow.isOverdue).toBe(true);
       const override = await getUninvoicedContracts(finance, { customerId: custA.id, thresholdDays: 12, limit: 100 });
       expect(override.find((r) => r.contractId === cNone.id)!.isOverdue).toBe(false);

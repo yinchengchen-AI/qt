@@ -147,7 +147,7 @@ function DeliverablesTab({
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message={t("contract.deliverable.manageHint")}
+          title={t("contract.deliverable.manageHint")}
         />
       ) : null}
       <AttachmentList
@@ -353,10 +353,11 @@ export default function ContractDetailPage() {
   const canManageAttachments =
     isAdmin || (!!me && (contract.ownerUserId === me || contract.signerId === me));
   const allowed = isAdmin ? can : [];
-  // 发布: DRAFT 且 (ADMIN 或 有 CONTRACT.UPDATE 的负责人) 可见"检查并发布"
+  // 发布: DRAFT 且有 CONTRACT.UPDATE，同时是 ADMIN 或负责人，才可见"检查并发布"
   const canPublishContract =
     contract.status === "DRAFT" &&
-    (isAdmin || (canUpdateContract && !!me && contract.ownerUserId === me));
+    canUpdateContract &&
+    (isAdmin || (!!me && contract.ownerUserId === me));
   // 重开: CLOSED 且 ADMIN + CONTRACT.UPDATE (reopenContract 服务端仅放行 ADMIN)
   const canReopenContract = contract.status === "CLOSED" && isAdmin && canUpdateContract;
 
@@ -740,7 +741,7 @@ export default function ContractDetailPage() {
             type="warning"
             showIcon
             style={{ marginBottom: 12 }}
-            message="当前资料不完整，正常发布将被拒绝"
+            title="当前资料不完整，正常发布将被拒绝"
             description={
               <ul style={{ paddingLeft: 20, margin: 0 }}>
                 {eligibility.missing.map((m, i) => (
@@ -754,11 +755,11 @@ export default function ContractDetailPage() {
             type="info"
             showIcon
             style={{ marginBottom: 12 }}
-            message="发布后合同进入 ACTIVE，开票/回款将按该合同继续累计。"
+            title="发布后合同进入 ACTIVE，开票/回款将按该合同继续累计。"
           />
         )}
         {publishError ? (
-          <Alert type="error" showIcon style={{ marginBottom: 12 }} message={publishError} />
+          <Alert type="error" showIcon style={{ marginBottom: 12 }} title={publishError} />
         ) : null}
         <Form form={publishForm} layout="vertical">
           {isAdmin ? (
@@ -792,7 +793,7 @@ export default function ContractDetailPage() {
         destroyOnHidden
       >
         {reopenError ? (
-          <Alert type="error" showIcon style={{ marginBottom: 12 }} message={reopenError} />
+          <Alert type="error" showIcon style={{ marginBottom: 12 }} title={reopenError} />
         ) : null}
         <Form form={reopenForm} layout="vertical">
           <Form.Item

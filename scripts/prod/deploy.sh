@@ -164,6 +164,8 @@ log "==> prisma migrate deploy (native, MIGRATION_DATABASE_URL)"
 : "${MIGRATION_DATABASE_URL:?MIGRATION_DATABASE_URL 未设置, 无法以 owner 身份跑迁移}"
 # 已知问题兜底: 20260630_message_type_enum_index 想 CREATE TYPE MessageType,
 # 但 20260627_message_type_enum_bootstrap 已经预创建, fresh DB 撞 "type already exists".
+# 1302 前预兼容：仅在 Invoice_applicationNo_key 未建时处理 trim 冲突 loser；已建约束库纯 no-op
+DATABASE_URL="$MIGRATION_DATABASE_URL" npx prisma db execute --file scripts/shared/pre-migrate-invoice-app.sql
 set +e
 DATABASE_URL="$MIGRATION_DATABASE_URL" npx prisma migrate deploy 2>&1 | tee /tmp/migrate.log
 EXIT1=${PIPESTATUS[0]}

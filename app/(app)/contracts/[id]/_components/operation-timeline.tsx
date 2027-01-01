@@ -131,7 +131,7 @@ export function OperationTimeline({ contractId }: Props) {
       <Alert
         type="error"
         showIcon
-        message="加载操作记录失败"
+        title="加载操作记录失败"
         description={(error as Error).message}
         action={
           <Button size="small" onClick={() => void mutate()}>

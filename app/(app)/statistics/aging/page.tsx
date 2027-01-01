@@ -534,7 +534,7 @@ function UninvoicedTable({ isMobile, filter }: { isMobile: boolean; filter: Filt
     customerName: string;
     signDate: string;
     totalAmount: number;
-    daysSinceSign: number;
+    daysSinceStart: number;
     ownerName: string;
     thresholdDays?: number;
     isOverdue: boolean;
@@ -572,7 +572,7 @@ function UninvoicedTable({ isMobile, filter }: { isMobile: boolean; filter: Filt
               { title: "客户", dataIndex: "customerName", width: 180, ellipsis: true },
               { title: "签订日", dataIndex: "signDate", width: 120, render: (_, r) => formatDate(r.signDate) },
               { title: "合同额", dataIndex: "totalAmount", width: 140, align: "right", render: (_, r) => formatCurrency(r.totalAmount) },
-              { title: "已过天数", dataIndex: "daysSinceSign", width: 110, align: "right", render: (_, r) => <Tag color={r.isOverdue ? "red" : "default"}>{r.daysSinceSign} 天</Tag> },
+              { title: "生效后未开票天数", dataIndex: "daysSinceStart", width: 150, align: "right", render: (_, r) => <Tag color={r.isOverdue ? "red" : "default"}>{r.daysSinceStart} 天</Tag> },
               { title: "负责人", dataIndex: "ownerName", width: 100 }
             ]}
           />

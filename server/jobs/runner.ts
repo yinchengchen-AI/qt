@@ -140,6 +140,7 @@ export async function invoiceOverdueJob(now: Date, admins?: { id: string }[]): P
   });
   const dqMap = await getOpenAgingExcludedIssues(dueCandidates.map((i) => i.id));
   const eligible = dueCandidates.filter((inv) => !(dqMap.get(inv.id) ?? []).includes("NO_INVOICE_REQUIRED"));
+  // scanned 是 DQ 排除后的逾期候选发票数，不是初始查询行数，也不代表实际通知发送数。
   const scanned = eligible.length;
   if (eligible.length === 0) {
     return { job: "invoice-overdue", created: 0, scanned, durationMs: Date.now() - t0 };

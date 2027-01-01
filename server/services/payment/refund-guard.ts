@@ -5,7 +5,7 @@ import { lockPaymentInvoiceScopeInTx } from "./allocation";
 
 const ACTIVE_MATCH_STATUSES = ["AUTO_MATCHED", "CONFIRMED_MATCHED", "MANUAL_MATCHED"] as const;
 
-/** 调用方事务已持有 Payment 行锁后调用：存在活跃匹配银行流水则禁止直接退款。 */
+/** 仅检查活跃匹配；调用前须由 lockAndAssertRefundableNoMatch 按全局顺序持有资金作用域行锁。 */
 export async function assertPaymentNotMatchedForRefund(tx: Prisma.TransactionClient, paymentId: string): Promise<void> {
   const count = await tx.bankTransaction.count({
     where: { paymentId, deletedAt: null, matchStatus: { in: [...ACTIVE_MATCH_STATUSES] } },

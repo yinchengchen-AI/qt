@@ -8,7 +8,7 @@
 |---|---|---|
 | `bash scripts/shared/migrate-deploy.sh`（**全新库统一入口**） | 循环执行 `pnpm exec prisma migrate deploy`；只对精确匹配的 `20260630`、`20260817` 以及 `1304` 前置 `paymentPrevStatus` 缺口做受状态约束的 resolve / `rolled-back` 恢复和补偿 DDL（最多 6 轮），最后仍幂等补 `BankTransaction.paymentPrevStatus` 列兜底 | CI、`dev:setup` 和新机引导使用。**内部硬编码 `pnpm exec`**，机器必须有 pnpm。脚本只认 `DATABASE_URL`，不会自动改用 `MIGRATION_DATABASE_URL` |
 | `npm run prisma:deploy` / `npx prisma migrate deploy` | 裸跑 `prisma migrate deploy` 应用未应用迁移 | 适合已越过两个历史雷区的**现有库**；**直接跑在全新空库上会撞 `20260630` 和 `20260817` 失败** |
-| `scripts/prod/deploy.sh` 内联迁移 | `DATABASE_URL="$MIGRATION_DATABASE_URL" npx prisma migrate deploy`，只兜底 `20260630`（fallback 的 `psql` 用 `.env` 的 `DATABASE_URL`） | 只用于**已完成首次迁移引导的现有生产库**日常增量部署。不要用它给全新生产库首跑迁移 |
+| `scripts/prod/deploy.sh` 内联迁移 | 先执行 `1302` 前置 SQL 兼容保护 `scripts/shared/pre-migrate-invoice-app.sql`（空库/已建约束库纯 no-op，生产用 owner `MIGRATION_DATABASE_URL`），再跑 `prisma migrate deploy`，只兜底 `20260630`（fallback 的 `psql` 用 `.env` 的 `DATABASE_URL`），**不兜底** `20260817`/`1304` 时序 | 只用于**已完成首次迁移引导的现有生产库**日常增量部署。不要用它给全新生产库首跑迁移 |
 | `npm run prisma:migrate`（`prisma migrate dev`） | 建 shadow DB 从头校验/重放迁移并生成迁移 | **本项目禁用**。手写 PG enum、部分唯一索引与时序前置历史跟 shadow 全量重放不兼容；保留在 package.json 里不代表允许使用 |
 
 `prisma.config.ts` 的 `datasource.url` 固定读 `process.env.DATABASE_URL`（dotenv 默认不覆盖已存在的进程环境变量）。所以生产要以 owner 跑时，在命令环境显式覆盖 `DATABASE_URL`：

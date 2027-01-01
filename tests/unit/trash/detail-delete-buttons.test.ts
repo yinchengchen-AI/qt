@@ -378,7 +378,7 @@ describe('合同与客户详情页 EntityDeleteButton 接入', () => {
         expected: false,
       },
       {
-        label: '负责人具备 EXPORT/UPDATE 时显示 PDF 与编辑',
+        label: '负责人具备 EXPORT/UPDATE 时显示 PDF 与编辑（删除按钮仍不显示）',
         roleCode: 'SALES',
         userId: 'sales-1',
         ownerUserId: 'sales-1',

@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import { importBankTransactions, parseStatementFile, parseBankTransactionRow, getBankImportTemplate, listBankTransactions } from "@/server/services/reconciliation";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 const TAG = `TEST-RECON-IMP-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const batchIds: string[] = [];
 const extraTxIds: string[] = [];
@@ -18,17 +19,37 @@ async function actors() {
   return { financeUser: financeUser!, salesUser: salesUser! };
 }
 afterAll(async () => {
-  const batches = [...batchIds];
-  if (batches.length) {
-    await prisma.operationLog.deleteMany({ where: { entity: "BankImportBatch", entityId: { in: batches } } }).catch(() => {});
-  }
-  await prisma.bankTransaction.deleteMany({
-    where: { OR: [{ bankRefNo: { contains: TAG } }, ...(extraTxIds.length ? [{ id: { in: extraTxIds } }] : [])] },
-  }).catch(() => {});
-  if (batches.length) {
-    await prisma.bankImportBatch.deleteMany({ where: { id: { in: batches } } }).catch(() => {});
-  }
-  await prisma.$disconnect();
+  let txIds = [...extraTxIds];
+  let batches = [...batchIds];
+  const logWhere = () => ({
+    OR: [
+      { entity: "BankImportBatch", entityId: { in: batches } },
+      { entity: "BankTransaction", entityId: { in: txIds } },
+    ],
+  });
+  await runCleanupSteps([
+    { name: "collect own bank rows", run: async () => {
+      const rows = await prisma.bankTransaction.findMany({
+        where: { OR: [{ bankRefNo: { contains: TAG } }, { id: { in: txIds } }, { importBatchId: { in: batches } }] },
+        select: { id: true, importBatchId: true },
+      });
+      txIds = [...new Set([...txIds, ...rows.map((row) => row.id)])];
+      batches = [...new Set([...batches, ...rows.map((row) => row.importBatchId)])];
+    } },
+    { name: "messages", run: () => prisma.message.deleteMany({
+      where: { OR: txIds.flatMap((id) => [
+        { entityKey: { contains: id } },
+        { link: { path: ["id"], equals: id } },
+      ]) },
+    }) },
+    { name: "operation logs", run: () => prisma.operationLog.deleteMany({ where: logWhere() }) },
+    { name: "bank transactions", run: () => prisma.bankTransaction.deleteMany({ where: { id: { in: txIds } } }) },
+    { name: "bank batches", run: () => prisma.bankImportBatch.deleteMany({ where: { id: { in: batches } } }) },
+    { name: "verify own logs zero", run: async () => {
+      const left = await prisma.operationLog.count({ where: logWhere() });
+      if (left !== 0) throw new Error(`reconciliation-import-hardening leftover OperationLog=${left}`);
+    } },
+  ], () => prisma.$disconnect());
 });
 describe("银行导入批次、去重维度与硬约束", () => {
   it("跳过 CSV 空行后第 4 行坏数据错误行号精确报 4（而非数组下标推算 3）", async () => {

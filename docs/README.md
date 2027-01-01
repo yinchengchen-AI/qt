@@ -17,7 +17,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [architecture/DESIGN-v3.md](architecture/DESIGN-v3.md) | 当前系统架构、领域模型、权限模型、状态机、核心校验、接口分组与系统治理（保留历史文件名，内容已对齐 v0.31.x） |
+| [architecture/DESIGN-v3.md](architecture/DESIGN-v3.md) | 当前系统架构、领域模型、权限模型、状态机、核心校验、接口分组与系统治理（保留历史文件名，内容已对齐 v0.32.0） |
 | [architecture/RLS.md](architecture/RLS.md) | PostgreSQL RLS 策略现状、`BYPASSRLS`、会话 context helper 与真实隔离边界 |
 | [reference/frontend-ui.md](reference/frontend-ui.md) | 当前 UI 组件、设计 token、页面骨架、响应式、无障碍与 antd 6 注意事项 |
 | [reference/encoding.md](reference/encoding.md) | Windows/macOS/Linux 终端、编辑器、浏览器与导出文件的编码排障 |

@@ -6,7 +6,7 @@ import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 
 import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
-import { isNoInvoiceOverdue, isInvoicePaymentGap } from "@/server/services/contract/linkage-checks";
+import { evaluateNoInvoiceStatus, isInvoicePaymentGap, NO_INVOICE_DAYS } from "@/server/services/contract/linkage-checks";
 import { getBillingStatus, getPaymentStatus } from "@/lib/contract/billing";
 import type { BillingStatus, PaymentProgressStatus } from "@/lib/types/enums";
 import { Prisma } from "@prisma/client";
@@ -136,11 +136,16 @@ export async function getContractOverview(
     null
   );
   await ensureConfigFresh();
-  const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays");
+  const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays") ?? NO_INVOICE_DAYS;
   const gapDays = getConfig<number>("linkage.invoicePaymentGapDays");
   const warnNow = new Date();
   const warnings = {
-    noInvoice: isNoInvoiceOverdue({ status: c.status, startDate: c.startDate }, issuedInvoices.length > 0, warnNow, noInvoiceDays),
+    noInvoice: c.status === "ACTIVE" && evaluateNoInvoiceStatus({
+      startDate: c.startDate,
+      netInvoiced: invoicedAmount,
+      asOf: warnNow,
+      thresholdDays: noInvoiceDays,
+    }).isOverdue,
     invoicePaymentGap: isInvoicePaymentGap({
       status: c.status,
       invoicedAmount,

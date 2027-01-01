@@ -320,7 +320,7 @@ describe("getAgingByOwner SALES 隔离", () => {
 describe("getUninvoicedContracts 排除 ISSUED 发票", () => {
   it("已有 ISSUED 发票的合同不出现在结果中", guard(async () => {
     const contractAId = await ensureInvoicedContractA();
-    const r = await getUninvoicedContracts(buildAdmin(), { thresholdDays: 0, limit: 200 });
+    const r = await getUninvoicedContracts(buildAdmin(), { thresholdDays: 1, limit: 200 });
     // ctrA 有 ISSUED 发票, 不应出现 (fixture 由本用例自行确保, 不依赖其它 it 先执行)
     expect(contractAId).toBeTruthy();
     const hasInvoiced = r.find((x) => x.contractId === contractAId);

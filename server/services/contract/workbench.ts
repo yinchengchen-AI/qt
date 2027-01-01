@@ -24,7 +24,7 @@ import {
 } from "@/server/services/contract/risk-score-enhanced";
 import { isContractExpiringSoon, isContractPastEnd } from "@/lib/contract/schedule";
 import { businessDayDiff } from "@/lib/shared/business-date";
-import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { evaluateNoInvoiceStatus } from "@/server/services/contract/linkage-checks";
 
 const DAY_MS = 86_400_000;
 /** 即将到期窗口 (天), 与 spec §3.5 的 0-7 天一致 */
@@ -244,7 +244,6 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
   const noInvoiceDays = getConfig<number>("linkage.noInvoiceDays") ?? NO_INVOICE_GRACE_DAYS;
 
   const now = new Date();
-  const noInvoiceCutoff = new Date(now.getTime() - noInvoiceDays * DAY_MS);
 
   // 一次查询拿所有 ACTIVE 合同 + 客户名 + 已开票发票 (未开票判定用), 避免 N+1
   const contracts = await prisma.contract.findMany({
@@ -314,8 +313,13 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
       (sum, inv) => sum.plus(new Prisma.Decimal(inv.amount ?? 0)),
       new Prisma.Decimal(0),
     );
-    if (!renewed && c.startDate && c.startDate.getTime() <= noInvoiceCutoff.getTime() && invoicedNet.lessThanOrEqualTo(MONEY_TOLERANCE)) {
-      const daysSinceStart = businessDayDiff(now, new Date(c.startDate));
+    const noInvoiceStatus = evaluateNoInvoiceStatus({
+      startDate: c.startDate,
+      netInvoiced: invoicedNet,
+      asOf: now,
+      thresholdDays: noInvoiceDays,
+    });
+    if (!renewed && noInvoiceStatus.isOverdue) {
       todos.push({
         id: `no-invoice-${c.id}`,
         contractId: c.id,
@@ -324,7 +328,7 @@ export async function getMyTodos(user: SessionUser): Promise<TodoItem[]> {
         customerName: c.customer?.name ?? null,
         type: "no_invoice",
         priority: 3,
-        dueLabel: `生效 ${daysSinceStart} 天未开票`,
+        dueLabel: `生效 ${noInvoiceStatus.daysSinceStart} 天未开票`,
         href: `/contracts/${c.id}`
       });
     }

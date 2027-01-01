@@ -9,7 +9,7 @@ import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import type { DateRange } from "@/lib/shared/date-range";
 import { SERVICE_TYPE_MAP } from "@/lib/shared/enum-maps";
 import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
-import { businessDayDiff, businessDayEnd, businessDayStart, businessIsoDate, parseIsoDateOnly } from "@/lib/shared/business-date";
+import { businessDayEnd, businessDayStart, businessIsoDate, parseIsoDateOnly } from "@/lib/shared/business-date";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import { ApiError } from "@/server/http/api";
@@ -22,6 +22,7 @@ import {
   summarizeAnnualAgingRows,
   toAnnualAgingData
 } from "@/server/services/statistics/annual-aging";
+import { evaluateNoInvoiceStatus } from "@/server/services/contract/linkage-checks";
 import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
   AGING_BUCKET_KEYS,
@@ -607,8 +608,8 @@ export async function getAgingByOwner(
 }
 
 // 3.2 未开票合同预警
-// 筛 status=ACTIVE 且净有效开票（INVOICE_ISSUED_AMOUNT_STATUSES）<= MONEY_TOLERANCE 的合同,按 signDate 升序;
-// daysSinceSign = 东八区业务日差(now, signDate); thresholdDays 未传时读在线 linkage.noInvoiceDays。
+// 筛 status=ACTIVE 且净有效开票（INVOICE_ISSUED_AMOUNT_STATUSES）<= MONEY_TOLERANCE 的合同,按 startDate 升序;
+// daysSinceStart = 东八区业务日差(now, startDate); thresholdDays 未传时读在线 linkage.noInvoiceDays。
 export type UninvoicedContractRow = {
   contractId: string;
   contractNo: string;
@@ -616,11 +617,11 @@ export type UninvoicedContractRow = {
   customerName: string;
   signDate: string;
   totalAmount: number;
-  daysSinceSign: number;
+  daysSinceStart: number;
   ownerUserId: string;
   ownerName: string;
   thresholdDays: number;
-  isOverdue: boolean; // daysSinceSign > thresholdDays
+  isOverdue: boolean; // daysSinceStart > thresholdDays
 };
 
 export async function getUninvoicedContracts(
@@ -639,8 +640,8 @@ export async function getUninvoicedContracts(
     await ensureConfigFresh();
     thresholdDays = getConfig<number>("linkage.noInvoiceDays") ?? 30;
   }
-  if (!Number.isFinite(thresholdDays) || thresholdDays < 0) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "thresholdDays 必须是有效非负数字", 400);
+  if (!Number.isInteger(thresholdDays) || thresholdDays < 1 || thresholdDays > 365) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "thresholdDays 必须是 1–365 的整数", 400);
   }
   const limit = query.limit !== undefined && Number.isInteger(query.limit)
     ? Math.min(1000, Math.max(1, query.limit))
@@ -666,11 +667,12 @@ export async function getUninvoicedContracts(
       customerId: true,
       customerName: true,
       signDate: true,
+      startDate: true,
       totalAmount: true,
       ownerUserId: true,
       owner: { select: { name: true } }
     },
-    orderBy: { signDate: "asc" }
+    orderBy: { startDate: "asc" }
   });
   if (contracts.length === 0) return [];
 
@@ -692,7 +694,7 @@ export async function getUninvoicedContracts(
   for (const c of contracts) {
     const netInvoiced = netInvoicedByContract.get(c.id) ?? new Prisma.Decimal(0);
     if (netInvoiced.greaterThan(MONEY_TOLERANCE)) continue;
-    const days = businessDayDiff(now, new Date(c.signDate));
+    const status = evaluateNoInvoiceStatus({ startDate: c.startDate, netInvoiced, asOf: now, thresholdDays });
     rows.push({
       contractId: c.id,
       contractNo: c.contractNo,
@@ -700,11 +702,11 @@ export async function getUninvoicedContracts(
       customerName: c.customerName,
       signDate: c.signDate.toISOString(),
       totalAmount: round2(Number(c.totalAmount)),
-      daysSinceSign: days,
+      daysSinceStart: status.daysSinceStart,
       ownerUserId: c.ownerUserId,
       ownerName: c.owner?.name ?? "-",
       thresholdDays,
-      isOverdue: days > thresholdDays
+      isOverdue: status.isOverdue
     });
   }
   return rows.slice(0, limit);
@@ -714,6 +716,7 @@ export async function getUninvoicedContracts(
 // 实现:非受限角色优先读 AgingSnapshot 预计算表(job 每日 01:00 UTC 写近 30 天),
 //   单次 findMany 得到 N 天曲线;快照缺失的日期回退实时计算保持曲线连续。
 // 受限角色 (SALES/EXPERT) 因快照是全局口径(无 owner 维度),恒走实时计算以维持行级隔离。
+// 日粒度点统一取东八区业务日末（与当日快照一致）；实时 getInvoiceAging 列表则使用精确当前时刻。
 export async function getAgingTrend(
   user: SessionUser,
   query: { days?: number; basis?: "issue" | "due" } = {},

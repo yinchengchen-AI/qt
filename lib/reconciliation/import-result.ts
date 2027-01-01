@@ -33,3 +33,15 @@ export function buildImportIssueRows(result: ImportIssueResultLike): ImportIssue
 export function buildImportIssuePreviewRows(result: ImportIssueResultLike): Array<[number, string, string]> {
   return buildImportIssueRows(result).map((r) => [r.row, r.type, r.reason]);
 }
+
+export function escapeImportCsvCell(value: unknown): string {
+  const raw = value == null ? "" : String(value);
+  const needsFormulaGuard = /^[=+\-@]/.test(raw.trimStart()) || /^[\t\r]/.test(raw);
+  const safe = needsFormulaGuard ? `'${raw}` : raw;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+export function sanitizeImportClipboardCell(value: unknown): string {
+  const raw = value == null ? "" : String(value);
+  return raw.replace(/[\t\r\n]+/g, " ");
+}

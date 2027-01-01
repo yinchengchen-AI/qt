@@ -2,7 +2,7 @@
 //
 // 覆盖:
 //   纯函数边界:
-//   1) isNoInvoiceOverdue: 非 ACTIVE / 有发票 / 恰好 -30d / -29d
+//   1) evaluateNoInvoiceStatus: 净额容差 / 恰好 30d / 29d / 31d
 //   2) isInvoicePaymentGap: 非 ACTIVE / <1万 / 恰好 20% / 发票太新 / 全条件命中
 //   job (daily-linkage-check):
 //   3) 超期未开票 → LINKAGE_NO_INVOICE 只发 owner; 偏差 → LINKAGE_INVOICE_PAYMENT_GAP 发 owner+财务
@@ -17,7 +17,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
 import {
-  isNoInvoiceOverdue,
+  evaluateNoInvoiceStatus,
   isInvoicePaymentGap,
   NO_INVOICE_DAYS,
   GAP_MIN_INVOICED,
@@ -223,13 +223,17 @@ afterAll(async () => {
   }
 });
 
-describe("isNoInvoiceOverdue 纯函数边界", () => {
-  it("非 ACTIVE / 有发票 / 恰好 -30d / -29d", () => {
+describe("evaluateNoInvoiceStatus 纯函数边界", () => {
+  it("净额超过容差 / 恰好 30d / 29d / 31d", () => {
     const start = new Date(NOW.getTime() - NO_INVOICE_DAYS * DAY_MS);
-    expect(isNoInvoiceOverdue({ status: "CLOSED", startDate: start }, false, NOW)).toBe(false);
-    expect(isNoInvoiceOverdue({ status: "ACTIVE", startDate: start }, true, NOW)).toBe(false);
-    expect(isNoInvoiceOverdue({ status: "ACTIVE", startDate: start }, false, NOW)).toBe(true);
-    expect(isNoInvoiceOverdue({ status: "ACTIVE", startDate: new Date(NOW.getTime() - 29 * DAY_MS) }, false, NOW)).toBe(false);
+    expect(evaluateNoInvoiceStatus({ startDate: start, netInvoiced: 0, asOf: NOW, thresholdDays: 30 }).isOverdue).toBe(false);
+    expect(evaluateNoInvoiceStatus({ startDate: start, netInvoiced: "0.02", asOf: NOW, thresholdDays: 30 }).isOverdue).toBe(false);
+    expect(evaluateNoInvoiceStatus({
+      startDate: new Date(NOW.getTime() - 29 * DAY_MS), netInvoiced: 0, asOf: NOW, thresholdDays: 30,
+    }).isOverdue).toBe(false);
+    expect(evaluateNoInvoiceStatus({
+      startDate: new Date(NOW.getTime() - 31 * DAY_MS), netInvoiced: 0, asOf: NOW, thresholdDays: 30,
+    }).isOverdue).toBe(true);
   });
 });
 
