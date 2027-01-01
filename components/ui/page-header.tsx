@@ -71,9 +71,33 @@ export function PageHeader({
   if (isSection) {
     return (
       <div className={className} style={{ marginTop: isMobile ? 16 : 24, marginBottom: 16 }}>
-        <Title level={4} style={{ margin: 0 }}>
-          {title}
-        </Title>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: isMobile ? "column" : "row",
+            alignItems: isMobile ? "stretch" : "center",
+            justifyContent: "space-between",
+            gap: isMobile ? 8 : 16,
+            flexWrap: "wrap"
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <Title level={4} style={{ margin: 0 }}>
+              {title}
+            </Title>
+            {subtitle ? (
+              <Typography.Paragraph type="secondary" style={{ marginTop: 4, marginBottom: 0 }}>
+                {subtitle}
+              </Typography.Paragraph>
+            ) : null}
+          </div>
+          {(actions || meta) && (
+            <Space wrap style={{ alignSelf: isMobile ? "flex-start" : "center", flexShrink: 0 }}>
+              {meta}
+              {actions}
+            </Space>
+          )}
+        </div>
       </div>
     );
   }

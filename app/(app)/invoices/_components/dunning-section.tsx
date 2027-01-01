@@ -66,8 +66,6 @@ export function DunningSection({ invoiceId, contractOwnerId }: { invoiceId: stri
   const openModal = () => {
     setSubmitError(null);
     setOpen(true);
-    form.resetFields();
-    form.setFieldsValue({ status: "CONTACTED", channel: "PHONE", lastContactAt: dayjs(), promisedDate: undefined, remark: "" });
   };
 
   const submit = async () => {
@@ -92,7 +90,6 @@ export function DunningSection({ invoiceId, contractOwnerId }: { invoiceId: stri
       if (!r.ok || j.code !== 0) throw new Error(j.message || "保存催收跟进失败");
       msg.success("催收跟进已登记");
       setOpen(false);
-      form.resetFields();
       await mutate();
     } catch (e) {
       setSubmitError((e as Error).message || "保存失败，请重试");

@@ -109,7 +109,7 @@ test.describe.serial("场景 15: 账龄重设计 E2E", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
-  test("15.5 催收与智能催款 API 返回 404", async ({ page }) => {
+  test("15.5 旧账龄内嵌催收与智能催款 API 墓碑返回 404（现行催收在 /api/invoices/[id]/dunning）", async ({ page }) => {
     await ensureLoggedIn(page);
     const paths = [
       "/api/statistics/aging/dunning-notes/test-note-id",
