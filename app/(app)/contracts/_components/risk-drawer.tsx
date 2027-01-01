@@ -59,7 +59,7 @@ export function RiskDrawer({ open, onClose, initialContractId }: Props) {
   return (
     <Drawer
       title={selectedId ? "风险详情" : "我的风险合同"}
-      width={420}
+      size={420}
       open={open}
       onClose={() => {
         setSelectedId(null);

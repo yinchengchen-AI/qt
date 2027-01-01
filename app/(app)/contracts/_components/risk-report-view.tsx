@@ -1,6 +1,6 @@
 "use client";
 import useSWR from "swr";
-import { List, Space, Typography } from "antd";
+import { Space, Typography } from "antd";
 import dynamic from "next/dynamic";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RiskTag } from "@/app/(app)/contracts/_components/risk-drawer";
@@ -73,21 +73,19 @@ export function RiskReportView({ contractId }: Props) {
           area={{ style: { fillOpacity: 0.2 } }}
         />
       )}
-      <List
-        size="small"
-        dataSource={Object.entries(data.dimensions)}
-        renderItem={([key, d]) => (
-          <List.Item style={{ paddingLeft: 0, paddingRight: 0 }}>
-            <Space direction="vertical" size={0} style={{ width: "100%" }}>
+      <div>
+        {Object.entries(data.dimensions).map(([key, d]) => (
+          <div key={key} style={{ padding: "8px 0", borderBottom: "1px solid rgba(0,0,0,0.06)" }}>
+            <Space orientation="vertical" size={0} style={{ width: "100%" }}>
               <Space style={{ width: "100%", justifyContent: "space-between" }}>
                 <Text strong style={{ fontSize: 13 }}>{DIMENSION_LABELS[key] ?? key}</Text>
                 <Text style={{ fontSize: 13 }}>{d.score} 分</Text>
               </Space>
               <Text type="secondary" style={{ fontSize: 12 }}>{d.detail}</Text>
             </Space>
-          </List.Item>
-        )}
-      />
+          </div>
+        ))}
+      </div>
       <div style={{ fontSize: 12, color: "rgba(0,0,0,0.45)", marginTop: 4 }}>
         加权公式：{data.weightedScore}
       </div>
@@ -112,15 +110,13 @@ export function RiskReportView({ contractId }: Props) {
         </>
       )}
       <Typography.Title level={5} style={{ marginTop: 16 }}>建议操作</Typography.Title>
-      <List
-        size="small"
-        dataSource={data.recommendations}
-        renderItem={(r) => (
-          <List.Item style={{ paddingLeft: 0 }}>
-            <Text style={{ fontSize: 13 }}>· {r}</Text>
-          </List.Item>
-        )}
-      />
+      <div>
+        {data.recommendations.map((recommendation) => (
+          <div key={recommendation} style={{ padding: "8px 0", borderBottom: "1px solid rgba(0,0,0,0.06)" }}>
+            <Text style={{ fontSize: 13 }}>· {recommendation}</Text>
+          </div>
+        ))}
+      </div>
       <ContractReviewPanel contractId={contractId} />
     </div>
   );

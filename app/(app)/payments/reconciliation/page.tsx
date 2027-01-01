@@ -682,7 +682,7 @@ export default function ReconciliationPage() {
         title={`流水详情 · ${selectedTx?.bankRefNo ?? ""}`}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        width={isMobile ? "100%" : 720}
+        size={isMobile ? "100%" : 720}
       >
         {selectedTx && (
           <div>
@@ -978,7 +978,7 @@ export default function ReconciliationPage() {
         title="对账差异处理"
         open={discrepancyDrawerOpen}
         onClose={() => setDiscrepancyDrawerOpen(false)}
-        width={isMobile ? "100%" : 640}
+        size={isMobile ? "100%" : 640}
       >
         <DiscrepancyList onResolved={reloadAll} />
       </Drawer>

@@ -467,7 +467,7 @@ export default function ContractDetailPage() {
           </Tag>
         );
         return (
-          <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
             {/* 联动补盲预警 (Phase 3): 超期未开票 / 开票-回款偏差 */}
             {overview?.warnings.noInvoice ? (
               <Alert
