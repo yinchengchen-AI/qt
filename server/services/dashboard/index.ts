@@ -231,7 +231,7 @@ function buildActions(
   ];
 }
 
-/** Dashboard 汇总：严格区分区间流量与截至 now 的时点存量/行动项，全程共用单一 now。 */
+/** Dashboard 汇总：区间流量按 from/to，应收时点存量按 resolved.to（预设区间即 now），全程共用单一 now 基准。 */
 export async function getDashboardSummary(
   user: SessionUser,
   input: DashboardRangeInput = {},
@@ -251,7 +251,7 @@ export async function getDashboardSummary(
       prisma.customer.count({ where: { deletedAt: null, ...ownerEq(user) } }),
       prisma.customer.count({ where: { deletedAt: null, createdAt: { gte: range.from, lte: range.to }, ...ownerEq(user) } })
     ]),
-    getReceivablePositionDetail(user, now),
+    getReceivablePositionDetail(user, resolved.to),
     loadActiveContractContext(user),
     prisma.invoice.aggregate({ where: pendingReviewInvoiceWhere(user), _sum: { amount: true }, _count: { _all: true } }),
     loadTopCustomers(user, range),
@@ -277,7 +277,7 @@ export async function getDashboardSummary(
     period: resolved.period,
     flow,
     customers: { total: totalCustomers, newInRange: newCustomers },
-    receivables: toDashboardReceivables(position, now),
+    receivables: toDashboardReceivables(position, resolved.to),
     fulfillment: {
       activeContractCount: activeCtx.rows.length,
       activeContractAmount: roundMoney2(totalAmountDec),

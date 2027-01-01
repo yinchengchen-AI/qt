@@ -9,6 +9,11 @@ import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import type { DateRange } from "@/lib/shared/date-range";
 import { SERVICE_TYPE_MAP } from "@/lib/shared/enum-maps";
 import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
+import { businessDayDiff } from "@/lib/shared/business-date";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
+import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
+import { ApiError } from "@/server/http/api";
+import { ERROR_CODES } from "@/lib/types/errors";
 import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
   AGING_BUCKET_KEYS,
@@ -688,8 +693,8 @@ export async function getAgingByOwner(
 }
 
 // 3.2 未开票合同预警
-// 筛 status=ACTIVE 且无 ISSUED Invoice 的合同,按 signDate 升序;
-// daysSinceSign = today - signDate;thresholdDays 可由调用方指定,默认 30。
+// 筛 status=ACTIVE 且净有效开票（INVOICE_ISSUED_AMOUNT_STATUSES）<= MONEY_TOLERANCE 的合同,按 signDate 升序;
+// daysSinceSign = 东八区业务日差(now, signDate); thresholdDays 未传时读在线 linkage.noInvoiceDays。
 export type UninvoicedContractRow = {
   contractId: string;
   contractNo: string;
@@ -700,25 +705,46 @@ export type UninvoicedContractRow = {
   daysSinceSign: number;
   ownerUserId: string;
   ownerName: string;
+  thresholdDays: number;
   isOverdue: boolean; // daysSinceSign > thresholdDays
 };
 
 export async function getUninvoicedContracts(
   user: SessionUser,
-  query: { thresholdDays?: number; limit?: number } = {}
+  query: {
+    thresholdDays?: number;
+    limit?: number;
+    customerId?: string;
+    ownerUserId?: string;
+    contractId?: string;
+  } = {}
 ): Promise<UninvoicedContractRow[]> {
   requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
-  const thresholdDays = query.thresholdDays ?? 30;
-  const limit = query.limit ?? 50;
+  let thresholdDays = query.thresholdDays;
+  if (thresholdDays === undefined) {
+    await ensureConfigFresh();
+    thresholdDays = getConfig<number>("linkage.noInvoiceDays") ?? 30;
+  }
+  if (!Number.isFinite(thresholdDays) || thresholdDays < 0) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "thresholdDays 必须是有效非负数字", 400);
+  }
+  const limit = query.limit !== undefined && Number.isInteger(query.limit)
+    ? Math.min(1000, Math.max(1, query.limit))
+    : 50;
   const now = new Date();
+  const ownerAnd: Prisma.ContractWhereInput[] = [];
+  if (isRowRestricted(user)) ownerAnd.push({ ownerUserId: user.id });
+  if (query.ownerUserId) ownerAnd.push({ ownerUserId: query.ownerUserId });
 
-  // 拉全部 ACTIVE 合同(应用 owner 隔离)
+  // 拉候选 ACTIVE 合同（共享 customerId/ownerUserId/contractId 筛选 + 统计 owner 口径取交集，防受限角色越权）
   const contracts = await prisma.contract.findMany({
     where: {
       deletedAt: null,
       status: "ACTIVE",
       isLegacyZeroAmount: false,
-      ...(ownerEq(user) as Prisma.ContractWhereInput)
+      ...(query.customerId ? { customerId: query.customerId } : {}),
+      ...(query.contractId ? { id: query.contractId } : {}),
+      ...(ownerAnd.length > 0 ? { AND: ownerAnd } : {}),
     },
     select: {
       id: true,
@@ -734,22 +760,25 @@ export async function getUninvoicedContracts(
   });
   if (contracts.length === 0) return [];
 
-  // 一次性 groupBy by contractId 找出有 ISSUED 发票的合同
+  // 一次性 groupBy 聚合净有效开票额（含 RED_FLUSHED 原票 +A 与红冲负票 -A），不靠“存在任意 ISSUED 行”
   const invoicedRows = await prisma.invoice.groupBy({
     by: ["contractId"],
     where: {
       deletedAt: null,
-      status: "ISSUED",
+      status: { in: [...INVOICE_ISSUED_AMOUNT_STATUSES] },
       contractId: { in: contracts.map((c) => c.id) }
     },
-    _count: { _all: true }
+    _sum: { amount: true }
   });
-  const invoicedSet = new Set(invoicedRows.filter((r) => r._count._all > 0).map((r) => r.contractId));
+  const netInvoicedByContract = new Map(
+    invoicedRows.map((r) => [r.contractId, new Prisma.Decimal(r._sum.amount ?? 0)] as const),
+  );
 
   const rows: UninvoicedContractRow[] = [];
   for (const c of contracts) {
-    if (invoicedSet.has(c.id)) continue;
-    const days = daysBetween(now, new Date(c.signDate));
+    const netInvoiced = netInvoicedByContract.get(c.id) ?? new Prisma.Decimal(0);
+    if (netInvoiced.greaterThan(MONEY_TOLERANCE)) continue;
+    const days = businessDayDiff(now, new Date(c.signDate));
     rows.push({
       contractId: c.id,
       contractNo: c.contractNo,
@@ -760,6 +789,7 @@ export async function getUninvoicedContracts(
       daysSinceSign: days,
       ownerUserId: c.ownerUserId,
       ownerName: c.owner?.name ?? "-",
+      thresholdDays,
       isOverdue: days > thresholdDays
     });
   }

@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { runWithRequestContext } from "@/server/http/request-context";
 import { err, ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
@@ -19,6 +18,7 @@ import { parseDateRangeQuery, exportFileTimestamp, resolveStatsRange } from "@/l
 import { collectStatisticsOverviewBase } from "@/server/services/statistics/overview-service";
 import { aggregateOverview, computeCustomerGroups } from "@/server/services/statistics/overview-analysis";
 import { buildOverviewXlsxBuffer } from "@/server/services/export/overview-xlsx";
+import { statisticsExportQuerySchema } from "@/lib/validators/statistics";
 
 // 小计/总计行底色: 浅灰 (#E5E7EB) = 小计, 深灰 (#D1D5DB) = 总计, 均加粗
 const FILL_SUBTOTAL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
@@ -158,24 +158,6 @@ async function buildPerformanceRankingXlsx(
   return Buffer.from(buf);
 }
 
-const query = z.object({
-  type: z.enum(["overview", "top-customers", "by-region", "aging", "performance"]),
-  metric: z.enum(["contract", "payment"]).optional(),
-  from: z.string().optional(),
-  to: z.string().optional(),
-  preset: z.enum(["month", "quarter", "year"]).optional(),
-  userId: z.string().optional(),
-  // 性能排行导出专属
-  dimension: z.enum(["owner", "signer", "region"]).optional(),
-  // 账龄导出专属参数
-  basis: z.enum(["issue", "due"]).optional(),
-  customerId: z.string().optional(),
-  ownerUserId: z.string().optional(),
-  contractId: z.string().optional(),
-  buckets: z.string().optional(),
-  minAmount: z.string().optional()
-});
-
 // 数字格式化辅助: 给统计页统一保留两位
 const num = (v: unknown) => (v != null && v !== "" ? Number(v).toFixed(2) : "");
 
@@ -189,7 +171,7 @@ export async function GET(req: Request) {
       const user = await requireSession();
       requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.EXPORT);
       const url = new URL(req.url);
-      const parsed = query.parse(Object.fromEntries(url.searchParams));
+      const parsed = statisticsExportQuerySchema.parse(Object.fromEntries(url.searchParams));
       const ts = exportFileTimestamp();
 
       if (parsed.type === "overview") {
@@ -262,10 +244,6 @@ export async function GET(req: Request) {
       }
       if (parsed.type === "aging") {
         // 导出账龄明细(走 getInvoiceAging, 应用与页面同口径的过滤)
-        const minAmount = parsed.minAmount ? Number(parsed.minAmount) : undefined;
-        if (minAmount !== undefined && Number.isNaN(minAmount)) {
-          throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "minAmount 必须是有效数字", 400);
-        }
         const agingResult = await getInvoiceAging(user, {
           basis: parsed.basis as "issue" | "due" | undefined,
           customerId: parsed.customerId,
@@ -274,7 +252,7 @@ export async function GET(req: Request) {
           buckets: parsed.buckets
             ? parsed.buckets.split(",").map((s) => s.trim()).filter(Boolean)
             : undefined,
-          minAmount,
+          minAmount: parsed.minAmount,
           pageSize: MAX_ROWS
         });
         const basisTag = agingResult.basisUsed;

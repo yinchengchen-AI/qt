@@ -128,7 +128,7 @@ export default function NewPaymentPage() {
       <FormCard
         headerHint={
           pickedContract
-            ? `合同：${pickedContract.contractNo}（${pickedContract.customerName}）；选发票后按剩余未回金额建议填写，可改为部分金额`
+            ? `合同：${pickedContract.contractNo}（${pickedContract.customerName}）；选发票后按剩余可登记额度建议填写，可改为部分金额`
             : "选合同后，发票下拉只显示同合同已开具的正额发票；留空表示合同预收款"
         }
       >
@@ -268,7 +268,7 @@ export default function NewPaymentPage() {
                       const remaining = i.remainingPayableAmount ?? Number(i.amount);
                       return {
                         value: i.id,
-                        label: `${i.invoiceNo} · ${formatCurrency(i.amount)}（未回 ${formatCurrency(remaining)}）`,
+                        label: `${i.invoiceNo} · ${formatCurrency(i.amount)}（可登记 ${formatCurrency(remaining)}）`,
                         remainingAmount: remaining,
                         disabled: remaining <= 0
                       };

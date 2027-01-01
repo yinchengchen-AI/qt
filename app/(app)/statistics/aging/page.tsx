@@ -404,7 +404,7 @@ export default function AgingPage() {
                 {
                   key: "uninvoiced",
                   label: "未开票合同",
-                  children: <UninvoicedTable isMobile={isMobile} />
+                  children: <UninvoicedTable isMobile={isMobile} filter={filter} />
                 }
               ]}
             />
@@ -527,7 +527,7 @@ function DimensionTable({
   );
 }
 
-function UninvoicedTable({ isMobile }: { isMobile: boolean }) {
+function UninvoicedTable({ isMobile, filter }: { isMobile: boolean; filter: FilterValues }) {
   type Row = {
     contractId: string;
     contractNo: string;
@@ -536,13 +536,20 @@ function UninvoicedTable({ isMobile }: { isMobile: boolean }) {
     totalAmount: number;
     daysSinceSign: number;
     ownerName: string;
+    thresholdDays?: number;
     isOverdue: boolean;
   };
+  const qs = new URLSearchParams({ limit: "50" });
+  if (filter.customerId) qs.set("customerId", filter.customerId);
+  if (filter.ownerUserId) qs.set("ownerUserId", filter.ownerUserId);
+  if (filter.contractId) qs.set("contractId", filter.contractId);
   const { data = [] as Row[], isLoading } = useSWR<Row[]>(
-    "/api/statistics/aging/uninvoiced-contracts?thresholdDays=30&limit=50",
+    `/api/statistics/aging/uninvoiced-contracts?${qs.toString()}`,
     (url) => swrFetcher<Row[]>(url),
     { revalidateOnFocus: false, dedupingInterval: 60_000, onError: () => undefined, fallbackData: [] }
   );
+  const thresholdDays = data[0]?.thresholdDays;
+  const overdueCount = data.filter((r) => r.isOverdue).length;
   return (
     <ProCard>
       {isLoading ? (
@@ -550,7 +557,9 @@ function UninvoicedTable({ isMobile }: { isMobile: boolean }) {
       ) : data.length > 0 ? (
         <>
           <HintBox style={{ marginBottom: 12 }}>
-            合同已签订超过 30 天, 尚未开具发票, 共 {data.length} 份
+            净有效开票 ≤ ¥0.01 的生效合同共 {data.length} 份，其中超过
+            {thresholdDays !== undefined ? ` ${thresholdDays} ` : "配置"}天未有效开票的 {overdueCount} 份已标红
+            （默认阈值取在线参数“生效后未开票提醒天数”，不硬编码 30 天）
           </HintBox>
           <ProTable<Row>
             rowKey="contractId"
@@ -569,7 +578,7 @@ function UninvoicedTable({ isMobile }: { isMobile: boolean }) {
           />
         </>
       ) : (
-        <EmptyState empty title="无未开票合同" description="所有生效合同都已开票,继续保持!" height="default" />
+        <EmptyState empty title="无未开票合同" description="当前筛选范围内没有净有效开票 ≤ ¥0.01 的生效合同" height="default" />
       )}
     </ProCard>
   );

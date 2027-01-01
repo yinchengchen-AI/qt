@@ -38,7 +38,6 @@ qt-biz 是杭州企泰安全科技的单机自托管内部业务系统，核心�
 | 客户状态字段/客户状态机 | `Customer.status` 等在 `20260629` DROP；客户表单没有状态流转 |
 | FollowUp 客户跟进 | 表保留供历史查询，读写 UI 已隐藏；`/api/customers/[id]/follow-ups` 的 GET/POST 固定返回 **410** |
 | ContactPerson 联系人子表 | 表与关系仍在 schema，但当前应用无 CRUD service；页面读写 `Customer.contactName/contactTitle/contactPhone` 主联系人字段 |
-| DunningNote 催收记录 | 表和早期授权迁移保留，但当前 `app/server/lib` 无读写代码；账龄页提供明细、分组和导出，不提供催收记录 CRUD |
 | 邮件 / 企业微信外部通知 | 已下线；业务提醒只写站内 `Message`（cron 健康脚本可单独向可选飞书 webhook 告警） |
 | 经营周报定时推送 | 已停用：`/api/jobs/weekly-report` 和 job code `weekly-business-report` 返回 **410**；`BUSINESS_WEEKLY_REPORT` 枚举值仅为兼容历史数据保留 |
 
@@ -175,7 +174,7 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 | 组织与认证 | `Role`（permissions JSONB）、`User`（roleVersion/sessionVersion/锁定/强制改密/软删）、`Department`（parentId 树）、`PasswordResetToken` |
 | 员工档案 | `EmployeeProfile` + 5 子表 `EmployeeEducation`、`EmployeeWorkExperience`、`EmployeeCertificate`、`EmployeeSkill`、`EmployeeEmergencyContact`；`CertificateExpiryNotice`（证书+阈值去重）；敏感字符串字段 AES-256-GCM 加密 |
 | 客户与合同 | `Customer`（无 status；省/市/区/镇街、主联系人、负责人）、`ContactPerson`（历史表）、`FollowUp`（已下线表）、`Contract`（手工合同号、3 态、金额税额、负责人/签订人、renewedFromId）、`ContractReviewLog`、`Sequence`（客户/回款编号序列） |
-| 发票与回款 | `Invoice`（申请单号 `applicationNo` 系统生成 `QT-INV-YYYY-####` 全表唯一 + 可空正式发票号 `invoiceNo`（issue 环节填写）、6 态、`linkedInvoiceId` 红冲互指、`dueDate`、附件快照）、`InvoiceAuditLog`、`Payment`（5 态、`origin` 区分 `MANUAL`/`SYSTEM_INVOICE_PLAN`/`FORCE_BACKFILL`、可空 `invoiceId`、流水号与对账人）、`DunningNote`（保留未用表） |
+| 发票与回款 | `Invoice`（申请单号 `applicationNo` 系统生成 `QT-INV-YYYY-####` 全表唯一 + 可空正式发票号 `invoiceNo`（issue 环节填写）、6 态、`linkedInvoiceId` 红冲互指、`dueDate`、附件快照）、`InvoiceAuditLog`、`Payment`（5 态、`origin` 区分 `MANUAL`/`SYSTEM_INVOICE_PLAN`/`FORCE_BACKFILL`、可空 `invoiceId`、流水号与对账人）、`DunningNote`（催收跟进 append-only 记录：`status` CONTACTED/PROMISED/DISPUTED/LEGAL、`channel` PHONE/WECHAT/EMAIL/VISIT、`lastContactAt`、可空 `promisedDate`、`remark`、`actorId`；无修改/删除接口） |
 | 对账与数据质量 | `BankTransaction`（流水、`direction` IN/OUT、`accountNo` 本方账号、匹配状态/分数/原因、`paymentPrevStatus` + `paymentPrevBankRefNo`/`ReceivedAt`/`ReconcileUserId`/`ReconciledAt` 五项回滚快照；`BankTx_Dedupe_Key` 六元组唯一约束 + `BankTransaction_active_payment_uidx` 活跃回款占用部分唯一索引）、`BankImportBatch`（无外键导入批次台账，记录文件名/来源/账号/总行/成功/跳过/失败计数）、`ReconciliationDiscrepancy`（差异记录，`difference` 可正可负，OPEN/RESOLVED）、`InvoiceDataQualityIssue`（发票问题标记 OPEN/RESOLVED） |
 | 附件与 OCR | `Attachment`（objectKey 唯一、可空 contract/invoice/employeeProfile 外键、category、isDeliverable、软删）、`ContractOcrResult`（按内容 sha + 用途 + pipeline 版本缓存页文本） |
 | 消息与公告 | `Message`（原生 `MessageType`、`entityKey` 去重、readAt、软删 deletedAt）、`MessageArchive`（只追加归档表）、`MessagePreference`（按用户+类型启停，后端/接口在用，`/messages` 页面刻意不展示订阅设置入口）、`Announcement`、`AnnouncementRead` |
@@ -354,12 +353,12 @@ CANCELLED、REFUNDED 为终态
 
 | 模块/路由 | 口径与交互要点 |
 |---|---|
-| 工作台 `/dashboard` | 区间流量（新签/开票净额/回款、上一等长区间对比、趋势）+ 时点应收三类构成 + 生效合同履约（开票/回款进度）+ 风险行动 + 客户贡献；卡片/指标打开同源明细抽屉 `GET /api/dashboard/drilldown` |
+| 工作台 `/dashboard` | 区间流量（新签/开票净额/回款、上一等长区间对比、趋势）+ 时点应收三类构成 + 生效合同履约（开票/回款进度）+ 风险行动 + 客户贡献；应收时点取解析后区间止点 `resolved.to`（预设区间即当前时刻），应收卡片与 `GET /api/dashboard/drilldown`（bucket `all/overdue/not-due/dq/...`）按同一时点计算，自定义历史区间后来才到账的回款不提前扣减 |
 | 总览 `/statistics/overview`（`/statistics` 重定向至此） | 区间流量 KPI、同群新签转化（这批合同后续累计开票/回款）、区域/客户贡献（Top 10 + 其余合计行与总盘对账）、客户类型/规模画像、逾期速览；`GET /api/statistics/drilldown` 支持客户或区域过滤（互斥） |
 | 年度总结 `/statistics/annual-summary` | 指定自然年公司/个人年度同比、月度趋势、新签与续签拆分、Top5 客户集中度、团队/客户/区域/服务类型、期末逾期应收与 DQ 隔离提示；导出 Excel 明细/汇总与浏览器打印 PDF；附白名单事实的 AI 经营解读 |
-| 账龄分析 `/statistics/aging` | `basis=due`（默认，`dueDate ?? actualIssueDate`）或 `issue`（`actualIssueDate`）；只把已到基准日且未收 >0.01 的有效已开发票放进逾期四桶，支持桶/客户/负责人/合同/最低金额筛选。Tab：明细、按客户、按业务人员、未开票合同；近 30 天趋势全局角色可读 `AgingSnapshot`（缺失日实时回算），SALES/EXPERT 为保行范围恒实时计算。页面 `position` 字段固定给 due 口径三类应收全量位置，不受分页和桶筛选影响 |
+| 账龄分析 `/statistics/aging` | `basis=due`（默认，`dueDate ?? actualIssueDate`）或 `issue`（`actualIssueDate`）；只把已到基准日且未收 >0.01 的有效已开发票放进逾期四桶，支持桶/客户/负责人/合同/最低金额筛选。Tab：明细（发票号旁有催收直达链接）、按客户、按业务人员、未开票合同。未开票合同 Tab 判定为 `ACTIVE` 且 `INVOICE_ISSUED_AMOUNT_STATUSES`（`ISSUED`+`RED_FLUSHED`）净额 ≤ `MONEY_TOLERANCE`（0.01），按签订日东八区 `businessDayDiff` 计算 `daysSinceSign`，`daysSinceSign > thresholdDays` 标超期；`thresholdDays` 未显式传时读在线 `linkage.noInvoiceDays`（UI 不传死 30，显式 query 支持 1～365），并透传共享 `customerId/ownerUserId/contractId`（与统计 owner 隔离取交集）。近 30 天趋势全局角色可读 `AgingSnapshot`（缺失日实时回算），SALES/EXPERT 为保行范围恒实时计算。页面 `position` 字段固定给 due 口径三类应收全量位置，不受分页和桶筛选影响。统计路由数值 query 参数统一在 `lib/validators/statistics.ts` / `lib/validators/invoice-dq.ts` 用 Zod `coerce.number().finite().int()` 与范围校验，NaN/负数/越界一律返回 400 |
 | 业绩排行 `/statistics/performance` | `dimension=owner`（负责人）、`signer`（签约人，默认）、`region`（区域，剔除“未填写”排行行但脚注展示未填写客户数）；指标合同额/已开票/已回款/合同数；区间 month/quarter/year 或自定义；点击行开明细抽屉或区域客户跳转；导出 xlsx 和打印 HTML（浏览器另存 PDF），需 `STATISTICS.EXPORT` |
-| 异常数据 `/statistics/data-quality` | **只读台账**（页面无“标记已处理”按钮）：展示 `OPEN/RESOLVED` 记录、问题发票数和涉及金额。四类 `issueCode`：`PENDING_INVOICE_NO`（占位发票号，隔离账龄）、`NO_INVOICE_REQUIRED`（内部无票收据，隔离）、`INVALID_AGING_DATE`（异常账龄日期，隔离）、`DUPLICATE_INVOICE_NO`（历史重复号，**只打标不隔离**）。标记生成/刷新通过 `scripts/data-quality/classify-invoice-dq.ts` 等 CLI 运维执行 |
+| 异常数据 `/statistics/data-quality` | 展示 `OPEN/RESOLVED` 记录、问题发票数和涉及金额，无逐条手工“标记已处理”按钮。四类 `issueCode`：`PENDING_INVOICE_NO`（占位发票号，隔离账龄）、`NO_INVOICE_REQUIRED`（内部无票收据，隔离）、`INVALID_AGING_DATE`（异常账龄日期，隔离）、`DUPLICATE_INVOICE_NO`（历史重复号，**只打标不隔离**）。具 `INVOICE.UPDATE` 且角色为 `ADMIN/FINANCE` 的用户可见“重新检测数据质量”：先调 `POST /api/statistics/invoice-data-quality/reclassify`（`apply:false` 默认预览、零写入），弹窗展示现有 OPEN 与目标命中汇总及将新增/重开/自动关闭/明细更新条数，确认后 `apply:true` 在 Serializable 事务内重读最新数据原子写入并刷新列表与卡片，写 `INVOICE_DQ_RECLASSIFY` 审计（含 before/after OPEN 汇总）。CLI `scripts/data-quality/classify-invoice-dq.ts` 与在线 service 共用 `lib/invoice/data-quality.ts` 分类与规划函数；`backfill-invoice-dq-dates.ts` 仅处理 `OPEN INVALID_AGING_DATE` 的 `ISSUED` 发票，只覆盖早于 2000-01-01 的异常日期字段（不改正常字段），事务内行锁重读后更新、关闭仍异常的 OPEN 问题并写 `INVOICE_DQ_DATE_BACKFILL` 审计 |
 
 ### 9.3 Excel、打印 PDF 与导出限制
 
@@ -378,7 +377,7 @@ CANCELLED、REFUNDED 为终态
   - 合同金额相对该客户均价偏离 `amountAnomaly` 权重 **0.10**：有效样本 <3 或偏离 ≤50% 为 0，偏离 ≥200% 满分（中间线性）。
 - 等级阈值：`score <= 30` LOW，`<= 60` MEDIUM，`<= 80` HIGH，`> 80` CRITICAL。`risk-score-snapshot` 保存生效合同当日快照（幂等 upsert），较上一快照升档且达到 HIGH/CRITICAL 时发 `RISK_LEVEL_UP`。
 - `server/services/contract/risk-score-enhanced.ts` 在此基础上提供增强风险明细；合同详情概览、风险抽屉与 `/api/contracts/[id]/risk*` 共用风险口径。
-- 合同工作台（`/contracts/workbench`）只看当前登录人名下 ACTIVE 合同，KPI 为我的活跃合同、即将到期、逾期合同、风险预警。“我的待办”优先级为：逾期 → 7 天内到期 → 生效满 `linkage.noInvoiceDays`（默认 30 天）仍无有效已开发票。已产生续签合同的源合同不再出现逾期/临期待办；逾期分支 `continue` 后同一合同不再重复生成临期/未开票待办；未开票分支按 `linkage.noInvoiceDays` 独立判断。手机底部导航“我的”指向该工作台。
+- 合同工作台的**指标卡、我的待办、风险预警**只看当前登录人名下未删除 `ACTIVE` 合同，KPI 为我的活跃合同、即将到期、逾期合同、风险预警。“我的待办”优先级为：逾期 → 7 天内到期 → 生效满 `linkage.noInvoiceDays`（默认 30 天）且累计有效开票净额 ≤0.01。已产生续签合同的源合同不再出现逾期/临期待办；逾期分支 `continue` 后同一合同不再重复生成临期/未开票待办；未开票分支按 `linkage.noInvoiceDays` 独立判断。下方“我的合同”表格请求 `GET /api/contracts?mine=true`：服务端强制 `ownerUserId = session.user.id`，但**不限制为 ACTIVE**，默认展示本人名下全部未删除、非 legacy 零元占位合同（含 `DRAFT/ACTIVE/CLOSED`）。手机底部导航“我的”指向该工作台。
 
 ### 9.5 DeepSeek OCR、AI 预填、研判与经营解读
 
@@ -481,10 +480,10 @@ AI 是可选增强，不是主流程硬依赖：
 | 工作台与搜索 | `GET /api/dashboard/summary`、`GET /api/dashboard/drilldown`、`GET /api/search?q=` |
 | 客户 | `GET/POST /api/customers`，`GET/PATCH/DELETE /api/customers/[id]`；`GET /api/customers/[id]/overview`、`contracts`、`delete-precheck`、`pdf`；`GET /api/customers/export`；`follow-ups` 返回 410 |
 | 合同与工作台 | `GET/POST /api/contracts`，`GET/PATCH/DELETE /api/contracts/[id]`；`GET /api/contracts/[id]/overview`、`operation-logs`、`publish-eligibility`、`pdf`、`risk`、`risk/enhanced`、`ai-analysis`；`POST /api/contracts/[id]/publish`、`close`、`reopen`、`ai-review`；`POST /api/contracts/ai-prefill`；`GET /api/contracts/export`、`my-stats`、`my-risk`、`my-todos`（后三个完整前缀为 `/api/contracts/...`） |
-| 发票 | `GET/POST /api/invoices`，`GET/PATCH /api/invoices/[id]`；`POST /api/invoices/[id]/[action]`（`submit/issue/reject/void/red-flush/withdraw/resubmit`）；`GET /api/invoices/[id]/pdf`、`GET /api/invoices/export` |
+| 发票 | `GET/POST /api/invoices`，`GET/PATCH /api/invoices/[id]`；`POST /api/invoices/[id]/[action]`（`submit/issue/reject/void/red-flush/withdraw/resubmit`）；`GET/POST /api/invoices/[id]/dunning`（催收列表与追加登记，无 PUT/PATCH/DELETE）；`GET /api/invoices/[id]/pdf`、`GET /api/invoices/export` |
 | 回款 | `GET/POST /api/payments`，`GET /api/payments/[id]`（无 PATCH 编辑路由，错误走 `return` 重录或退款）；`POST /api/payments/[id]/[action]`（`confirm/reconcile/refund/cancel/return`）；`GET /api/payments/[id]/pdf`、`GET /api/payments/export` |
 | 对账 | `POST /api/reconciliation/import`、`GET /api/reconciliation/summary`、`GET /api/reconciliation/transactions`、`GET /api/reconciliation/transactions/[id]`、`POST /api/reconciliation/transactions/[id]/match`、`POST /api/reconciliation/transactions/batch-match`、`GET /api/reconciliation/discrepancies`、`POST /api/reconciliation/discrepancies/[id]/resolve` |
-| 统计 | `/api/statistics/` 下：`overview`、`drilldown`、`invoice-aging`、`aging/by-customer`、`aging/by-owner`、`aging/trend`、`aging/uninvoiced-contracts`、`performance`、`performance/pdf`、`employee-performance`、`employee-performance/by-signer`、`employee-performance/detail`、`annual-summary`、`annual-summary/export`、`annual-summary/pdf`、`top-customers`、`by-region`、`export`、`ai-report`、`invoice-data-quality`（除标注外均为 GET） |
+| 统计 | `/api/statistics/` 下：`overview`、`drilldown`、`invoice-aging`、`aging/by-customer`、`aging/by-owner`、`aging/trend`、`aging/uninvoiced-contracts`、`performance`、`performance/pdf`、`employee-performance`、`employee-performance/by-signer`、`employee-performance/detail`、`annual-summary`、`annual-summary/export`、`annual-summary/pdf`、`top-customers`、`by-region`、`export`、`ai-report`、`invoice-data-quality`（除标注外均为 GET）、`POST /api/statistics/invoice-data-quality/reclassify`（需 `INVOICE.UPDATE` 且 `ADMIN/FINANCE`） |
 | 消息/公告 | `GET /api/messages`、`PATCH/DELETE /api/messages/[id]`、`POST /api/messages/mark-all-read`、`batch`、`read/clear`（后两个完整前缀 `/api/messages/`）；`GET /api/messages/unread-count`、`unread-summary`、`stream`；兼容接口 `/api/messages/preferences`、`archive`、`archive/[id]/restore`、`recycle`、`[id]/restore`、`[id]/purge`；`GET/POST /api/announcements`、`GET/PATCH/DELETE /api/announcements/[id]`、`POST /api/announcements/[id]/read`、`GET /api/announcements/[id]/reads`、`GET /api/announcements/pinned` |
 | 发布日志 | `GET /api/app-releases`、`latest`、`[id]`；`POST /api/app-releases/[id]/read`、`/api/app-releases/read-all`；`GET /api/app-releases/[id]/read-stats`（发布内容只读） |
 | 文件 | `POST /api/files/presign-upload`、`PUT /api/files/upload/[id]`、`POST /api/files/[id]/presign-download`、`GET /api/files/raw/[id]`、`DELETE /api/files/[id]` |
