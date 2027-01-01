@@ -166,7 +166,7 @@ export const JOB_DEFINITIONS: readonly JobDefinition[] = [
   {
     code: "aging-snapshot",
     name: "账龄快照",
-    description: "幂等重算并写入近 30 天应收账龄分布快照（按开票日与到期日两种口径）",
+    description: "刷新今日应收账龄快照并补齐近 30 天缺失历史快照（历史已冻结日期不改写）",
     scheduleText: "每小时整点随 run-all 执行",
     timeoutMs: DEFAULT_TIMEOUT_MS,
     inRunAll: true,

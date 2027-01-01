@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseIsoDateOnly } from "@/lib/shared/business-date";
 
 const BUCKET_VALUES = ["0-30", "31-60", "61-90", "90+"] as const;
 const SORT_VALUES = ["daysOverdue:desc", "amount:desc", "customerName:asc"] as const;
@@ -16,16 +17,27 @@ const optionalFilterId = () =>
   z.preprocess(emptyToUndefined, z.string().trim().min(1).max(128).optional());
 
 const basisSchema = z.enum(["issue", "due"]).optional();
+const optionalAsOf = () => z.preprocess(
+  emptyToUndefined,
+  z.string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((value) => parseIsoDateOnly(value) !== null, { message: "asOf 必须是真实 YYYY-MM-DD 日期" })
+    .optional(),
+);
 
 export const agingByCustomerQuerySchema = z.object({
   basis: basisSchema,
   limit: optionalInt(1, 1000),
   minAmount: optionalAmount(),
+  asOf: optionalAsOf(),
 });
 
 export const agingByOwnerQuerySchema = z.object({
   basis: basisSchema,
   limit: optionalInt(1, 1000),
+  minAmount: optionalAmount(),
+  asOf: optionalAsOf(),
 });
 
 export const agingTrendQuerySchema = z.object({
@@ -69,6 +81,7 @@ export const invoiceAgingQuerySchema = z.object({
   page: optionalInt(1, 100000),
   pageSize: optionalInt(1, 200),
   sort: z.enum(SORT_VALUES).optional(),
+  asOf: optionalAsOf(),
 });
 
 export const statisticsExportQuerySchema = z.object({

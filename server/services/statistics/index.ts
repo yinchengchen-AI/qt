@@ -9,12 +9,14 @@ import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import type { DateRange } from "@/lib/shared/date-range";
 import { SERVICE_TYPE_MAP } from "@/lib/shared/enum-maps";
 import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
-import { businessDayDiff } from "@/lib/shared/business-date";
+import { businessDayDiff, businessDayEnd, businessDayStart, businessIsoDate, parseIsoDateOnly } from "@/lib/shared/business-date";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import { ApiError } from "@/server/http/api";
 import { ERROR_CODES } from "@/lib/types/errors";
 import { getEffectivePaidByInvoiceIds } from "@/server/services/payment/allocation";
+import { calculateAgingForDate } from "@/lib/invoice/aging-calc";
+import { calculateAgingBatch } from "@/server/services/statistics/aging-batch";
 import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
   AGING_BUCKET_KEYS,
@@ -342,17 +344,9 @@ async function getAgingBaseRows(
     }
   });
   const dqMap = await getOpenAgingExcludedIssues(invoices.map((i) => i.id));
-  const paidMap = await getEffectivePaidByInvoiceIds(prisma, invoices.map((i) => i.id), { receivedAtLte: now });
+  const paidMap = await getEffectivePaidByInvoiceIds(prisma, invoices.map((i) => i.id), { confirmedOrReceivedLte: now });
 
-  const rows: AgingRow[] = [];
   const positionEntries: ReceivablePositionEntry[] = [];
-  const dataQualityExcluded: DataQualityExcluded = {
-    amount: 0,
-    invoiceCount: 0,
-    byCode: {}
-  };
-  const dqInvoiceCountByCode = new Map<string, number>();
-  const dqAmountByCode = new Map<string, number>();
   for (const inv of invoices) {
     const paidAmount = paidMap.get(inv.id) ?? 0;
     const isDqExcluded = Boolean(dqMap.get(inv.id)?.length);
@@ -386,24 +380,20 @@ async function getAgingBaseRows(
         cls: dueCls
       });
     }
-    const basisDate = basis === "issue" ? inv.actualIssueDate : inv.dueDate ?? inv.actualIssueDate;
-    if (!basisDate) continue;
-    // 与年度/快照口径一致：基准日晚于 asOf（未到期）不算逾期，更不得因负天数掉进 90+
-    if (now.getTime() < basisDate.getTime()) continue;
-    const days = daysBetween(now, new Date(basisDate));
-    const remain = new Prisma.Decimal(inv.amount).minus(paidAmount);
-    if (remain.lessThanOrEqualTo(0.01)) continue;
-    if (isDqExcluded) {
-      const amount = round2(remain);
-      dataQualityExcluded.amount = round2(dataQualityExcluded.amount + amount);
-      dataQualityExcluded.invoiceCount += 1;
-      for (const code of dqMap.get(inv.id)!) {
-        dqAmountByCode.set(code, round2((dqAmountByCode.get(code) ?? 0) + amount));
-        dqInvoiceCountByCode.set(code, (dqInvoiceCountByCode.get(code) ?? 0) + 1);
-      }
-      continue;
-    }
-    rows.push({
+  }
+
+  const calculated = calculateAgingForDate({
+    basis,
+    asOf: now,
+    asOfEnd: now,
+    invoices,
+    paidByInvoice: paidMap,
+    dqCodesByInvoice: dqMap,
+  });
+  const invById = new Map(invoices.map((invoice) => [invoice.id, invoice]));
+  const rows = calculated.items.map((item): AgingRow => {
+    const inv = invById.get(item.invoiceId)!;
+    return {
       invoiceId: inv.id,
       invoiceNo: inv.invoiceNo || inv.applicationNo,
       customerId: inv.customerId,
@@ -412,22 +402,20 @@ async function getAgingBaseRows(
       contractNo: null,
       ownerUserId: inv.contract?.ownerUserId ?? "",
       ownerName: inv.contract?.owner?.name ?? "-",
-      daysOverdue: days,
-      remaining: round2(remain),
-      bucket: bucketOf(days),
+      daysOverdue: item.daysOverdue,
+      remaining: item.remaining,
+      bucket: item.bucket,
       status: inv.status,
       basisUsed: basis
-    });
-  }
-  dataQualityExcluded.byCode = Object.fromEntries(
-    [...dqAmountByCode.entries()].map(([code, amount]) => [
-      code,
-      { amount, invoiceCount: dqInvoiceCountByCode.get(code) ?? 0 }
-    ])
-  );
+    };
+  });
   return {
     rows,
-    dataQualityExcluded,
+    dataQualityExcluded: {
+      amount: calculated.dataQualityExcludedAmount,
+      invoiceCount: calculated.dataQualityExcludedInvoiceCount,
+      byCode: calculated.dataQualityByCode,
+    },
     position: summarizeReceivableClasses(positionEntries.map((entry) => entry.cls)),
     positionEntries
   };
@@ -535,34 +523,52 @@ function aggregateByDimension(
   idKey: "customerId" | "ownerUserId",
   nameKey: "customerName" | "ownerName"
 ): AgingDimensionRow[] {
-  const map = new Map<string, AgingDimensionRow>();
+  const map = new Map<string, {
+    key: string;
+    name: string;
+    totalReceivable: Prisma.Decimal;
+    bucket0_30: Prisma.Decimal;
+    bucket31_60: Prisma.Decimal;
+    bucket61_90: Prisma.Decimal;
+    bucket90: Prisma.Decimal;
+    invoiceCount: number;
+  }>();
   for (const r of rows) {
     const id = r[idKey];
     if (!id) continue;
     const existing = map.get(id);
     if (existing) {
-      existing.totalReceivable = round2(existing.totalReceivable + r.remaining);
-      if (r.bucket === "0-30") existing.bucket0_30 = round2(existing.bucket0_30 + r.remaining);
-      else if (r.bucket === "31-60") existing.bucket31_60 = round2(existing.bucket31_60 + r.remaining);
-      else if (r.bucket === "61-90") existing.bucket61_90 = round2(existing.bucket61_90 + r.remaining);
-      else if (r.bucket === "90+") existing.bucket90 = round2(existing.bucket90 + r.remaining);
+      existing.totalReceivable = existing.totalReceivable.plus(r.remaining);
+      if (r.bucket === "0-30") existing.bucket0_30 = existing.bucket0_30.plus(r.remaining);
+      else if (r.bucket === "31-60") existing.bucket31_60 = existing.bucket31_60.plus(r.remaining);
+      else if (r.bucket === "61-90") existing.bucket61_90 = existing.bucket61_90.plus(r.remaining);
+      else if (r.bucket === "90+") existing.bucket90 = existing.bucket90.plus(r.remaining);
       existing.invoiceCount += 1;
     } else {
       map.set(id, {
         key: id,
         name: r[nameKey],
-        code: null,
-        totalReceivable: round2(r.remaining),
-        bucket0_30: r.bucket === "0-30" ? round2(r.remaining) : 0,
-        bucket31_60: r.bucket === "31-60" ? round2(r.remaining) : 0,
-        bucket61_90: r.bucket === "61-90" ? round2(r.remaining) : 0,
-        bucket90: r.bucket === "90+" ? round2(r.remaining) : 0,
-        over90Ratio: 0,
+        totalReceivable: new Prisma.Decimal(r.remaining),
+        bucket0_30: new Prisma.Decimal(r.bucket === "0-30" ? r.remaining : 0),
+        bucket31_60: new Prisma.Decimal(r.bucket === "31-60" ? r.remaining : 0),
+        bucket61_90: new Prisma.Decimal(r.bucket === "61-90" ? r.remaining : 0),
+        bucket90: new Prisma.Decimal(r.bucket === "90+" ? r.remaining : 0),
         invoiceCount: 1
       });
     }
   }
-  const list = Array.from(map.values());
+  const list: AgingDimensionRow[] = Array.from(map.values()).map((row) => ({
+    key: row.key,
+    name: row.name,
+    code: null,
+    totalReceivable: round2(row.totalReceivable),
+    bucket0_30: round2(row.bucket0_30),
+    bucket31_60: round2(row.bucket31_60),
+    bucket61_90: round2(row.bucket61_90),
+    bucket90: round2(row.bucket90),
+    over90Ratio: 0,
+    invoiceCount: row.invoiceCount,
+  }));
   for (const x of list) {
     x.over90Ratio = x.totalReceivable > 0 ? round2((x.bucket90 / x.totalReceivable) * 100) : 0;
   }
@@ -570,82 +576,15 @@ function aggregateByDimension(
   return list;
 }
 
-// 3.1 客户 / 业务人员 维度的 Top N(独立接口,不限 pageSize)
-// 直接走 prisma groupBy 拿全量聚合,避免依赖 getInvoiceAging 的 pageSize 截断.
-// bucket 分段在 JS 端按 (today - basisDate) 算 days 然后 bucketOf().
-// 同一笔 invoice 在不同 basis 下可能落到不同桶, 但 amount / paid 不变, 所以聚合逻辑稳定.
+// 3.1 客户 / 业务人员 维度的 Top N：与实时主表共用 base rows，避免历史时点/DQ/分摊口径分叉。
 async function getAgingByDimensionGrouped(
   user: SessionUser,
   basis: "issue" | "due",
   dim: "customer" | "owner",
   asOf: Date = new Date()
 ): Promise<AgingDimensionRow[]> {
-  // 1) 拉所有 ISSUED 发票的基础数据 (amount, basis date, customerId/ownerUserId, customerName/ownerName)
-  const baseWhere: Prisma.InvoiceWhereInput = {
-    deletedAt: null,
-    status: "ISSUED",
-    ...(ownerViaContract(user) as Prisma.InvoiceWhereInput)
-  };
-  const invoices = await prisma.invoice.findMany({
-    where: baseWhere,
-    select: {
-      id: true,
-      amount: true,
-      actualIssueDate: true,
-      dueDate: true,
-      customerId: true,
-      customerName: true,
-      contract: { select: { ownerUserId: true, owner: { select: { name: true } } } }
-    }
-  });
-  if (invoices.length === 0) return [];
-  const dqMap = await getOpenAgingExcludedIssues(invoices.map((i) => i.id));
-  // 2) 批量取有效分摊已收（有分摊按分摊行、无分摊回退 invoiceId 全额，绝不双算）
-  const paidMap = await getEffectivePaidByInvoiceIds(prisma, invoices.map((i) => i.id), { receivedAtLte: asOf });
-  // 3) 在内存里算 days/remaining/bucket, 然后按 dim key 聚合
-  const now = asOf;
-  const agg = new Map<string, AgingDimensionRow>();
-  for (const inv of invoices) {
-    const basisDate = basis === "issue" ? inv.actualIssueDate : inv.dueDate ?? inv.actualIssueDate;
-    if (!basisDate) continue;
-    const remain = new Prisma.Decimal(inv.amount).minus(paidMap.get(inv.id) ?? 0);
-    if (remain.lessThanOrEqualTo(0.01)) continue;
-    if (now.getTime() < basisDate.getTime()) continue;
-    if (dqMap.get(inv.id)?.length) continue;
-    const days = daysBetween(now, new Date(basisDate));
-    const bucket = bucketOf(days);
-    const key = dim === "customer" ? inv.customerId : (inv.contract?.ownerUserId ?? "");
-    if (!key) continue;
-    const name = dim === "customer" ? inv.customerName : (inv.contract?.owner?.name ?? "-");
-    const existing = agg.get(key);
-    if (existing) {
-      existing.totalReceivable = round2(new Prisma.Decimal(existing.totalReceivable).plus(remain));
-      if (bucket === "0-30") existing.bucket0_30 = round2(new Prisma.Decimal(existing.bucket0_30).plus(remain));
-      else if (bucket === "31-60") existing.bucket31_60 = round2(new Prisma.Decimal(existing.bucket31_60).plus(remain));
-      else if (bucket === "61-90") existing.bucket61_90 = round2(new Prisma.Decimal(existing.bucket61_90).plus(remain));
-      else if (bucket === "90+") existing.bucket90 = round2(new Prisma.Decimal(existing.bucket90).plus(remain));
-      existing.invoiceCount += 1;
-    } else {
-      agg.set(key, {
-        key,
-        name,
-        code: null,
-        totalReceivable: round2(remain),
-        bucket0_30: bucket === "0-30" ? round2(remain) : 0,
-        bucket31_60: bucket === "31-60" ? round2(remain) : 0,
-        bucket61_90: bucket === "61-90" ? round2(remain) : 0,
-        bucket90: bucket === "90+" ? round2(remain) : 0,
-        over90Ratio: 0,
-        invoiceCount: 1
-      });
-    }
-  }
-  const list = Array.from(agg.values());
-  for (const x of list) {
-    x.over90Ratio = x.totalReceivable > 0 ? round2((x.bucket90 / x.totalReceivable) * 100) : 0;
-  }
-  list.sort((a, b) => b.totalReceivable - a.totalReceivable);
-  return list;
+  const base = await getAgingBaseRows(user, { basis, asOf });
+  return aggregateByDimension(base.rows, dim === "customer" ? "customerId" : "ownerUserId", dim === "customer" ? "customerName" : "ownerName");
 }
 
 export async function getAgingByCustomer(
@@ -663,11 +602,14 @@ export async function getAgingByCustomer(
 
 export async function getAgingByOwner(
   user: SessionUser,
-  query: { basis?: "issue" | "due"; limit?: number; asOf?: Date } = {}
+  query: { basis?: "issue" | "due"; limit?: number; minAmount?: number; asOf?: Date } = {}
 ) {
   requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
   const basis = query.basis ?? "due";
-  const list = await getAgingByDimensionGrouped(user, basis, "owner", query.asOf);
+  let list = await getAgingByDimensionGrouped(user, basis, "owner", query.asOf);
+  if (typeof query.minAmount === "number" && query.minAmount > 0) {
+    list = list.filter((row) => row.totalReceivable >= query.minAmount!);
+  }
   return list.slice(0, query.limit ?? 20);
 }
 
@@ -781,127 +723,75 @@ export async function getUninvoicedContracts(
 // 受限角色 (SALES/EXPERT) 因快照是全局口径(无 owner 维度),恒走实时计算以维持行级隔离。
 export async function getAgingTrend(
   user: SessionUser,
-  query: { days?: number; basis?: "issue" | "due" } = {}
+  query: { days?: number; basis?: "issue" | "due" } = {},
+  opts?: { now?: Date }
 ) {
   requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
   const days = Math.min(180, Math.max(1, query.days ?? 30));
   const basis = query.basis ?? "due";
-  const now = new Date();
-  // 把 now 截到 UTC 0 点,避免漂移
-  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-
-  const out: Array<{ date: string; total: number; byBucket: AgingBuckets; dataQualityExcluded: number }> = [];
-
-  if (isRowRestricted(user)) {
-    // 受限角色:快照无 owner 维度,回退实时计算
-    for (let i = days - 1; i >= 0; i--) {
-      const asOf = new Date(todayUtc);
-      asOf.setUTCDate(asOf.getUTCDate() - i);
-      // 未来日期不计算(如时区差异导致的偏差兜底)
-      if (asOf.getTime() > Date.now()) continue;
-      const point = await getInvoiceAgingForDate(user, basis, asOf);
-      out.push({
-        date: asOf.toISOString().slice(0, 10),
-        total: round2(point.bucket0_30 + point.bucket31_60 + point.bucket61_90 + point.bucket90),
-        byBucket: { "0-30": point.bucket0_30, "31-60": point.bucket31_60, "61-90": point.bucket61_90, "90+": point.bucket90 },
-        dataQualityExcluded: point.dataQualityExcluded
-      });
-    }
-    return out;
-  }
-
-  // 非受限:读 AgingSnapshot 表,单次 findMany 覆盖整段区间
-  const from = new Date(todayUtc);
-  from.setUTCDate(from.getUTCDate() - (days - 1));
-  const snaps = await prisma.agingSnapshot.findMany({
-    where: { basis, asOfDate: { gte: from, lte: todayUtc } },
-    orderBy: { asOfDate: "asc" }
-  });
-  const snapByDate = new Map(snaps.map((s) => [s.asOfDate.toISOString().slice(0, 10), s]));
-
+  const nowDate = opts?.now ?? new Date();
+  const today = businessIsoDate(nowDate);
+  const todayParts = parseIsoDateOnly(today);
+  if (!todayParts) throw new Error("无法解析当前东八区业务日期");
+  const todayDb = new Date(`${today}T00:00:00.000Z`);
+  const axis: Array<{ date: string; dbDate: Date; asOfEnd: Date }> = [];
   for (let i = days - 1; i >= 0; i--) {
-    const asOf = new Date(todayUtc);
-    asOf.setUTCDate(asOf.getUTCDate() - i);
-    if (asOf.getTime() > Date.now()) continue;
-    const dateKey = asOf.toISOString().slice(0, 10);
-    const snap = snapByDate.get(dateKey);
-    if (snap) {
-      out.push({
-        date: dateKey,
-        total: round2(snap.totalReceivable),
-        byBucket: {
-          "0-30": round2(snap.bucket0_30),
-          "31-60": round2(snap.bucket31_60),
-          "61-90": round2(snap.bucket61_90),
-          "90+": round2(snap.bucket90)
-        },
-        dataQualityExcluded: round2(snap.dataQualityExcluded)
-      });
-      continue;
-    }
-    // 快照缺失(job 尚未覆盖该日):回退实时计算,保证曲线连续
-    const point = await getInvoiceAgingForDate(user, basis, asOf);
-    out.push({
-      date: dateKey,
-      total: round2(point.bucket0_30 + point.bucket31_60 + point.bucket61_90 + point.bucket90),
-      byBucket: { "0-30": point.bucket0_30, "31-60": point.bucket31_60, "61-90": point.bucket61_90, "90+": point.bucket90 },
-      dataQualityExcluded: point.dataQualityExcluded
+    const dbDate = new Date(todayDb);
+    dbDate.setUTCDate(dbDate.getUTCDate() - i);
+    const date = dbDate.toISOString().slice(0, 10);
+    const parts = parseIsoDateOnly(date)!;
+    const dayStart = businessDayStart(parts.year, parts.month, parts.day);
+    if (dayStart.getTime() > nowDate.getTime()) continue;
+    axis.push({ date, dbDate, asOfEnd: businessDayEnd(parts.year, parts.month, parts.day) });
+  }
+
+  const pointByDate = new Map<string, { date: string; total: number; byBucket: AgingBuckets; dataQualityExcluded: number }>();
+  const missing: typeof axis = [];
+  if (isRowRestricted(user)) {
+    // 全局快照没有 owner 维度，受限角色所有日期都走同一批量实时计算。
+    missing.push(...axis);
+  } else {
+    const snapshots = await prisma.agingSnapshot.findMany({
+      where: { basis, asOfDate: { gte: axis[0]?.dbDate ?? todayDb, lte: todayDb } },
+      orderBy: { asOfDate: "asc" },
     });
-  }
-  return out;
-}
-
-type TrendBucket = { bucket0_30: number; bucket31_60: number; bucket61_90: number; bucket90: number; dataQualityExcluded: number };
-
-function endOfDayUtc(d: Date): Date {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999));
-}
-
-async function getInvoiceAgingForDate(
-  user: SessionUser,
-  basis: "issue" | "due",
-  asOf: Date
-): Promise<TrendBucket> {
-  // 与 getInvoiceAging 主体同口径,只把"现在"换成 asOf
-  const baseWhere: Prisma.InvoiceWhereInput = {
-    deletedAt: null,
-    status: "ISSUED",
-    ...(ownerViaContract(user) as Prisma.InvoiceWhereInput)
-  };
-  const invoices = await prisma.invoice.findMany({
-    where: baseWhere,
-    select: { id: true, amount: true, actualIssueDate: true, dueDate: true }
-  });
-  if (invoices.length === 0) {
-    return { bucket0_30: 0, bucket31_60: 0, bucket61_90: 0, bucket90: 0, dataQualityExcluded: 0 };
-  }
-  const dqMap = await getOpenAgingExcludedIssues(invoices.map((i) => i.id));
-  const paidMap = await getEffectivePaidByInvoiceIds(
-    prisma,
-    invoices.map((i) => i.id),
-    { receivedAtLte: endOfDayUtc(asOf) },
-  );
-
-  const out = { bucket0_30: 0, bucket31_60: 0, bucket61_90: 0, bucket90: 0, dataQualityExcluded: 0 } as TrendBucket;
-  for (const inv of invoices) {
-    const basisDate = basis === "issue" ? inv.actualIssueDate : inv.dueDate ?? inv.actualIssueDate;
-    if (!basisDate) continue;
-    const remain = new Prisma.Decimal(inv.amount).minus(paidMap.get(inv.id) ?? 0);
-    if (remain.lessThanOrEqualTo(0.01)) continue;
-    if (dqMap.get(inv.id)?.length) {
-      out.dataQualityExcluded = round2(new Prisma.Decimal(out.dataQualityExcluded).plus(remain));
-      continue;
+    const snapshotByDate = new Map(snapshots.map((snapshot) => [snapshot.asOfDate.toISOString().slice(0, 10), snapshot]));
+    for (const date of axis) {
+      const snapshot = snapshotByDate.get(date.date);
+      if (!snapshot) {
+        missing.push(date);
+        continue;
+      }
+      pointByDate.set(date.date, {
+        date: date.date,
+        total: round2(snapshot.totalReceivable),
+        byBucket: {
+          "0-30": round2(snapshot.bucket0_30),
+          "31-60": round2(snapshot.bucket31_60),
+          "61-90": round2(snapshot.bucket61_90),
+          "90+": round2(snapshot.bucket90),
+        },
+        dataQualityExcluded: round2(snapshot.dataQualityExcluded),
+      });
     }
-    // asOf 必须 >= basisDate 才算"已超期"
-    if (asOf.getTime() < new Date(basisDate).getTime()) continue;
-    const days = daysBetween(asOf, new Date(basisDate));
-    const b = bucketOf(days);
-    if (b === "0-30") out.bucket0_30 = round2(new Prisma.Decimal(out.bucket0_30).plus(remain));
-    else if (b === "31-60") out.bucket31_60 = round2(new Prisma.Decimal(out.bucket31_60).plus(remain));
-    else if (b === "61-90") out.bucket61_90 = round2(new Prisma.Decimal(out.bucket61_90).plus(remain));
-    else out.bucket90 = round2(new Prisma.Decimal(out.bucket90).plus(remain));
   }
-  return out;
+
+  if (missing.length > 0) {
+    const calculated = await calculateAgingBatch({
+      bases: [basis],
+      dates: missing.map((date) => ({ key: date.date, asOf: date.asOfEnd, asOfEnd: date.asOfEnd })),
+      scopeWhere: isRowRestricted(user) ? ownerViaContract(user) as Prisma.InvoiceWhereInput : undefined,
+    });
+    for (const point of calculated) {
+      pointByDate.set(point.key, {
+        date: point.key,
+        total: point.totalReceivable,
+        byBucket: point.buckets,
+        dataQualityExcluded: point.dataQualityExcludedAmount,
+      });
+    }
+  }
+  return axis.map((date) => pointByDate.get(date.date)!).filter(Boolean);
 }
 
 // 年度总结专用:精确到 asOf 时刻的逾期应收,不把当前时刻扩张到 UTC 日末。
@@ -936,7 +826,7 @@ export async function getAnnualAgingAt(user: SessionUser, asOf: Date): Promise<A
 
   const [dqMap, paidMap] = await Promise.all([
     getOpenAgingExcludedIssues(invoices.map((invoice) => invoice.id)),
-    getEffectivePaidByInvoiceIds(prisma, invoices.map((invoice) => invoice.id), { receivedAtLte: asOf }),
+    getEffectivePaidByInvoiceIds(prisma, invoices.map((invoice) => invoice.id), { confirmedOrReceivedLte: asOf }),
   ]);
   const customerMap = new Map<string, { name: string; total: Prisma.Decimal; over90: Prisma.Decimal; count: number }>();
   let dataQualityExcludedAmount = new Prisma.Decimal(0);

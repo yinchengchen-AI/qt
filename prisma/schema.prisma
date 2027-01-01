@@ -901,12 +901,12 @@ model InvoiceDataQualityIssue {
 
 // =====================================================
 // AgingSnapshot (应收账龄日快照 / 预计算)
-//   - 用途: 账龄趋势图 O(1) 读取,避免每次请求对全量 ISSUED 发票 + 回款
-//     重算 N 天。cron job (server/jobs/aging-snapshot.ts) 每日幂等 upsert
-//     近 30 天的 (asOfDate, basis) 快照,自动覆盖"今天"。
+//   - 用途: 账龄趋势图按日读取,避免逐日 N+1 重算。cron job
+//     (server/jobs/aging-snapshot.ts) 批量补齐近 30 天缺失历史并只 upsert "今天"；
+//     已存在的过去 (asOfDate, basis) 快照冻结不改写。
 //   - 口径: 全局口径 (不限 owner),与 getInvoiceAging(basis) 完全一致:
 //       remaining = 发票金额 − 已确认回款 (CONFIRMED/RECONCILED),
-//       > MONEY_TOLERANCE 才计入;负逾期归 90+。
+//       > MONEY_TOLERANCE 才计入；基准日晚于 asOf 或实际开票日晚于 asOfEnd 的行排除。
 //     受限角色 (SALES/EXPERT) 在读取时回退实时计算 (数据量小, 性能可接受)。
 //   - asOfDate: 快照日 (UTC 零点归一日, 用 @db.Date 避免时区漂移)。
 //   - 无 RLS: 与 AppRelease 相同策略, 行级隔离在 service 层按角色处理。
