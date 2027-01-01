@@ -476,7 +476,7 @@ export default function PaymentDetailPage() {
           <Alert
             type="info"
             showIcon
-            message="同合同多票分摊规则"
+            title="同合同多票分摊规则"
             description="只能分给本合同下已开票（ISSUED）的发票；每行金额须大于 0 且最多两位小数，合计不能超过回款金额（容差 ¥0.01）。"
           />
           {allocRows.map((row, index) => {
@@ -536,15 +536,15 @@ export default function PaymentDetailPage() {
             <Alert
               type="warning"
               showIcon
-              message="将清空所有分摊并把关联发票置空"
+              title="将清空所有分摊并把关联发票置空"
               description="回款仍整笔计入合同实收，但不再分配到任何具体发票；受影响发票的系统预建计划会同步重算。"
             />
           ) : null}
           {!draftValidation.valid ? (
-            <Alert type="error" showIcon message="当前分摊不可保存" description={draftValidation.reasons.join("；")} />
+            <Alert type="error" showIcon title="当前分摊不可保存" description={draftValidation.reasons.join("；")} />
           ) : null}
           {allocError ? (
-            <Alert type="error" showIcon message="保存未完成" description={allocError} />
+            <Alert type="error" showIcon title="保存未完成" description={allocError} />
           ) : null}
         </Space>
       </Modal>
