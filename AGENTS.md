@@ -67,11 +67,12 @@ npm run db:snapshot      # 生成 gitignored 的 docs/db-schema-snapshot.sql
 
 1. **已提交迁移不可变**：合并到 main 的 `prisma/migrations/<dir>/migration.sql` 禁止删除、改名、改 SQL。删表/删列/补授权一律新建迁移。不要 squash 已发布历史。
 2. **全新库前置**：先用 owner 账号确保 `qt_app` 角色存在（PostgreSQL 不支持 `CREATE ROLE IF NOT EXISTS`，推荐 `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qt_app') THEN EXECUTE 'CREATE ROLE qt_app BYPASSRLS NOLOGIN'; END IF; END $$;`）。`20260704`、`20260711` 含无保护 `GRANT ... TO qt_app`，缺角色会报 `42704`。
-3. **全新库入口**：`bash scripts/shared/migrate-deploy.sh`（内部用 `pnpm exec prisma migrate deploy` 和 `DATABASE_URL`；生产全新库若要以 owner 跑，调用方显式传 `DATABASE_URL="$MIGRATION_DATABASE_URL"`，且机器需有 pnpm）。它只对以下两个已知失败做精确匹配并补偿：
+3. **全新库入口**：`bash scripts/shared/migrate-deploy.sh`（内部用 `pnpm exec prisma migrate deploy` 和 `DATABASE_URL`；生产全新库若要以 owner 跑，调用方显式传 `DATABASE_URL="$MIGRATION_DATABASE_URL"`，且机器需有 pnpm）。它只对以下已知 fresh 时序缺口做精确匹配并补偿（循环上限 6 轮）：
 
    - `20260630_message_type_enum_index`：裸 `CREATE TYPE "MessageType"` 撞 `20260627` 预建 enum（42710）→ resolve `--applied` + 补列类型转换/复合索引 DDL 后继续。
-   - `20260817_reconciliation_fixes`：按文件名字典序先于 `20260820_bank_reconciliation` 建表执行，`ALTER TABLE "BankTransaction"` 报 `42P01` → 先补 4 个幂等 enum 值并 resolve，后续迁移建表后再幂等补 `paymentPrevStatus` 列。
-   - **除此之外的任何失败绝不自动 `resolve`**。`scripts/prod/deploy.sh` 内联迁移步骤只兜底 `20260630`，不兜底 `20260817`；已有生产库早已越过这两个迁移所以日常无碍，**全新生产库首次建库必须先用 `migrate-deploy.sh` 完整引导**。
+   - `20260817_reconciliation_fixes`：按文件名字典序先于 `20260820_bank_reconciliation` 建表执行，`ALTER TABLE "BankTransaction"` 报 `42P01` → 先补 4 个幂等 enum 值并 `resolve --applied`，后续迁移建表后由脚本幂等补 `paymentPrevStatus` 列。
+   - `202612311304_reconciliation_hardening` 的 `paymentPrevStatus` 前置缺口：因 `20260817` 被 resolve 跳过，而下一轮 `migrate deploy` 从 `20260820` 建表直接冲到 `1304`（其 CTE 引用 `paymentPrevStatus`）会早于补列失败（`42703` 导致事务中止）→ 仅当库内同时满足「`1304` 在 `_prisma_migrations` 为 failed 未回滚」且「`BankTransaction` 存在但 `paymentPrevStatus` 列不存在」时，幂等补该列并 `resolve --rolled-back 202612311304_reconciliation_hardening`（**不改 1304 SQL、不伪装 applied**），随后由 `prisma migrate deploy` 正常重放 `1304`。列已存在仍失败则绝不介入。脚本末尾仍保留幂等补列兜底。
+   - **除此之外的任何失败绝不自动 `resolve`**。`scripts/prod/deploy.sh` 内联迁移步骤只兜底 `20260630`，不兜底 `20260817`；已有生产库早已越过 `20260817` 所以日常增量无碍，**全新生产库首次建库必须先用 `migrate-deploy.sh` 完整引导**。
 
 4. **新表授权**：`qt_app` 有 `BYPASSRLS` 也只旁路 RLS、不旁路表级 GRANT（`DunningNote` 与 `MessageArchive` 均出过真实 `42501`）。所有 `CREATE TABLE` 迁移末尾加幂等授权，推荐带角色存在保护：
 

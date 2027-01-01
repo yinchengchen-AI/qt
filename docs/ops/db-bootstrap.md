@@ -6,7 +6,7 @@
 
 | 入口 | 内部实际执行 | 适用场景与限制 |
 |---|---|---|
-| `bash scripts/shared/migrate-deploy.sh`（**全新库统一入口**） | 循环执行 `pnpm exec prisma migrate deploy`；只对精确匹配的 `20260630` 与 `20260817` 两个已知失败做 resolve 和补偿 DDL（最多 4 轮），最后幂等补 `BankTransaction.paymentPrevStatus` 列 | CI、`dev:setup` 和新机引导使用。**内部硬编码 `pnpm exec`**，机器必须有 pnpm。脚本只认 `DATABASE_URL`，不会自动改用 `MIGRATION_DATABASE_URL` |
+| `bash scripts/shared/migrate-deploy.sh`（**全新库统一入口**） | 循环执行 `pnpm exec prisma migrate deploy`；只对精确匹配的 `20260630`、`20260817` 以及 `1304` 前置 `paymentPrevStatus` 缺口做受状态约束的 resolve / `rolled-back` 恢复和补偿 DDL（最多 6 轮），最后仍幂等补 `BankTransaction.paymentPrevStatus` 列兜底 | CI、`dev:setup` 和新机引导使用。**内部硬编码 `pnpm exec`**，机器必须有 pnpm。脚本只认 `DATABASE_URL`，不会自动改用 `MIGRATION_DATABASE_URL` |
 | `npm run prisma:deploy` / `npx prisma migrate deploy` | 裸跑 `prisma migrate deploy` 应用未应用迁移 | 适合已越过两个历史雷区的**现有库**；**直接跑在全新空库上会撞 `20260630` 和 `20260817` 失败** |
 | `scripts/prod/deploy.sh` 内联迁移 | `DATABASE_URL="$MIGRATION_DATABASE_URL" npx prisma migrate deploy`，只兜底 `20260630`（fallback 的 `psql` 用 `.env` 的 `DATABASE_URL`） | 只用于**已完成首次迁移引导的现有生产库**日常增量部署。不要用它给全新生产库首跑迁移 |
 | `npm run prisma:migrate`（`prisma migrate dev`） | 建 shadow DB 从头校验/重放迁移并生成迁移 | **本项目禁用**。手写 PG enum、部分唯一索引与时序前置历史跟 shadow 全量重放不兼容；保留在 package.json 里不代表允许使用 |
@@ -51,11 +51,12 @@ SQL
 ### 2.3 雷区 2：`20260817_reconciliation_fixes`（42P01 表尚未创建）
 
 - 原因：按文件名字符串排序 **`20260817...` 在 `20260820_bank_reconciliation` 之前**。`20260817` 除了 4 个 `RECONCILIATION_*` enum 值外还要给 `BankTransaction` 加 `paymentPrevStatus` 列，但全新库此刻还没建 `BankTransaction` 表，报 **`42P01 relation "BankTransaction" does not exist`**。
-- 包装脚本同时匹配 `Migration name: 20260817_reconciliation_fixes` 和 `relation "BankTransaction" does not exist` 才处理：先幂等补 4 条 `ALTER TYPE "MessageType" ADD VALUE IF NOT EXISTS ...`（不依赖表），再 `migrate resolve --applied` 跳过这条并续跑后续迁移让 `20260820` 建表；等整轮 `migrate deploy` 成功后，脚本末尾统一幂等执行 `ALTER TABLE "BankTransaction" ADD COLUMN IF NOT EXISTS "paymentPrevStatus" TEXT;`。
+- 包装脚本同时匹配 `Migration name: 20260817_reconciliation_fixes` 和 `relation "BankTransaction" does not exist` 才处理：先幂等补 4 条 `ALTER TYPE "MessageType" ADD VALUE IF NOT EXISTS ...`（不依赖表），再 `migrate resolve --applied` 跳过这条并续跑后续迁移让 `20260820` 建表。
+因此脚本在 `prisma migrate deploy` **失败后的 `elif` 分支**（首次失败或重跑遇到已有 failed `1304` 行报 P3009 都走同一分支）检查数据库真实状态（用 `pg` 查 `_prisma_migrations` 与 `information_schema.columns`，不依赖 Prisma 回显文案）：仅当 `202612311304` 处于 failed 未完成未回滚状态、且 `BankTransaction` 表已存在而 `paymentPrevStatus` 列缺失时，幂等补该列并执行 `migrate resolve --rolled-back 202612311304_reconciliation_hardening`（声明该失败迁移已回滚，随后由下一轮 `prisma migrate deploy` 正常执行并记录真实 checksum；**不修改已提交的 `1304` SQL**）。若 `paymentPrevStatus` 列已存在但 `1304` 仍失败，脚本落入未知错误分支原样非零退出。脚本末尾仍保留幂等补列兜底。
 
 ### 2.4 安全边界：为什么其他错误绝不自动 resolve
 
-`migrate resolve --applied` 是告诉 `_prisma_migrations`“这条迁移已经成功执行”。如果真实原因是 SQL 错误、权限不足、数据冲突或连接中断，凭空标 applied 会让数据库**永久跳过结构变更**，上线后才在业务代码里爆缺列/缺索引。因此包装脚本对任何非上述精确特征匹配的错误都原样输出并退出非零；循环上限 4 次用于防异常死循环。
+`migrate resolve --applied` 是告诉 `_prisma_migrations`“这条迁移已经成功执行”。如果真实原因是 SQL 错误、权限不足、数据冲突或连接中断，凭空标 applied 会让数据库**永久跳过结构变更**，上线后才在业务代码里爆缺列/缺索引。因此包装脚本对任何非上述精确特征/数据库状态匹配的错误都原样输出并退出非零（`1304` 走 `--rolled-back` 后必须真实执行 SQL 成功才算 applied）；循环上限 6 次用于防异常死循环。
 
 ## 3. 全新环境完整引导步骤
 

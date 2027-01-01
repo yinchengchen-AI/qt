@@ -69,7 +69,7 @@ npm run dev:setup
 
 1. 无 `.env` 时复制 `.env.example`，拉起 `qitai-postgres` 与 `qitai-minio` 并等待健康检查（会自动建私有桶 `qt-biz-attachments`）。
 2. 仅当 `node_modules` 不存在时运行 `pnpm install`。
-3. 用 `scripts/shared/migrate-deploy.sh` 应用全部迁移（只自动处理两个已知 fresh DB 雷区，其他错误直接失败）。
+3. 用 `scripts/shared/migrate-deploy.sh` 应用全部迁移（只自动处理已精确匹配的已知 fresh 时序缺口：`20260630` enum 撞型、`20260817` 先 resolve 建表后补 `paymentPrevStatus` 及其引发的 `1304` 前置缺列回滚重放，其他错误直接失败，详见 `docs/ops/db-bootstrap.md`）。
 4. 依次执行 `prisma generate`、`seed`、`seed:dev-users`、`seed:dev-customers`（100 条 `DEV-YHLP-*` 开发客户，按编号幂等跳过已有记录）。
 5. 前台启动 `pnpm dev`：<http://localhost:3000>；`Ctrl-C` 停 dev server，执行 `npm run dev:down` 停容器（保留 `./docker-data/`）。
 

@@ -30,10 +30,11 @@ END $$;
 全新空库直接跑裸 `npm run prisma:deploy`（`prisma migrate deploy`）必失败。原因与统一解法：
 
 1. **先建 `qt_app` 角色**：`20260704`（#33）与 `20260711`（#40）含无 `pg_roles` 保护的 `GRANT ... TO qt_app`，缺角色报 `42704`。CI/纯授权占位用 `DO` 块幂等建 `CREATE ROLE qt_app BYPASSRLS NOLOGIN`；若角色同时充当生产 `DATABASE_URL` 登录账号则必须改为 `LOGIN` 并设密码。
-2. **统一用包装脚本**：`bash scripts/shared/migrate-deploy.sh`（CI、`dev:setup` 都用它；内部调用 `pnpm exec prisma`，机器需有 pnpm）。它只对两个精确匹配的已知雷区自动处理，其他失败原样报错退出，绝不瞎 `resolve`：
+2. **统一用包装脚本**：`bash scripts/shared/migrate-deploy.sh`（CI、`dev:setup` 都用它；内部调用 `pnpm exec prisma`，机器需有 pnpm）。它只对精确匹配的已知 fresh 时序缺口自动处理（循环上限 6 轮），其他失败原样报错退出，绝不瞎 `resolve`：
 
    - **`20260630_message_type_enum_index`（下表 #29）**：裸 `CREATE TYPE "MessageType"` 撞 #24 预建的 12 值 enum（`42710`）→ `resolve --applied` + 补 `Message.type` 列类型转换与复合索引 DDL，再续跑。
-   - **`20260817_reconciliation_fixes`（下表 #47）**：按字典序早于 `20260820_bank_reconciliation` 建表，改 `BankTransaction` 时报 `42P01 relation does not exist` → 先补 4 个幂等 enum 值再 resolve，等 `20260820` 建表后脚本末尾统一幂等补 `paymentPrevStatus` 列。
+   - **`20260817_reconciliation_fixes`（下表 #47）**：按字典序早于 `20260820_bank_reconciliation` 建表，改 `BankTransaction` 时报 `42P01 relation does not exist` → 先补 4 个幂等 enum 值再 `resolve --applied`，后续建表后由脚本幂等补 `paymentPrevStatus` 列。
+早于循环末尾补列而报 `42703` 并中止事务 → 脚本在 `prisma migrate deploy` 失败后的处理分支（包括首次失败和重跑时遇到已有 failed `1304` 行报 P3009 两种情况）严格检查数据库真实状态：仅当 `_prisma_migrations` 中 `1304` 为 `finished_at IS NULL AND rolled_back_at IS NULL` 且 `BankTransaction` 表存在但 `paymentPrevStatus` 列不存在时，先幂等补该列，再执行 `migrate resolve --rolled-back 202612311304_reconciliation_hardening`（标回滚、绝不伪装 applied、绝不改已提交 1304 SQL），随后让下一轮 `prisma migrate deploy` 真正重放 `1304` 并记录真实 checksum。若列已存在仍失败则落入未知错误分支原样报错退出。脚本末尾仍保留幂等补列兜底。
    - 包装脚本用 `DATABASE_URL`，生产全新库首跑要显式 `DATABASE_URL="$MIGRATION_DATABASE_URL" bash scripts/shared/migrate-deploy.sh`（机器装 pnpm），详细命令见 [deploy-current.md §7](../../docs/ops/deploy-current.md) 与 [db-bootstrap.md](../../docs/ops/db-bootstrap.md)。
 
 3. **为什么 `scripts/prod/deploy.sh` 的日常迁移步骤不替代它**：`deploy.sh` 内联迁移只内联兜底 `20260630`（且 fallback 的 `psql` 用 `.env` 的 `DATABASE_URL`），不兜底 `20260817`。现有生产库早已越过这两个迁移所以日常无碍；全新库必须先走包装脚本引导。
