@@ -89,6 +89,9 @@ const { Client } = createRequire(process.cwd() + '/package.json')('pg');
 NODE
 }
 
+# 1302 前预兼容：已应用 1302 库自动纯 no-op；不改 1302 SQL 与 checksum
+pnpm exec prisma db execute --file scripts/shared/pre-migrate-invoice-app.sql
+
 # 已知 fresh 时序问题可能先后触发 (20260630 -> 20260817 -> 1304 补偿列时序), 循环处理直到 deploy 通过或撞到未知失败
 attempt=0
 while true; do
