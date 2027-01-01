@@ -9,7 +9,7 @@ import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import { assertRecordWritable } from "@/server/auth/ownership";
 import { audit } from "@/server/audit";
 import { parseFlexibleBoundary } from "@/server/services/statistics/period";
-import type { DunningCreateInput } from "@/lib/validators/dunning";
+import { dunningCreateSchema, type DunningCreateInput } from "@/lib/validators/dunning";
 
 export type DunningNoteView = {
   id: string;
@@ -56,24 +56,21 @@ const NOTE_INCLUDE = { actor: { select: { name: true } } } as const;
 
 function parseLastContactAt(raw?: string): Date {
   if (!raw) return new Date();
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) {
+  try {
+    return parseFlexibleBoundary(raw, false);
+  } catch {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `联系时间格式无效 "${raw}"`, 400);
   }
-  return d;
 }
 
 function parsePromisedDate(raw?: string | null): Date | null {
   if (raw == null || raw.trim() === "") return null;
   const v = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+  try {
     return parseFlexibleBoundary(v, false);
-  }
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) {
+  } catch {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `承诺付款日期格式无效 "${raw}"`, 400);
   }
-  return d;
 }
 
 export async function listDunningNotes(user: SessionUser, invoiceId: string): Promise<DunningNoteView[]> {
@@ -84,8 +81,7 @@ export async function listDunningNotes(user: SessionUser, invoiceId: string): Pr
   const rows = await prisma.dunningNote.findMany({
     where: { invoiceId },
     include: NOTE_INCLUDE,
-    orderBy: [{ lastContactAt: "desc" }, { createdAt: "desc" }],
-    take: 100,
+    orderBy: [{ lastContactAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
   });
   return rows.map(toView);
 }
@@ -96,9 +92,10 @@ export async function createDunningNote(
   input: DunningCreateInput,
 ): Promise<DunningNoteView> {
   requirePermission(user.roleCode, RESOURCE.PAYMENT, ACTION.CREATE);
-  const lastContactAt = parseLastContactAt(input.lastContactAt);
-  const promisedDate = parsePromisedDate(input.promisedDate);
-  const remark = input.remark?.trim() || null;
+  const parsed = dunningCreateSchema.parse(input);
+  const lastContactAt = parseLastContactAt(parsed.lastContactAt);
+  const promisedDate = parsePromisedDate(parsed.promisedDate);
+  const remark = parsed.remark?.trim() || null;
 
   return prisma.$transaction(async (tx) => {
     const inv = await tx.invoice.findFirst({
@@ -111,8 +108,8 @@ export async function createDunningNote(
     const created = await tx.dunningNote.create({
       data: {
         invoiceId,
-        status: input.status,
-        channel: input.channel,
+        status: parsed.status,
+        channel: parsed.channel,
         lastContactAt,
         promisedDate,
         remark,

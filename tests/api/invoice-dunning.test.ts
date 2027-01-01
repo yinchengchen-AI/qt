@@ -155,12 +155,41 @@ describe("催收跟进 validator 与权限、append-only 闭环", () => {
   it("非法承诺日期/联系时间返回 400，空白备注归一 null，只读角色可查列表", async () => {
     const s = await svc();
     await expect(s.createDunningNote(financeUser!, salesInvId, { ...validInput, promisedDate: "2026-02-30" })).rejects.toMatchObject({ status: 400 });
+    await expect(s.createDunningNote(financeUser!, salesInvId, { ...validInput, promisedDate: "2026-02-30T10:00:00+08:00" })).rejects.toMatchObject({ status: 400 });
     await expect(s.createDunningNote(financeUser!, salesInvId, { ...validInput, lastContactAt: "not-a-date" })).rejects.toMatchObject({ status: 400 });
+    await expect(s.createDunningNote(financeUser!, salesInvId, { ...validInput, lastContactAt: "2026-02-30T10:00:00+08:00" })).rejects.toMatchObject({ status: 400 });
     const n = await s.createDunningNote(financeUser!, salesInvId, { ...validInput, remark: "   " });
     noteIds.push(n.id);
     expect(n.remark).toBeNull();
     const expertList = await s.listDunningNotes(expertUser!, salesInvId); // EXPERT 有 INVOICE.READ（或默认只读）则返回；若 DB 配置无权限会 403
     expect(Array.isArray(expertList)).toBe(true);
+  });
+
+  it("直接调用 service 也不能绕过枚举与非法 JSON 日期校验", async () => {
+    const s = await svc();
+    await expect(
+      s.createDunningNote(financeUser!, salesInvId, { ...validInput, status: "INVALID_STATUS" as never }),
+    ).rejects.toMatchObject({ issues: expect.any(Array) });
+    await expect(
+      s.createDunningNote(financeUser!, salesInvId, { ...validInput, channel: "SMS" as never }),
+    ).rejects.toMatchObject({ issues: expect.any(Array) });
+  });
+
+  it("历史跟进列表不因超过 100 条而静默截断", async () => {
+    const s = await svc();
+    const marker = `${TAG}-批量历史跟进`;
+    await prisma.dunningNote.createMany({
+      data: Array.from({ length: 105 }, (_, i) => ({
+        invoiceId: salesInvId,
+        status: "CONTACTED",
+        channel: "PHONE",
+        lastContactAt: new Date(Date.UTC(2026, 7, 1, 8, 0, i)),
+        remark: marker,
+        actorId: financeUser!.id,
+      })),
+    });
+    const list = await s.listDunningNotes(financeUser!, salesInvId);
+    expect(list.filter((x) => x.remark === marker)).toHaveLength(105);
   });
 
   it("DunningNote 表对 qt_app 具备运行读权限（SET LOCAL ROLE 验证后回滚）", async () => {

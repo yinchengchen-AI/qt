@@ -1,6 +1,6 @@
 "use client";
-import { ProTable, type ProColumns } from "@ant-design/pro-components";
-import { Segmented, Tag, Typography } from "antd";
+import { ProTable, type ActionType, type ProColumns } from "@ant-design/pro-components";
+import { Alert, App as AntdApp, Button, Modal, Segmented, Space, Table, Tag, Typography } from "antd";
 import {
   ExclamationCircleOutlined,
   ReloadOutlined,
@@ -8,13 +8,15 @@ import {
   AuditOutlined,
 } from "@ant-design/icons";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSession } from "next-auth/react";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatGrid, type StatItem } from "@/components/ui/stat-grid";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/shared/format";
 import { useResponsive } from "@/lib/client/use-breakpoint";
+import { ACTION, RESOURCE, hasPermissionInList } from "@/lib/shared/permissions";
 
 const { Text } = Typography;
 
@@ -44,6 +46,19 @@ type Summary = {
   openAmount: number;
 };
 
+type ReclassifyPreview = {
+  apply: boolean;
+  issueRows: number;
+  affectedInvoices: number;
+  byCode: Record<string, { count: number; amount: number }>;
+  existingOpen: { issueRows: number; invoiceCount: number; byCode: Record<string, number> };
+  createCount: number;
+  reopenCount: number;
+  autoResolveCount: number;
+  updateCount: number;
+  unchangedCount: number;
+};
+
 const ISSUE_META: Record<string, { label: string; color: string }> = {
   PENDING_INVOICE_NO: { label: "占位发票号", color: "volcano" },
   NO_INVOICE_REQUIRED: { label: "内部无票收据", color: "purple" },
@@ -66,11 +81,68 @@ async function fetchSummary(): Promise<Summary> {
 }
 
 export default function DataQualityPage() {
+  const { message: msg } = AntdApp.useApp();
+  const { data: session } = useSession();
   const { isMobile } = useResponsive();
+  const roleCode = session?.user?.roleCode ?? "";
+  const canReclassify =
+    hasPermissionInList(session?.user?.permissions, RESOURCE.INVOICE, ACTION.UPDATE) &&
+    (roleCode === "ADMIN" || roleCode === "FINANCE");
+  const tableRef = useRef<ActionType>(null);
   const [status, setStatus] = useState<IssueStatus>("OPEN");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [preview, setPreview] = useState<ReclassifyPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const postReclassify = async (apply: boolean): Promise<ReclassifyPreview> => {
+    const r = await fetch("/api/statistics/invoice-data-quality/reclassify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ apply }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.code !== 0) throw new Error(j.message || "数据质量检测失败");
+    return j.data as ReclassifyPreview;
+  };
+
+  const openPreview = async () => {
+    setPreviewOpen(true);
+    setPreviewLoading(true);
+    setPreview(null);
+    setPreviewError(null);
+    try {
+      setPreview(await postReclassify(false));
+    } catch (e) {
+      setPreviewError((e as Error).message || "预览检测失败，请重试");
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const applyReclassify = async () => {
+    setApplying(true);
+    setPreviewError(null);
+    try {
+      const result = await postReclassify(true);
+      msg.success(
+        `检测完成：新增 ${result.createCount}、重开 ${result.reopenCount}、自动关闭 ${result.autoResolveCount}、更新 ${result.updateCount}`,
+      );
+      setPreviewOpen(false);
+      setPreview(null);
+      await loadSummary();
+      tableRef.current?.reload();
+    } catch (e) {
+      setPreviewError((e as Error).message || "执行失败，请重试");
+    } finally {
+      setApplying(false);
+    }
+  };
 
   const loadSummary = useCallback(async () => {
     setSummaryLoading(true);
@@ -150,7 +222,7 @@ export default function DataQualityPage() {
       title: "关键词",
       dataIndex: "keyword",
       hideInTable: true,
-      fieldProps: { placeholder: "收据号 / 客户 / 合同" }
+      fieldProps: { placeholder: "申请单号 / 发票号 / 客户 / 合同" }
     },
     {
       title: "问题类型",
@@ -175,7 +247,7 @@ export default function DataQualityPage() {
       )
     },
     {
-      title: "收据号 / 发票号",
+      title: "发票号 / 申请单号",
       dataIndex: "invoiceNo",
       search: false,
       width: 220,
@@ -234,16 +306,87 @@ export default function DataQualityPage() {
         title="异常数据"
         subtitle="应收账龄与发票数据质量问题台账：占位发票号、内部无票收据、异常日期与历史重复编号"
         actions={
-          <Segmented<IssueStatus>
-            options={[
-              { value: "OPEN", label: "待处理" },
-              { value: "RESOLVED", label: "已处理" }
-            ]}
-            value={status}
-            onChange={(v) => setStatus(v)}
-          />
+          <Space wrap>
+            {canReclassify ? (
+              <Button icon={<ReloadOutlined />} onClick={() => void openPreview()} loading={previewLoading && previewOpen}>
+                重新检测数据质量
+              </Button>
+            ) : null}
+            <Segmented<IssueStatus>
+              options={[
+                { value: "OPEN", label: "待处理" },
+                { value: "RESOLVED", label: "已处理" }
+              ]}
+              value={status}
+              onChange={(v) => setStatus(v)}
+            />
+          </Space>
         }
       />
+
+      <Modal
+        title="重新检测数据质量"
+        open={previewOpen}
+        width={720}
+        onCancel={() => { if (!applying) setPreviewOpen(false); }}
+        onOk={() => void applyReclassify()}
+        okText="确认执行"
+        cancelText="取消"
+        confirmLoading={applying}
+        okButtonProps={{ disabled: previewLoading || !preview }}
+        destroyOnHidden
+      >
+        {previewError ? (
+          <Alert
+            type="error"
+            showIcon
+            style={{ marginBottom: 12 }}
+            title="操作未完成"
+            description={previewError}
+            action={<Button size="small" onClick={() => void openPreview()} loading={previewLoading}>重新预览</Button>}
+          />
+        ) : null}
+        {previewLoading ? (
+          <Alert type="info" showIcon title="正在读取最新发票数据并生成预览，请稍候…" />
+        ) : preview ? (
+          <Space orientation="vertical" size={12} style={{ width: "100%" }}>
+            <Alert
+              type="info"
+              showIcon
+              title="预览未写入任何数据；确认后将在事务内重新读取最新数据并执行"
+            />
+            <div>
+              当前台账 OPEN：<Text strong>{preview.existingOpen.issueRows}</Text> 条（涉及 {preview.existingOpen.invoiceCount} 张）；
+              本次规则命中：<Text strong>{preview.issueRows}</Text> 项（涉及 {preview.affectedInvoices} 张）
+            </div>
+            <Space wrap size={8}>
+              <Tag color="blue">将新增 OPEN：{preview.createCount}</Tag>
+              <Tag color="orange">将重新打开：{preview.reopenCount}</Tag>
+              <Tag color="green">将自动关闭：{preview.autoResolveCount}</Tag>
+              <Tag>明细更新：{preview.updateCount}</Tag>
+              <Tag>保持不变：{preview.unchangedCount}</Tag>
+            </Space>
+            <Table
+              size="small"
+              rowKey="code"
+              pagination={false}
+              dataSource={Object.keys(ISSUE_META).map((code) => ({ code, ...preview.byCode[code] }))}
+              columns={[
+                { title: "问题类型", dataIndex: "code", render: (code: string) => ISSUE_META[code]?.label ?? code },
+                { title: "本次命中", dataIndex: "count", width: 100, align: "right" },
+                { title: "票面金额", dataIndex: "amount", width: 150, align: "right", render: (v: number) => formatCurrency(v) },
+                {
+                  title: "当前 OPEN",
+                  key: "open",
+                  width: 110,
+                  align: "right",
+                  render: (_, row) => preview.existingOpen.byCode[row.code] ?? 0,
+                },
+              ]}
+            />
+          </Space>
+        ) : null}
+      </Modal>
 
       {summaryError ? (
         <EmptyState error={{ message: summaryError, onRetry: loadSummary }} title="加载失败" />
@@ -252,6 +395,7 @@ export default function DataQualityPage() {
           <StatGrid items={kpis} columns={4} loading={summaryLoading && !summary} />
           <div style={{ marginTop: 24 }}>
             <ProTable<Item>
+              actionRef={tableRef}
               rowKey="id"
               search={{ labelWidth: "auto", defaultCollapsed: false, layout: isMobile ? "vertical" : undefined }}
               scroll={{ x: "max-content" }}

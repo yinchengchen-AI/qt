@@ -1,136 +1,39 @@
 #!/usr/bin/env tsx
 /**
- * 应收账龄发票数据质量分类/打标脚本。
- *
- * 规则:
- *   - PENDING_INVOICE_NO:  发票号以 0000000 开头(旧系统占位)。
- *   - NO_INVOICE_REQUIRED: remark 明确"不需要发票/不开票"等。
- *   - INVALID_AGING_DATE:  actualIssueDate 或 dueDate 早于 2000-01-01。
- *   - DUPLICATE_INVOICE_NO: 发票号含 -DUP 或 remark 含"发票号重复"。
+ * 应收账龄发票数据质量分类/打标 CLI（与在线“重新检测数据质量”共用同一分类与规划规则）。
+ * 规则见 lib/invoice/data-quality.ts（四类 issueCode）。默认 dry-run 只预览不写库。
  *
  * 用法:
  *   npx tsx scripts/data-quality/classify-invoice-dq.ts --dry-run
  *   npx tsx scripts/data-quality/classify-invoice-dq.ts --apply
  */
+import { pathToFileURL } from "node:url";
 import { prisma } from "@/server/db/prisma";
+import { executeInvoiceDqReclassify, type DqReclassifySummary } from "@/server/services/invoice/data-quality";
 
-const APPLY = process.argv.includes("--apply");
-const DRY_RUN = process.argv.includes("--dry-run") || !APPLY;
-const OLD_DATE = new Date("2000-01-01T00:00:00.000Z");
-
-type IssueCode =
-  | "PENDING_INVOICE_NO"
-  | "NO_INVOICE_REQUIRED"
-  | "INVALID_AGING_DATE"
-  | "DUPLICATE_INVOICE_NO";
-
-function classify(inv: {
-  id: string;
-  invoiceNo: string | null;
-  remark: string | null;
-  actualIssueDate: Date | null;
-  dueDate: Date | null;
-}): Array<{ code: IssueCode; detail: string }> {
-  const issues: Array<{ code: IssueCode; detail: string }> = [];
-  // 正式发票号可空 (issue 前为 null), 规则匹配一律对空值安全
-  const invoiceNo = inv.invoiceNo ?? "";
-
-  if (invoiceNo.startsWith("0000000")) {
-    issues.push({
-      code: "PENDING_INVOICE_NO",
-      detail: `invoiceNo=${invoiceNo}`
-    });
-  }
-
-  const remark = inv.remark ?? "";
-  if (
-    /不需要发票|不需要开票|不开票|不开发票|不用发票|对私不开发票|自己开开/.test(remark)
-  ) {
-    issues.push({
-      code: "NO_INVOICE_REQUIRED",
-      detail: remark.trim() || "客户不需要发票"
-    });
-  }
-
-  if (
-    (inv.actualIssueDate && inv.actualIssueDate < OLD_DATE) ||
-    (inv.dueDate && inv.dueDate < OLD_DATE)
-  ) {
-    issues.push({
-      code: "INVALID_AGING_DATE",
-      detail: `actualIssueDate=${inv.actualIssueDate?.toISOString() ?? "-"}; dueDate=${inv.dueDate?.toISOString() ?? "-"}`
-    });
-  }
-
-  if (/-DUP\d*$/.test(invoiceNo) || remark.includes("发票号重复")) {
-    issues.push({
-      code: "DUPLICATE_INVOICE_NO",
-      detail: `invoiceNo=${invoiceNo}`
-    });
-  }
-
-  return issues;
-}
-
-async function main() {
-  const invoices = await prisma.invoice.findMany({
-    where: { deletedAt: null, status: "ISSUED" },
-    select: {
-      id: true,
-      invoiceNo: true,
-      remark: true,
-      actualIssueDate: true,
-      dueDate: true,
-      amount: true
-    }
-  });
-
-  const summary = new Map<string, { count: number; amount: number }>();
-  let upserted = 0;
-
-  for (const inv of invoices) {
-    const issues = classify(inv);
-    for (const issue of issues) {
-      const existing = summary.get(issue.code) ?? { count: 0, amount: 0 };
-      existing.count += 1;
-      existing.amount += Number(inv.amount);
-      summary.set(issue.code, existing);
-
-      if (APPLY) {
-        await prisma.invoiceDataQualityIssue.upsert({
-          where: {
-            invoiceId_issueCode: {
-              invoiceId: inv.id,
-              issueCode: issue.code
-            }
-          },
-          update: { detail: issue.detail },
-          create: {
-            invoiceId: inv.id,
-            issueCode: issue.code,
-            detail: issue.detail,
-            status: "OPEN"
-          }
-        });
-        upserted += 1;
-      }
-    }
-  }
-
+export async function main(argv: string[] = process.argv): Promise<DqReclassifySummary> {
+  const apply = argv.includes("--apply");
+  const result = await executeInvoiceDqReclassify({ apply, actorId: "system" });
+  // issueRows 统一表示命中的 (发票, 问题码) 问题行数（而非不同 code 种类数），dry-run 与 apply 口径一致
   console.log(
-    `[classify-invoice-dq] mode=${APPLY ? "apply" : "dry-run"} invoices=${invoices.length} issueRows=${DRY_RUN ? summary.size : upserted}`
+    `[classify-invoice-dq] mode=${result.apply ? "apply" : "dry-run"} issueRows=${result.issueRows} affectedInvoices=${result.affectedInvoices} create=${result.createCount} reopen=${result.reopenCount} autoResolve=${result.autoResolveCount} update=${result.updateCount}`,
   );
-  for (const [code, stat] of [...summary.entries()].sort((a, b) => b[1].amount - a[1].amount)) {
-    console.log(
-      `[${code}] count=${stat.count} amount=${stat.amount.toFixed(2)}`
-    );
+  const entries = Object.entries(result.byCode).sort((a, b) => b[1].amount - a[1].amount || a[0].localeCompare(b[0]));
+  for (const [code, stat] of entries) {
+    console.log(`[${code}] count=${stat.count} amount=${stat.amount.toFixed(2)}`);
   }
-
-  if (DRY_RUN && !APPLY) {
+  if (!result.apply) {
     console.log("\n确认无误后运行: npx tsx scripts/data-quality/classify-invoice-dq.ts --apply");
   }
+  return result;
 }
 
-main().finally(async () => {
-  await prisma.$disconnect();
-});
+const isDirectRun = process.argv[1] != null && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isDirectRun) {
+  main()
+    .catch((e) => {
+      console.error(e);
+      process.exitCode = 1;
+    })
+    .finally(() => prisma.$disconnect());
+}
