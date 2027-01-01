@@ -387,7 +387,7 @@ export default function PaymentDetailPage() {
         onCancel={closeActionModal}
         confirmLoading={submittingAction}
         cancelText="取消"
-        maskClosable={!submittingAction}
+        mask={{ closable: !submittingAction }}
         destroyOnHidden
       >
         {modalKind === "refund" && (

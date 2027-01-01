@@ -21,6 +21,8 @@ describe("客户端安全整数公分摊辅助（无浮点误差）", () => {
     expect(m.sumAllocationCents(["10.00", "bad"])).toBeNaN();
     expect(m.formatCents(30)).toBe("0.30");
     expect(m.formatCents(-150)).toBe("-1.50");
+    expect(m.formatCents(123456789)).toBe("1,234,567.89");
+    expect(m.formatCents(-123456700)).toBe("-1,234,567.00");
   });
   it("validateAllocationDraftRows 返回合计、未分配余额、重复与越界原因（容差 1 分）", async () => {
     const m = await clientMod();
