@@ -195,7 +195,7 @@ export function parseBankTransactionRow(
     baseDir = m.negative ? "OUT" : "IN";
   }
 
-  const currency = (get("币种") || get("币别") || get("currency") || options?.currency || "CNY").trim().toUpperCase();
+  const currency = (get("币种") || get("币别") || get("currency") || options?.currency?.trim() || "CNY").trim().toUpperCase();
   if (!/^[A-Z0-9]{3,10}$/.test(currency)) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `币种格式无效 "${currency}"（须为 3-10 位字母数字）`, 400);
   }

@@ -145,6 +145,7 @@ describe("金额方向、借贷分列、币种与本方账号解析", () => {
   });
   it("币种限制为 3-10 位字母数字并转大写", () => {
     expect(parseBankTransactionRow({ 流水号: "CU1", 交易日期: "2026-08-20", 金额: "10", 币种: "hkd" }, 2).currency).toBe("HKD");
+    expect(parseBankTransactionRow({ 流水号: "CU0", 交易日期: "2026-08-20", 金额: "10" }, 2, { currency: "   " }).currency).toBe("CNY");
     expect(() => parseBankTransactionRow({ 流水号: "CU2", 交易日期: "2026-08-20", 金额: "10", 币种: "US" }, 2)).toThrow(/币种/);
     expect(() => parseBankTransactionRow({ 流水号: "CU3", 交易日期: "2026-08-20", 金额: "10", 币种: "CCCCCCCCCCCC" }, 2)).toThrow(/币种/);
     expect(() => parseBankTransactionRow({ 流水号: "CU4", 交易日期: "2026-08-20", 金额: "10", 币种: "U$D" }, 2)).toThrow(/币种/);
