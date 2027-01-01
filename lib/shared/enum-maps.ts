@@ -94,6 +94,20 @@ export const TITLE_TYPE_MAP: Record<string, string> = {
   PERSONAL:  "个人"
 };
 
+export const DUNNING_STATUS_MAP: Record<string, string> = {
+  CONTACTED: "已联系",
+  PROMISED:  "承诺付款",
+  DISPUTED:  "存在争议",
+  LEGAL:     "法务介入"
+};
+
+export const DUNNING_CHANNEL_MAP: Record<string, string> = {
+  PHONE:  "电话",
+  WECHAT: "微信",
+  EMAIL:  "邮件",
+  VISIT:  "上门拜访"
+};
+
 export const CUSTOMER_TYPE_MAP: Record<string, string> = {
   ENTERPRISE: "企业",
   GOV:        "政府",

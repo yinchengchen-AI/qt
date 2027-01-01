@@ -459,12 +459,17 @@ function DetailTable({
             {
               title: "发票号",
               dataIndex: "invoiceNo",
-              width: 180,
+              width: 210,
               fixed: !isMobile ? "left" : undefined,
               render: (_, r) => (
-                <Link href={`/invoices/${r.invoiceId}`} style={{ color: token.colorPrimary, textDecoration: "none" }}>
-                  {r.invoiceNo}
-                </Link>
+                <Space size={8}>
+                  <Link href={`/invoices/${r.invoiceId}`} style={{ color: token.colorPrimary, textDecoration: "none" }}>
+                    {r.invoiceNo}
+                  </Link>
+                  <Link href={`/invoices/${r.invoiceId}`} style={{ fontSize: 12, color: token.colorPrimary, whiteSpace: "nowrap" }}>
+                    催收
+                  </Link>
+                </Space>
               )
             },
             { title: "客户", dataIndex: "customerName", width: 160, ellipsis: true },

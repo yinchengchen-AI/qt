@@ -52,6 +52,12 @@ export type ReviewAction = (typeof REVIEW_ACTION)[number];
 export const INVOICE_TYPE = ["VAT_SPECIAL", "VAT_GENERAL", "VAT_ELECTRONIC", "ELEC_NORMAL"] as const;
 export type InvoiceType = (typeof INVOICE_TYPE)[number];
 
+export const DUNNING_STATUS = ["CONTACTED", "PROMISED", "DISPUTED", "LEGAL"] as const;
+export type DunningStatus = (typeof DUNNING_STATUS)[number];
+
+export const DUNNING_CHANNEL = ["PHONE", "WECHAT", "EMAIL", "VISIT"] as const;
+export type DunningChannel = (typeof DUNNING_CHANNEL)[number];
+
 export const TITLE_TYPE = ["COMPANY", "PERSONAL"] as const;
 export type TitleType = (typeof TITLE_TYPE)[number];
 

@@ -21,6 +21,7 @@ import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions"
 import { formatDateTime } from "@/lib/shared/format";
 import { INVOICE_TYPE_MAP, METHOD_MAP, TITLE_TYPE_MAP } from "@/lib/shared/enum-maps";
 import { AttachmentList } from "@/components/file/attachment-list";
+import { DunningSection } from "@/app/(app)/invoices/_components/dunning-section";
 import type { AttachmentSnapshot, Invoice as InvoiceEntity } from "@/lib/types/entities";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
@@ -259,6 +260,8 @@ export default function InvoiceDetailPage() {
           已确认回款与未收余额仅统计「已确认 / 已对账」实收；「计划中」记录仅代表回款计划或预登记，不计入实收。
         </div>
       </ProCard>
+
+      <DunningSection invoiceId={id} contractOwnerId={invoice.contract?.ownerUserId ?? null} />
 
       <PageHeader level="section" title="发票处理记录" />
       <ProCard>
