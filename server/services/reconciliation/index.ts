@@ -83,6 +83,7 @@ export function parseBankTransactionRow(
   bankRefNo: string;
   transactionDate: Date;
   amount: number;
+  amountText: string;
   direction: "IN" | "OUT";
   currency: string;
   accountNo: string;
@@ -114,7 +115,7 @@ export function parseBankTransactionRow(
     return undefined;
   };
   // 解析金额绝对值与正负号（支持千分位、货币符号、负数、括号负数）
-  const parseMoneyToken = (rawVal: unknown): { value: number; negative: boolean } => {
+  const parseMoneyToken = (rawVal: unknown, opts?: { allowZero?: boolean }): { value: number; amountText: string; negative: boolean } => {
     let s = String(rawVal ?? "").replace(/[,¥￥$\s]/g, "");
     let negative = false;
     if ((s.startsWith("(") && s.endsWith(")")) || (s.startsWith("（") && s.endsWith("）"))) {
@@ -129,11 +130,13 @@ export function parseBankTransactionRow(
     if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(s)) {
       throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额格式无效 "${String(rawVal)}"（须为最多 2 位小数）`, 400);
     }
-    const value = Number(s);
-    if (!Number.isFinite(value) || value === 0) {
+    const dec = new Prisma.Decimal(s);
+    if (dec.isZero()) {
+      if (opts?.allowZero) return { value: 0, amountText: "0.00", negative: false };
       throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额必须大于 0 "${String(rawVal)}"`, 400);
     }
-    return { value, negative };
+    // amountText 用 Decimal 固定 2 位规范化字符串供写库与去重键，绝不把超大金额先转 JS number 舍入
+    return { value: Number(s), amountText: dec.toFixed(2), negative };
   };
 
   const bankRefNo = get("流水号") || get("银行流水号") || get("交易流水号") || get("refNo");
@@ -160,8 +163,10 @@ export function parseBankTransactionRow(
 
   const creditRaw = firstMoneyRaw(["贷方发生额", "收入金额", "贷方金额"]);
   const debitRaw = firstMoneyRaw(["借方发生额", "支出金额", "借方金额"]);
-  const creditAmount = creditRaw !== undefined ? parseMoneyToken(creditRaw).value : 0;
-  const debitAmount = debitRaw !== undefined ? parseMoneyToken(debitRaw).value : 0;
+  const creditToken = creditRaw !== undefined ? parseMoneyToken(creditRaw, { allowZero: true }) : null;
+  const debitToken = debitRaw !== undefined ? parseMoneyToken(debitRaw, { allowZero: true }) : null;
+  const creditAmount = creditToken?.value ?? 0;
+  const debitAmount = debitToken?.value ?? 0;
   if (creditAmount > 0 && debitAmount > 0) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "金额方向冲突：借贷发生额列不能同时非零", 400);
   }
@@ -175,10 +180,10 @@ export function parseBankTransactionRow(
     else throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额借贷方向无法识别 "${ds}"`, 400);
   }
 
-  let baseAmount: number;
+  let baseAmountText: string;
   let baseDir: "IN" | "OUT";
   if (creditAmount > 0 || debitAmount > 0) {
-    baseAmount = creditAmount > 0 ? creditAmount : debitAmount;
+    baseAmountText = creditAmount > 0 ? creditToken!.amountText : debitToken!.amountText;
     baseDir = creditAmount > 0 ? "IN" : "OUT";
   } else {
     const mainAmountRaw = firstMoneyRaw(["金额", "交易金额", "amount"]);
@@ -186,19 +191,23 @@ export function parseBankTransactionRow(
       throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "金额不能为空", 400);
     }
     const m = parseMoneyToken(mainAmountRaw);
-    baseAmount = m.value;
+    baseAmountText = m.amountText;
     baseDir = m.negative ? "OUT" : "IN";
   }
 
   const currency = (get("币种") || get("币别") || get("currency") || options?.currency || "CNY").trim().toUpperCase();
+  if (!/^[A-Z0-9]{3,10}$/.test(currency)) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `币种格式无效 "${currency}"（须为 3-10 位字母数字）`, 400);
+  }
   const accountNo = options?.accountNo?.trim() || get("本方账号") || get("本方银行账号") || get("accountNo");
 
   return {
     bankRefNo,
     transactionDate,
-    amount: baseAmount,
+    amount: Number(baseAmountText),
+    amountText: baseAmountText,
     direction: colDir ?? baseDir,
-    currency: currency || "CNY",
+    currency,
     accountNo,
     counterpartyName: counterpartyName || undefined,
     counterpartyAccount: counterpartyAccount || undefined,
@@ -333,15 +342,12 @@ export async function importBankTransactions(
     }
   }
 
-  const dedupeKey = (data: ReturnType<typeof parseBankTransactionRow>): string =>
-    `${data.accountNo}|${data.bankRefNo}|${data.transactionDate.toISOString()}|${new Prisma.Decimal(data.amount).toFixed(2)}|${data.direction}|${data.currency}`;
-
   // 去重: 同批次内同账号+流水号+日期+金额+方向+币种只保留第一条，其余明确记为跳过并保留真实源行号
   const uniqueRows: typeof parsedRows = [];
   const firstSeenRow = new Map<string, number>();
   for (const item of parsedRows) {
     const { rowIndex, data } = item;
-    const key = dedupeKey(data);
+    const key = `${data.accountNo}|${data.bankRefNo}|${data.transactionDate.toISOString()}|${data.amountText}|${data.direction}|${data.currency}`;
     const firstRow = firstSeenRow.get(key);
     if (firstRow !== undefined) {
       skippedRows.push({ row: rowIndex, message: `与第 ${firstRow} 行账号、流水号、日期、金额、方向重复，已跳过` });
@@ -354,9 +360,11 @@ export async function importBankTransactions(
   // 逐行插入：唯一冲突(P2002)记跳过；非 P2002 异常只向用户返回安全文案并服务端记日志
   for (const { rowIndex, data } of uniqueRows) {
     try {
+      const { amountText, ...restData } = data;
       await prisma.bankTransaction.create({
         data: {
-          ...data,
+          ...restData,
+          amount: new Prisma.Decimal(amountText),
           importBatchId: batchId,
           importedById: user.id,
         },

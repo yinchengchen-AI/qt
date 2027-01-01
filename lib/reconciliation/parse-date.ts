@@ -57,20 +57,21 @@ export function parseBankTransactionDate(raw: unknown): Date {
     }
 
     // 显式时区后缀 (Z / z / +08:00 / +0800 / -05:00)
-    const mTz = /^[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.\d+)?)?\s*([zZ]|[+-]\d{2}:?\d{2})$/.exec(rest);
+    const mTz = /^[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d+))?)?\s*([zZ]|[+-]\d{2}:?\d{2})$/.exec(rest);
     if (mTz) {
       const hh = Number(mTz[1]);
       const mm = Number(mTz[2]);
       const ss = mTz[3] ? Number(mTz[3]) : 0;
       if (hh > 23 || mm > 59 || ss > 59) throw new Error(`交易日期无效 "${s}"`);
       const base = `${String(ymd.y).padStart(4, "0")}-${pad2(ymd.m)}-${pad2(ymd.d)}T${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`;
-      const tail = mTz[4]!;
+      const frac = mTz[4] ? `.${mTz[4]}` : "";
+      const tail = mTz[5]!;
       const normalizedTail = tail.toUpperCase() === "Z"
         ? "Z"
         : tail.length === 5
           ? `${tail.slice(0, 3)}:${tail.slice(3)}`
           : tail;
-      const d = new Date(`${base}${normalizedTail}`);
+      const d = new Date(`${base}${frac}${normalizedTail}`);
       if (Number.isNaN(d.getTime())) throw new Error(`交易日期格式无效 "${s}"`);
       return d;
     }

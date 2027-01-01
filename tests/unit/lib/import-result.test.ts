@@ -31,4 +31,13 @@ describe("银行导入结果明细合并", () => {
     expect(buildImportIssueRows({ errors: [], skippedRows: [] })).toEqual([]);
     expect(buildImportIssueRows({ errors: [], skippedRows: undefined })).toEqual([]);
   });
+  it("对账方向搜索列字段名遵循 SchemaForm name || key || dataIndex 规则且无自定义 key", async () => {
+    const m = await import("@/lib/reconciliation/import-result");
+    const col = (m as Record<string, unknown>).DIRECTION_SEARCH_COLUMN as Record<string, unknown> | undefined;
+    expect(col).toBeDefined();
+    const fieldName = (col!.name ?? col!.key ?? col!.dataIndex) as string;
+    expect(fieldName).toBe("direction");
+    expect(col!.key).toBeUndefined();
+    expect(col!.hideInTable).toBe(true);
+  });
 });

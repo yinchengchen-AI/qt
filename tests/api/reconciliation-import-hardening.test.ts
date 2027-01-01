@@ -153,4 +153,50 @@ describe("银行导入批次、去重维度与硬约束", () => {
     expect(Number(listed.list[0]!.amount)).toBe(66);
     expect(parseBankTransactionRow({ 流水号: ref, 交易日期: "2026-08-20", 金额: "-66" }, 2).direction).toBe("OUT");
   });
+  it("超 JS 安全整数但符合 Decimal(18,2) 的金额按精确字符串写库不丢分毫", async () => {
+    const { financeUser: fin } = await actors();
+    const exactStr = "9007199254740993.00";
+    expect(Number(exactStr).toFixed(2)).not.toBe(exactStr); // 证明若经 JS Number 中转就会丢精度
+    const r = await importBankTransactions(fin, [{ 流水号: `${TAG}-BIGINT`, 交易日期: "2026-08-20", 金额: exactStr }]);
+    batchIds.push(r.batchId);
+    expect(r.success).toBe(1);
+    const row = await prisma.bankTransaction.findFirst({ where: { bankRefNo: `${TAG}-BIGINT` } });
+    expect(row?.amount.toFixed(2)).toBe(exactStr);
+  });
+  it("存量批次聚合回填 SQL 幂等（事务内验证 LEGACY 字段与 ON CONFLICT DO NOTHING 后回滚）", async () => {
+    const batchId = `${TAG}-BACKFILL-BATCH`;
+    const base = {
+      bankRefNo: `${TAG}-BF`,
+      amount: new Prisma.Decimal(50),
+      currency: "CNY",
+      direction: "IN",
+      accountNo: "",
+      importBatchId: batchId,
+    };
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.bankTransaction.create({ data: { ...base, bankRefNo: `${base.bankRefNo}-1`, transactionDate: new Date("2026-08-20T00:00:00Z"), importedById: "importer-first", importedAt: new Date("2026-08-20T01:00:00Z") } });
+        await tx.bankTransaction.create({ data: { ...base, bankRefNo: `${base.bankRefNo}-2`, transactionDate: new Date("2026-08-20T00:00:00Z"), importedById: "importer-second", importedAt: new Date("2026-08-20T02:00:00Z") } });
+        await tx.bankTransaction.create({ data: { ...base, bankRefNo: `${base.bankRefNo}-3`, transactionDate: new Date("2026-08-20T00:00:00Z"), importedById: "importer-third", importedAt: new Date("2026-08-20T03:00:00Z") } });
+        const runBackfill = () => tx.$executeRaw`
+          INSERT INTO "BankImportBatch"
+            ("id", "fileName", "sourceType", "accountNo", "totalRows", "successCount", "skippedCount", "failedCount", "importedById", "createdAt")
+          SELECT "importBatchId", NULL, 'LEGACY', NULL, COUNT(*)::INTEGER, COUNT(*)::INTEGER, 0, 0,
+                 (array_agg("importedById" ORDER BY "importedAt"))[1], MIN("importedAt")
+          FROM "BankTransaction"
+          WHERE "importBatchId" = ${batchId}
+          GROUP BY "importBatchId"
+          ON CONFLICT ("id") DO NOTHING
+        `;
+        expect(await runBackfill()).toBe(1);
+        const b = await tx.bankImportBatch.findUniqueOrThrow({ where: { id: batchId } });
+        expect(b).toMatchObject({ sourceType: "LEGACY", totalRows: 3, successCount: 3, skippedCount: 0, failedCount: 0, importedById: "importer-first" });
+        expect(b.createdAt.getTime()).toBe(new Date("2026-08-20T01:00:00Z").getTime());
+        expect(await runBackfill()).toBe(0);
+        expect(await tx.bankImportBatch.count({ where: { id: batchId } })).toBe(1);
+        throw new Error("__ROLLBACK_BACKFILL_TEST__");
+      }),
+    ).rejects.toThrow("__ROLLBACK_BACKFILL_TEST__");
+    expect(await prisma.bankImportBatch.findUnique({ where: { id: batchId } })).toBeNull();
+  });
 });

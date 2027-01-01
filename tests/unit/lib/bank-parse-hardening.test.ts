@@ -99,6 +99,11 @@ describe("东八区交易日期解析", () => {
     const expected = JSON.stringify(["2026-08-19T16:00:00.000Z", "2026-08-20T02:30:00.000Z", "2026-12-31T16:00:00.000Z"]);
     expect(outputs).toEqual([expected, expected, expected]);
   }, 90000);
+  it("带时区 ISO 的毫秒小数秒精确保留不截断", async () => {
+    const parse = await loadParser();
+    expect(parse("2026-08-20T10:30:00.123Z").toISOString()).toBe("2026-08-20T10:30:00.123Z");
+    expect(parse("2026-08-20T10:30:00.456+08:00").toISOString()).toBe("2026-08-20T02:30:00.456Z");
+  });
 });
 describe("金额方向、借贷分列、币种与本方账号解析", () => {
   it("负数与括号负数解析为 OUT 且金额为正绝对值，不再冒充收入也不拒绝", () => {
@@ -132,5 +137,16 @@ describe("金额方向、借贷分列、币种与本方账号解析", () => {
     expect(() => parseBankTransactionRow({ 流水号: "Z1", 交易日期: "2026-08-20", 金额: "0" }, 2)).toThrow(/金额/);
     expect(() => parseBankTransactionRow({ 流水号: "Z2", 交易日期: "2026-08-20", 金额: "100.123" }, 2)).toThrow("金额格式无效");
     expect(() => parseBankTransactionRow({ 流水号: "Z3", 交易日期: "2026-02-30", 金额: "100" }, 2)).toThrow("交易日期无效");
+  });
+  it("借贷分列单边为 0 视为空不参与，0/0 且无金额时拒绝", () => {
+    expect(parseBankTransactionRow({ 流水号: "ZC1", 交易日期: "2026-08-20", 借方发生额: "0", 贷方发生额: "800" }, 2)).toMatchObject({ amount: 800, direction: "IN" });
+    expect(parseBankTransactionRow({ 流水号: "ZC2", 交易日期: "2026-08-20", 借方发生额: "300", 贷方发生额: "0.00" }, 2)).toMatchObject({ amount: 300, direction: "OUT" });
+    expect(() => parseBankTransactionRow({ 流水号: "ZC3", 交易日期: "2026-08-20", 借方发生额: "0", 贷方发生额: "0" }, 2)).toThrow(/金额/);
+  });
+  it("币种限制为 3-10 位字母数字并转大写", () => {
+    expect(parseBankTransactionRow({ 流水号: "CU1", 交易日期: "2026-08-20", 金额: "10", 币种: "hkd" }, 2).currency).toBe("HKD");
+    expect(() => parseBankTransactionRow({ 流水号: "CU2", 交易日期: "2026-08-20", 金额: "10", 币种: "US" }, 2)).toThrow(/币种/);
+    expect(() => parseBankTransactionRow({ 流水号: "CU3", 交易日期: "2026-08-20", 金额: "10", 币种: "CCCCCCCCCCCC" }, 2)).toThrow(/币种/);
+    expect(() => parseBankTransactionRow({ 流水号: "CU4", 交易日期: "2026-08-20", 金额: "10", 币种: "U$D" }, 2)).toThrow(/币种/);
   });
 });

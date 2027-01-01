@@ -21,7 +21,7 @@ import Link from "next/link";
 import { useListRequest } from "@/lib/client/use-list-request";
 import { parseDelimitedText, getSourceRow } from "@/lib/reconciliation/statement-text";
 import { downloadExcel } from "@/lib/client/excel-client";
-import { buildImportIssueRows, buildImportIssuePreviewRows } from "@/lib/reconciliation/import-result";
+import { buildImportIssueRows, buildImportIssuePreviewRows, DIRECTION_SEARCH_COLUMN } from "@/lib/reconciliation/import-result";
 
 // 对账状态映射
 // SUGGESTED 是虚拟状态: 数据上仍是 UNMATCHED, 只是引擎给出了 ≥60 分建议
@@ -661,20 +661,7 @@ export default function ReconciliationPage() {
               hideInTable: true,
               fieldProps: { placeholder: "流水号 / 对方户名 / 摘要" },
             },
-            {
-              title: "收支方向",
-              dataIndex: "direction",
-              hideInTable: true,
-              valueType: "select",
-              fieldProps: {
-                options: [
-                  { label: "收入", value: "IN" },
-                  { label: "支出", value: "OUT" },
-                ],
-                allowClear: true,
-                placeholder: "全部方向",
-              },
-            },
+            DIRECTION_SEARCH_COLUMN,
             {
               title: "匹配状态",
               dataIndex: "matchStatus",
@@ -900,7 +887,7 @@ export default function ReconciliationPage() {
               type="link"
               size="small"
               disabled={importing}
-              onClick={() => { setImportText(""); setImportFileList([]); setImportResult(null); }}
+              onClick={() => { setImportText(""); setImportAccountNo(""); setImportFileList([]); setImportResult(null); }}
             >
               清空内容
             </Button>
