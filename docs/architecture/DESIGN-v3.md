@@ -176,7 +176,7 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 | 员工档案 | `EmployeeProfile` + 5 子表 `EmployeeEducation`、`EmployeeWorkExperience`、`EmployeeCertificate`、`EmployeeSkill`、`EmployeeEmergencyContact`；`CertificateExpiryNotice`（证书+阈值去重）；敏感字符串字段 AES-256-GCM 加密 |
 | 客户与合同 | `Customer`（无 status；省/市/区/镇街、主联系人、负责人）、`ContactPerson`（历史表）、`FollowUp`（已下线表）、`Contract`（手工合同号、3 态、金额税额、负责人/签订人、renewedFromId）、`ContractReviewLog`、`Sequence`（客户/回款编号序列） |
 | 发票与回款 | `Invoice`（申请单号 `applicationNo` 系统生成 `QT-INV-YYYY-####` 全表唯一 + 可空正式发票号 `invoiceNo`（issue 环节填写）、6 态、`linkedInvoiceId` 红冲互指、`dueDate`、附件快照）、`InvoiceAuditLog`、`Payment`（5 态、`origin` 区分 `MANUAL`/`SYSTEM_INVOICE_PLAN`/`FORCE_BACKFILL`、可空 `invoiceId`、流水号与对账人）、`DunningNote`（保留未用表） |
-| 对账与数据质量 | `BankTransaction`（流水、匹配状态/分数/原因、`paymentPrevStatus` 回滚基线）、`ReconciliationDiscrepancy`（金额差异记录与处理结果）、`InvoiceDataQualityIssue`（发票问题标记 OPEN/RESOLVED） |
+| 对账与数据质量 | `BankTransaction`（流水、`direction` IN/OUT、`accountNo` 本方账号、匹配状态/分数/原因、`paymentPrevStatus` + `paymentPrevBankRefNo`/`ReceivedAt`/`ReconcileUserId`/`ReconciledAt` 五项回滚快照；`BankTx_Dedupe_Key` 六元组唯一约束 + `BankTransaction_active_payment_uidx` 活跃回款占用部分唯一索引）、`BankImportBatch`（无外键导入批次台账，记录文件名/来源/账号/总行/成功/跳过/失败计数）、`ReconciliationDiscrepancy`（差异记录，`difference` 可正可负，OPEN/RESOLVED）、`InvoiceDataQualityIssue`（发票问题标记 OPEN/RESOLVED） |
 | 附件与 OCR | `Attachment`（objectKey 唯一、可空 contract/invoice/employeeProfile 外键、category、isDeliverable、软删）、`ContractOcrResult`（按内容 sha + 用途 + pipeline 版本缓存页文本） |
 | 消息与公告 | `Message`（原生 `MessageType`、`entityKey` 去重、readAt、软删 deletedAt）、`MessageArchive`（只追加归档表）、`MessagePreference`（按用户+类型启停，后端/接口在用，`/messages` 页面刻意不展示订阅设置入口）、`Announcement`、`AnnouncementRead` |
 | 发布与审计 | `AppRelease`、`AppReleaseRead`、`OperationLog`（before/after diff + IP/UA/requestId/method/path/status） |
@@ -250,7 +250,7 @@ CANCELLED、REFUNDED 为终态
 
 - **普通登记**：需 `PAYMENT.CREATE`；合同必须 `ACTIVE`；如传 `invoiceId`，该发票必须属于该合同且状态为 `ISSUED`（一笔回款最多挂一张发票，`invoiceId` 不传即合同级回款）。新记录默认 `PLANNED`。登记阶段就预检 R-11/R-12（计入已确认/已对账与手工 PLANNED，排除系统 `-PLANNED`），避免堆积超额待确认单。到账日不能是未来时间，金额最多两位小数。
 - **确认**：`PLANNED → CONFIRMED` 必须提供 `bankRefNo`（可更正到账日和收款方式，到账日不得晚于当前时间），复核流水号查重与 R-11/R-12，通知合同负责人、登记人和管理员 `PAYMENT_RECEIVED`，随后同步系统预建计划。
-- **退回重录 vs 退款**：`return`（CONFIRMED → PLANNED）只纠正流水号/到账日/方式录入错误、不产生资金流，并给原登记人发 `PAYMENT_RETURNED` 站内信（含原因）；金额不可在退回后修改，金额错误须取消未确认单重登。`refund`（CONFIRMED/RECONCILED → REFUNDED）代表实际资金退回，清掉对账人/对账时间并同步系统计划。两者都必须填原因；确认/取消/退款/退回均触发系统计划自愈同步，金额计算统一走 Decimal。
+- **退回重录 vs 退款**：`return`（CONFIRMED → PLANNED）只纠正流水号/到账日/方式录入错误、不产生资金流，并给原登记人发 `PAYMENT_RETURNED` 站内信（含原因）；金额不可在退回后修改，金额错误须取消未确认单重登。`refund`（CONFIRMED/RECONCILED → REFUNDED）代表实际资金退回，清掉对账人/对账时间并同步系统计划；`refund` 在 precondition 内按合同→发票→回款加行锁后检查存在未软删且 `matchStatus IN (AUTO_MATCHED, CONFIRMED_MATCHED, MANUAL_MATCHED)` 的银行流水时抛 409 `CONFLICT` 要求先取消对账匹配（两条退款路径共用 `refund-guard.ts`）。两者都必须填原因；确认/取消/退款/退回均触发系统计划自愈同步，金额计算统一走 Decimal。
 - **force 补录回款**：ADMIN/FINANCE 传 `force=true + forceReason`（UI 在 `CLOSED` 合同展开“完结补录”），要求非空且未重复的 `bankRefNo`，**直接落 `CONFIRMED`** 并立即计入合同已回款、即时收缩系统预建计划、发 `PAYMENT_RECEIVED` 和写 `PAYMENT_FORCE_BACKFILL` 审计；创建在事务内先锁合同/发票行再复核 R-11/R-12，防止并发 `force` 超额，`origin` 记为 `FORCE_BACKFILL`。普通登记 `origin=MANUAL` 并写 `PAYMENT_CREATE` 审计。DRAFT 合同即使 force 也不允许。
 
 ### 6.4 两套发票金额口径（最容易混淆）
@@ -276,6 +276,14 @@ CANCELLED、REFUNDED 为终态
 | R-12 合同回款上限 | 合同回款累计 `≤ contract.totalAmount + 0.01`，规则同 R-11 | 422 `PAYMENT_OVER_CONTRACT` |
 | R-14 客户删除保护 | 仅 `ACTIVE` 未删合同阻止客户软删；历史合同保留不级联删；软删后释放信用代码供未删新客户使用 | 403 `ENTITY_IMMUTABLE`（预检接口返回 `canDelete:false` 与原因） |
 | R-16 通用状态迁移 | 合同/发票/回款状态迁移统一走 `status-machine.ts` 原子状态条件更新 + 事务内审计/日志/事件 | 默认 403 `ENTITY_IMMUTABLE`；未登录 401 `UNAUTHORIZED`；无权限 403 `FORBIDDEN`；不存在 404 `NOT_FOUND` |
+
+### 银行流水导入与对账规则（现行口径）
+
+- **导入与批次**：CSV/TXT 去 BOM 后 `TextDecoder('utf-8', {fatal:true})` 失败回退 `gb18030`；CSV 与 xlsx 行挂非枚举 `__sourceRow` 源物理行号（空行跳过后保留原行号，JSON 粘贴传 `sourceRows`）。金额负数/括号负数解析为 `direction="OUT"` 正绝对值，支持借贷方向列覆盖与借贷分列（单边 0 忽略）；日期固定东八区解析并保留 ISO 毫秒。去重键 `BankTx_Dedupe_Key` 为 `(accountNo, bankRefNo, transactionDate, amount, direction, currency)`。导入逐行插入（P2002 跳过、非 P2002 只回安全文案并服务端记日志），完成后在事务内 upsert `BankImportBatch` 四计数并 `audit(RECONCILIATION_IMPORT)`；模板 `GET /api/reconciliation/import-template` 主 sheet 仅表头。`RECONCILIATION.*` 写操作与导入仍叠加 FINANCE/ADMIN service 硬门。
+- **`RECONCILED` 的两个来源**：回款进入 `RECONCILED` 有两个来源——① 对账中心金额一致匹配（`confirmMatch`/`manualMatch`）；② 回款详情页线下“对账”按钮（`paymentAction` `reconcile`，`CONFIRMED → RECONCILED`）。不要写成“只有对账中心匹配才推进 RECONCILED”。
+- **两步自动匹配**：`autoMatchTransaction`/`autoMatchBatch` 只处理 `direction="IN"` 的 `UNMATCHED` 流水（OUT 拒绝单条自动匹配，批量只扫 IN，单批上限 200 且返回独立 `failed` 计数与 `scanned/batchLimit`）。候选排除已有活跃匹配流水的回款（`MATCHED_STATUSES`），系统 `PLANNED` 计划豁免 ±7 天 `receivedAt` 窗口；候选池取 200 后评分排序截断，无假“历史模式 +3”（满分恰 100），短于 4 字子串不给 0.9 相似度。高置信自动匹配只用条件 `updateMany` 把流水置 `AUTO_MATCHED`（不改 Payment、不发 `PAYMENT_RECEIVED`），写审计并发 `entityKey` 带时间戳的通知（取消后再匹配可再次通知），事务经 `runWithKickScope` 提交后推送。
+- **确认/手工写回**：源流水只允许 `UNMATCHED` 或 `AUTO_MATCHED`（同目标幂等返回；已确认匹配改绑其他回款或 `AUTO_MATCHED` 改选不同回款均 422 提示先 `unmatch`；`IGNORED` 先 `unignore`）。事务封装 Serializable + P2034/40001 重试 + `runWithKickScope`，锁顺序为 `BankTransaction` 行 → advisory(ref) → `Contract` → `Invoice` → `Payment` 行并锁后重读 Payment 状态；`assertPaymentNotOccupied` 与 `BankTransaction_active_payment_uidx` 部分唯一索引双重保证一个回款最多被一条活跃流水占用，P2002 占用冲突在外层映射为友好 422 `ApiError`。金额一致（≤0.01）推进 `RECONCILED`；金额不一致创建 `AMOUNT_MISMATCH`（`difference` 存带正负号的 `流水-回款`，绝对值 >100 `HIGH`，复用同流水 OPEN 差异不重复建），`PLANNED` 回款推进 `CONFIRMED`（非 `RECONCILED`），已 `CONFIRMED` 保持 `CONFIRMED`；仅 `PLANNED` 新入池发 `PAYMENT_RECEIVED`（`entityKey=PAYMENT_RECEIVED:<paymentId>` 与回款 confirm 一致）并同步系统计划。五项 `paymentPrev*` 快照仅首次写回写入。
+- **解绑/忽略/差异/退款**：`unmatch` 仅允许非 `UNMATCHED`（`UNMATCHED` 422）；`paymentPrevStatus` 为 null 或源状态 `IGNORED` 时只重置流水表绝不动 Payment；有快照且回款仍处 `CONFIRMED/RECONCILED` 按快照精确恢复五项字段并同步计划，关联 `OPEN` 差异自动 `RESOLVED`。`ignore` 仅 `UNMATCHED`（已忽略幂等）写审计；`unignore` 仅 `IGNORED → UNMATCHED` 写审计不动 Payment（前端恢复忽略按钮调用 `unignore`）。`resolveDiscrepancy` 用 `updateMany({id, status:'OPEN'})` 原子防重 + 审计（重复 409、不存在 404）。退款前置行锁检查活跃匹配流水存在即 409。
 
 ## 7. 附件、对象存储与访问控制
 

@@ -20,12 +20,12 @@ export type BankTransactionImportInput = z.infer<typeof bankTransactionImportSch
 export const bankTransactionListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  matchStatus: z.string().optional(),
+  matchStatus: z.enum(["UNMATCHED", "SUGGESTED", "AUTO_MATCHED", "CONFIRMED_MATCHED", "MANUAL_MATCHED", "IGNORED"]).optional(),
   keyword: z.string().optional(),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
-  minAmount: z.coerce.number().optional(),
-  maxAmount: z.coerce.number().optional(),
+  minAmount: z.coerce.number().finite().nonnegative().optional(),
+  maxAmount: z.coerce.number().finite().nonnegative().optional(),
   direction: z.enum(["IN", "OUT"]).optional(),
 });
 
@@ -36,7 +36,7 @@ export type BankTransactionListQuery = z.infer<typeof bankTransactionListQuerySc
 // =====================================================
 
 export const matchActionSchema = z.object({
-  action: z.enum(["auto-match", "confirm-match", "manual-match", "unmatch", "ignore"]),
+  action: z.enum(["auto-match", "confirm-match", "manual-match", "unmatch", "ignore", "unignore"]),
   paymentId: z.string().optional(),
 }).superRefine((value, ctx) => {
   if ((value.action === "confirm-match" || value.action === "manual-match") && !value.paymentId) {
@@ -59,8 +59,8 @@ export type BatchMatchInput = z.infer<typeof batchMatchSchema>;
 export const discrepancyListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  status: z.string().optional(),
-  severity: z.string().optional(),
+  status: z.enum(["OPEN", "RESOLVED"]).optional(),
+  severity: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).optional(),
 });
 
 export type DiscrepancyListQuery = z.infer<typeof discrepancyListQuerySchema>;

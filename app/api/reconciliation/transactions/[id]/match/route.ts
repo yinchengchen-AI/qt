@@ -7,6 +7,7 @@ import {
   manualMatch,
   unmatchTransaction,
   ignoreTransaction,
+  unignoreTransaction,
 } from "@/server/services/reconciliation";
 import { matchActionSchema } from "@/lib/validators/reconciliation";
 
@@ -39,6 +40,9 @@ export async function POST(
           break;
         case "ignore":
           data = await ignoreTransaction(user, id);
+          break;
+        case "unignore":
+          data = await unignoreTransaction(user, id);
           break;
         default:
           throw new Error(`Unknown action: ${input.action}`);

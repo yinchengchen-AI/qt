@@ -21,12 +21,13 @@ import Link from "next/link";
 import { useListRequest } from "@/lib/client/use-list-request";
 import { parseDelimitedText, getSourceRow } from "@/lib/reconciliation/statement-text";
 import { downloadExcel } from "@/lib/client/excel-client";
-import { buildImportIssueRows, buildImportIssuePreviewRows, DIRECTION_SEARCH_COLUMN } from "@/lib/reconciliation/import-result";
+import { buildImportIssueRows, buildImportIssuePreviewRows } from "@/lib/reconciliation/import-result";
+import { RECONCILIATION_SEARCH_ONLY_COLUMNS } from "@/lib/reconciliation/search-columns";
 
 // 对账状态映射
 // SUGGESTED 是虚拟状态: 数据上仍是 UNMATCHED, 只是引擎给出了 ≥60 分建议
 const MATCH_STATUS_MAP: Record<string, { label: string; color: string }> = {
-  UNMATCHED: { label: "待匹配", color: "default" },
+  UNMATCHED: { label: "待匹配（无建议）", color: "default" },
   SUGGESTED: { label: "建议匹配", color: "geekblue" },
   AUTO_MATCHED: { label: "自动匹配", color: "processing" },
   CONFIRMED_MATCHED: { label: "已确认", color: "success" },
@@ -327,7 +328,7 @@ export default function ReconciliationPage() {
       okButtonProps: { danger: !isIgnored },
       cancelText: "返回",
       onOk: async () => {
-        const okFlag = await runAction(`${id}/match`, { action: "unmatch" });
+        const okFlag = await runAction(`${id}/match`, { action: isIgnored ? "unignore" : "unmatch" });
         if (!okFlag) throw new Error("操作未完成");
         if (selectedTx?.id === id) await refreshSelectedTx(id);
       },
@@ -360,7 +361,9 @@ export default function ReconciliationPage() {
       });
       const j = await res.json();
       if (j.code === 0) {
-        message.success(`批量匹配完成：自动匹配 ${j.data.matched} 条，建议确认 ${j.data.suggested} 条，未匹配 ${j.data.unmatched} 条`);
+        const batchMsg = `批量匹配完成：自动匹配 ${j.data.matched} 条，建议确认 ${j.data.suggested} 条，未匹配 ${j.data.unmatched} 条，失败 ${j.data.failed ?? 0} 条（单批最多处理 ${j.data.batchLimit ?? 200} 条${(j.data.scanned ?? 0) >= (j.data.batchLimit ?? 200) ? "，已达上限，超出部分请分批处理" : ""}）`;
+        if ((j.data.failed ?? 0) > 0) message.warning(batchMsg);
+        else message.success(batchMsg);
         reloadAll();
       } else {
         message.error(j.message);
@@ -606,7 +609,7 @@ export default function ReconciliationPage() {
         columns={6}
         mobileColumns={2}
         items={[
-          { label: "待匹配", value: summary?.unmatchedCount ?? 0 },
+          { label: "待匹配（无建议）", value: summary?.unmatchedCount ?? 0 },
           { label: "建议匹配", value: summary?.suggestedCount ?? 0 },
           { label: "自动匹配待确认", value: summary?.autoMatchedCount ?? 0 },
           { label: "已确认匹配", value: summary?.confirmedCount ?? 0 },
@@ -655,26 +658,7 @@ export default function ReconciliationPage() {
             }
           }}
           columns={[
-            {
-              title: "关键词",
-              dataIndex: "keyword",
-              hideInTable: true,
-              fieldProps: { placeholder: "流水号 / 对方户名 / 摘要" },
-            },
-            DIRECTION_SEARCH_COLUMN,
-            {
-              title: "匹配状态",
-              dataIndex: "matchStatus",
-              hideInTable: true,
-              valueEnum: {
-                UNMATCHED: { text: "待匹配" },
-                SUGGESTED: { text: "建议匹配" },
-                AUTO_MATCHED: { text: "自动匹配" },
-                CONFIRMED_MATCHED: { text: "已确认" },
-                MANUAL_MATCHED: { text: "手动匹配" },
-                IGNORED: { text: "已忽略" },
-              },
-            },
+            ...RECONCILIATION_SEARCH_ONLY_COLUMNS,
             {
               title: "交易日期",
               dataIndex: "dateRange",

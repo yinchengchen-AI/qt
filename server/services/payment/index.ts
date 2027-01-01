@@ -12,6 +12,7 @@ import { emit, listAdminUserIds } from "@/server/events/bus";
 import { assertRecordWritable, ownerViaContract, parseStatusList } from "@/server/auth/ownership";
 import { runTransitionInTx } from "@/server/services/status-machine";
 import { runWithKickScope } from "@/server/notifications/kick-scope";
+import { lockAndAssertRefundableNoMatch } from "./refund-guard";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { audit } from "@/server/audit";
 import { syncAutoPlannedPaymentsForInvoice } from "./planned-sync";
@@ -330,6 +331,8 @@ export async function refundPaymentInTx(
     }),
     from: ["CONFIRMED", "RECONCILED"],
     to: "REFUNDED",
+    precondition: (current, t) =>
+      lockAndAssertRefundableNoMatch(t, { id: current.id, contractId: current.contractId, invoiceId: current.invoiceId }),
     extraData: (current) => ({
       remark: `${remarkPrefix}:${reason}${current.remark ? ` | 原备注:${current.remark}` : ""}`,
       reconcileUserId: null,
@@ -478,6 +481,8 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         to: "REFUNDED",
         // P1-2: 把原 payment 翻为 REFUNDED, 累计和 (R-11/R-12) 自动从 CONFIRMED/RECONCILED 池里掉出来
         // 退款即失去对账语义, 清空对账人/对账时间
+      precondition: (current, t) =>
+        lockAndAssertRefundableNoMatch(t, { id: current.id, contractId: current.contractId, invoiceId: current.invoiceId }),
         extraData: (current) => ({
           remark: `退款:${reason}${current.remark ? ` | 原备注:${current.remark}` : ""}`,
           reconcileUserId: null,

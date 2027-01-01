@@ -15,7 +15,9 @@ import { audit } from "@/server/audit";
 import { syncAutoPlannedPaymentsForInvoice } from "@/server/services/payment/planned-sync";
 import { emit } from "@/server/events/bus";
 import { listAdminUserIds } from "@/server/events/bus";
-import { flushPendingKicks } from "@/server/notifications/hub";
+import { runWithKickScope } from "@/server/notifications/kick-scope";
+import { parseFlexibleBoundary } from "@/server/services/statistics/period";
+import { isActivePaymentOccupancyConflict, isPrismaP2002, isRetryableSerializationError } from "./constraints";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import type { BankTransaction, Payment, Invoice, Contract, Customer } from "@prisma/client";
 import type ExcelJS from "exceljs";
@@ -439,7 +441,7 @@ function calculateSimilarity(a: string, b: string): number {
   const s1 = a.toLowerCase().replace(/\s/g, "");
   const s2 = b.toLowerCase().replace(/\s/g, "");
   if (s1 === s2) return 1;
-  if (s1.includes(s2) || s2.includes(s1)) return 0.9;
+  if ((s1.includes(s2) || s2.includes(s1)) && Math.min(s1.length, s2.length) >= 4) return 0.9;
 
   // 简单公共子串比例
   let common = 0;
@@ -474,59 +476,66 @@ async function findCandidatePayments(
   tx: BankTransaction,
   daysWindow: number = 7
 ): Promise<Array<Payment & { invoice?: Invoice | null; contract?: Contract | null; customer?: Customer | null }>> {
-  const dateStart = new Date(tx.transactionDate);
-  dateStart.setDate(dateStart.getDate() - daysWindow);
-  const dateEnd = new Date(tx.transactionDate);
-  dateEnd.setDate(dateEnd.getDate() + daysWindow);
+  const dateStart = new Date(tx.transactionDate.getTime() - daysWindow * 86_400_000);
+  const dateEnd = new Date(tx.transactionDate.getTime() + daysWindow * 86_400_000);
 
   // 金额范围: ±10% 或 ±100元，取较大者
   const amountTolerance = Math.max(Number(tx.amount) * 0.1, 100);
   const amountMin = Number(tx.amount) - amountTolerance;
   const amountMax = Number(tx.amount) + amountTolerance;
 
-  const candidates = await prisma.payment.findMany({
-    where: {
-      deletedAt: null,
-      status: { in: ["PLANNED", "CONFIRMED"] },
-      amount: { gte: new Prisma.Decimal(amountMin), lte: new Prisma.Decimal(amountMax) },
-      receivedAt: { gte: dateStart, lte: dateEnd },
-    },
+  // 候选池先取 200 条再由调用方评分排序截断 Top N；排除已被其他活跃匹配流水占用的回款；
+  // 系统 PLANNED 计划的 receivedAt 是计划生成时刻，豁免 ±7 天窗口限制
+  const where: Prisma.PaymentWhereInput = {
+    AND: [
+      { deletedAt: null, status: { in: ["PLANNED", "CONFIRMED"] } },
+      { amount: { gte: new Prisma.Decimal(Math.max(amountMin, 0)), lte: new Prisma.Decimal(amountMax) } },
+      { bankTransactions: { none: { deletedAt: null, matchStatus: { in: [...MATCHED_STATUSES] } } } },
+      {
+        OR: [
+          { receivedAt: { gte: dateStart, lte: dateEnd } },
+          { origin: "SYSTEM_INVOICE_PLAN", status: "PLANNED" },
+        ],
+      },
+    ],
+  };
+
+  return prisma.payment.findMany({
+    where,
     include: {
       invoice: true,
       contract: true,
       customer: true,
     },
     orderBy: { receivedAt: "desc" },
-    take: 50,
+    take: 200,
   });
-
-  return candidates;
 }
 
 /**
  * 为候选 Payment 评分
  */
-function scoreCandidate(
+export function scoreCandidate(
   tx: BankTransaction,
   payment: Payment & { invoice?: Invoice | null; contract?: Contract | null; customer?: Customer | null }
 ): { score: number; reasons: string[] } {
   const reasons: string[] = [];
   let score = 0;
 
-  // 1. 金额匹配 (0-40 分)
-  const amountDiff = Math.abs(Number(tx.amount) - Number(payment.amount));
-  if (amountDiff === 0) {
+  // 1. 金额匹配 (0-40 分) — Decimal 比较避免浮点边界误差
+  const amountDiffDec = new Prisma.Decimal(tx.amount).minus(payment.amount).abs();
+  if (amountDiffDec.isZero()) {
     score += 40;
     reasons.push("金额精确匹配");
-  } else if (amountDiff <= 0.01) {
+  } else if (amountDiffDec.lte(MONEY_TOLERANCE)) {
     score += 38;
     reasons.push("金额匹配（容差±0.01）");
-  } else if (amountDiff <= 1) {
+  } else if (amountDiffDec.lte(1)) {
     score += 25;
-    reasons.push(`金额近似（差¥${amountDiff.toFixed(2)}）`);
-  } else if (amountDiff <= 10) {
+    reasons.push(`金额近似（差¥${amountDiffDec.toFixed(2)}）`);
+  } else if (amountDiffDec.lte(10)) {
     score += 15;
-    reasons.push(`金额接近（差¥${amountDiff.toFixed(2)}）`);
+    reasons.push(`金额接近（差¥${amountDiffDec.toFixed(2)}）`);
   } else {
     return { score: 0, reasons: ["金额差异过大"] };
   }
@@ -594,15 +603,33 @@ function scoreCandidate(
   }
   score += Math.min(keywordScore, 15);
 
-  // 5. 历史模式匹配 (0-5 分)
-  // 如果同一客户的历史回款银行账号与当前流水对方账号一致
-  if (tx.counterpartyAccount && payment.customer) {
-    // 简化: 检查是否同客户历史交易过
-    score += 3;
-    reasons.push("历史客户交易模式");
-  }
-
   return { score, reasons };
+}
+
+const RECON_TX_RETRY = 3;
+
+/** 对账写事务统一封装：每次尝试独立 runWithKickScope（回滚不推幽灵 kick），Serializable + P2034 重试，占用唯一冲突映射友好 422。 */
+async function withReconciliationTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  for (let attempt = 1; attempt <= RECON_TX_RETRY; attempt++) {
+    try {
+      return await runWithKickScope(() =>
+        prisma.$transaction(work, {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          timeout: 15_000,
+        }),
+      );
+    } catch (e) {
+      if (isPrismaP2002(e) && isActivePaymentOccupancyConflict(e)) {
+        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "该回款已关联其他银行流水，请先取消原匹配", 422);
+      }
+      if (isRetryableSerializationError(e)) {
+        if (attempt < RECON_TX_RETRY) continue;
+        throw new ApiError(ERROR_CODES.CONFLICT, "并发操作冲突，请稍后重试", 409);
+      }
+      throw e;
+    }
+  }
+  throw new ApiError(ERROR_CODES.CONFLICT, "并发操作冲突，请稍后重试", 409);
 }
 
 /**
@@ -625,6 +652,9 @@ export async function autoMatchTransaction(
   if (!tx) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
   if (tx.matchStatus !== "UNMATCHED") {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "该流水已被处理", 422);
+  }
+  if (tx.direction !== "IN") {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "支出流水不支持自动匹配回款，可手动忽略", 422);
   }
 
   const candidates = await findCandidatePayments(tx);
@@ -650,23 +680,39 @@ export async function autoMatchTransaction(
 
   // 高置信度: ≥80 分且领先第二名 ≥20 分
   if (best.score >= 80 && (!second || best.score - second.score >= 20)) {
-    // 自动匹配
-    const updated = await prisma.bankTransaction.update({
-      where: { id: tx.id },
-      data: {
-        matchStatus: "AUTO_MATCHED",
-        paymentId: best.payment.id,
-        matchScore: best.score,
-        matchReason: best.reasons.join("; "),
-        matchedAt: new Date(),
-        matchedById: user.id,
-      },
-    });
-
-    // 通知财务确认 (应用层消息类型, 不扩展 PG enum; 失败不阻断主流程)
-    try {
-      const admins = await listAdminUserIds(prisma);
-      await emit(prisma, {
+    // 自动匹配：只把流水置 AUTO_MATCHED 占用 paymentId（不推进 Payment），条件 updateMany 原子占位防并发重复处理
+    const updated = await withReconciliationTransaction(async (db) => {
+      const now = new Date();
+      const res = await db.bankTransaction.updateMany({
+        where: { id: transactionId, matchStatus: "UNMATCHED", deletedAt: null, direction: "IN" },
+        data: {
+          matchStatus: "AUTO_MATCHED",
+          paymentId: best.payment.id,
+          matchScore: best.score,
+          matchReason: best.reasons.join("; "),
+          matchedAt: now,
+          matchedById: user.id,
+          paymentPrevStatus: null,
+          paymentPrevBankRefNo: null,
+          paymentPrevReceivedAt: null,
+          paymentPrevReconcileUserId: null,
+          paymentPrevReconciledAt: null,
+        },
+      });
+      if (res.count === 0) {
+        throw new ApiError(ERROR_CODES.CONFLICT, "流水状态已变化，请刷新后重试", 409);
+      }
+      const fresh = await db.bankTransaction.findUniqueOrThrow({ where: { id: transactionId } });
+      await audit(db, {
+        actorId: user.id,
+        action: "RECONCILIATION_AUTO_MATCH",
+        entity: "BankTransaction",
+        entityId: transactionId,
+        before: { matchStatus: "UNMATCHED" },
+        after: { matchStatus: "AUTO_MATCHED", paymentId: best.payment.id, matchScore: best.score },
+      });
+      const admins = await listAdminUserIds(db);
+      await emit(db, {
         type: "RECONCILIATION_AUTO_MATCHED",
         payload: {
           transactionId: tx.id,
@@ -676,13 +722,11 @@ export async function autoMatchTransaction(
           customerName: best.payment.customer?.name ?? "",
           score: best.score,
         },
-        entityKey: `RECONCILIATION_AUTO_MATCHED:${tx.id}`,
+        entityKey: `RECONCILIATION_AUTO_MATCHED:${tx.id}:${now.toISOString()}`,
         receivers: Array.from(new Set([user.id, ...admins])),
       });
-    } catch (e) {
-      // 消息发送失败不影响对账主流程
-      console.warn("[reconciliation] emit RECONCILIATION_AUTO_MATCHED failed:", e instanceof Error ? e.message : e);
-    }
+      return fresh;
+    });
 
     return {
       action: "AUTO_MATCHED",
@@ -693,18 +737,29 @@ export async function autoMatchTransaction(
 
   // 中置信度: ≥60 分 → 建议匹配
   if (best.score >= 60) {
-    const updated = await prisma.bankTransaction.update({
-      where: { id: tx.id },
-      data: {
-        matchScore: best.score,
-        matchReason: `建议匹配: ${best.reasons.join("; ")}`,
-      },
-    });
-
-    // 通知财务人工确认 (失败不阻断主流程)
-    try {
-      const admins = await listAdminUserIds(prisma);
-      await emit(prisma, {
+    const updated = await withReconciliationTransaction(async (db) => {
+      const now = new Date();
+      const res = await db.bankTransaction.updateMany({
+        where: { id: transactionId, matchStatus: "UNMATCHED", deletedAt: null, direction: "IN" },
+        data: {
+          matchScore: best.score,
+          matchReason: `建议匹配: ${best.reasons.join("; ")}`,
+        },
+      });
+      if (res.count === 0) {
+        throw new ApiError(ERROR_CODES.CONFLICT, "流水状态已变化，请刷新后重试", 409);
+      }
+      const fresh = await db.bankTransaction.findUniqueOrThrow({ where: { id: transactionId } });
+      await audit(db, {
+        actorId: user.id,
+        action: "RECONCILIATION_SUGGEST",
+        entity: "BankTransaction",
+        entityId: transactionId,
+        before: { matchStatus: "UNMATCHED" },
+        after: { matchStatus: "UNMATCHED", matchScore: best.score },
+      });
+      const admins = await listAdminUserIds(db);
+      await emit(db, {
         type: "RECONCILIATION_SUGGESTION",
         payload: {
           transactionId: tx.id,
@@ -713,12 +768,11 @@ export async function autoMatchTransaction(
           customerName: best.payment.customer?.name ?? "",
           candidateCount: scored.length,
         },
-        entityKey: `RECONCILIATION_SUGGESTION:${tx.id}`,
+        entityKey: `RECONCILIATION_SUGGESTION:${tx.id}:${now.toISOString()}`,
         receivers: Array.from(new Set([user.id, ...admins])),
       });
-    } catch (e) {
-      console.warn("[reconciliation] emit RECONCILIATION_SUGGESTION failed:", e instanceof Error ? e.message : e);
-    }
+      return fresh;
+    });
 
     return {
       action: "SUGGESTED",
@@ -733,36 +787,50 @@ export async function autoMatchTransaction(
 /**
  * 批量自动匹配
  */
+const BATCH_MATCH_LIMIT = 200;
 export async function autoMatchBatch(
   user: SessionUser,
   transactionIds?: string[]
-): Promise<{ matched: number; suggested: number; unmatched: number }> {
+): Promise<{ matched: number; suggested: number; unmatched: number; failed: number; scanned: number; batchLimit: number }> {
   requireReconciliationPermission(user, ACTION.UPDATE);
   requireFinanceOrAdmin(user);
 
   const where: Prisma.BankTransactionWhereInput = {
     deletedAt: null,
     matchStatus: "UNMATCHED",
+    direction: "IN",
     ...(transactionIds ? { id: { in: transactionIds } } : {}),
   };
 
-  const unmatched = await prisma.bankTransaction.findMany({ where, take: 200 });
+  const pool = await prisma.bankTransaction.findMany({ where, take: BATCH_MATCH_LIMIT, orderBy: [{ createdAt: "asc" }] });
   let matched = 0;
   let suggested = 0;
   let unmatchedCount = 0;
+  let failedCount = 0;
 
-  for (const tx of unmatched) {
+  for (const tx of pool) {
     try {
       const result = await autoMatchTransaction(user, tx.id);
       if (result.action === "AUTO_MATCHED") matched++;
       else if (result.action === "SUGGESTED") suggested++;
       else unmatchedCount++;
-    } catch {
-      unmatchedCount++;
+    } catch (e) {
+      failedCount++;
+      console.warn("[reconciliation] autoMatchBatch item failed", {
+        transactionId: tx.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 
-  return { matched, suggested, unmatched: unmatchedCount };
+  return {
+    matched,
+    suggested,
+    unmatched: unmatchedCount,
+    failed: failedCount,
+    scanned: pool.length,
+    batchLimit: BATCH_MATCH_LIMIT,
+  };
 }
 
 // =====================================================
@@ -800,13 +868,13 @@ async function assertPaymentNotOccupied(
 }
 
 /**
- * 匹配写回共享逻辑 — confirmMatch / manualMatch 的唯一差异是流水终态与审计动作。
- * 对 Payment 的写回与 payment.ts 的 confirm/reconcile 动作对齐:
- *   - 金额守门: R-10 流水号唯一 / R-11 累计≤发票 / R-12 累计≤合同 (仅 PLANNED 新入账时校验 R-11/R-12)
- *   - 终态一律 RECONCILED (对账中心确认 = 已对账), 记 reconcileUserId/reconciledAt
- *   - PLANNED → RECONCILED 时补发 PAYMENT_RECEIVED 事件 (与回款页确认一致)
- *   - 原状态记入 BankTransaction.paymentPrevStatus, 供 unmatch 精确回滚
- *   - 金额不一致 (>0.01) 记 AMOUNT_MISMATCH 差异并发 RECONCILIATION_DISCREPANCY 通知
+ * 匹配写回共享逻辑（调用方已持有锁顺序：流水行 → 合同行 → 发票行 → 回款行的 FOR UPDATE 行锁并锁后重读）。
+ *   - R-10/R-11/R-12 守门（带 deletedAt: null 过滤）；
+ *   - 金额一致（容差 0.01）推进到 RECONCILED 记对账人/对账时间；
+ *   - 金额不一致（>0.01）创建 AMOUNT_MISMATCH（difference 存带正负号的 流水-回款，绝对值 >100 HIGH）：
+ *     PLANNED 回款推进到 CONFIRMED（入账但差异未清）而非 RECONCILED，已 CONFIRMED 保持 CONFIRMED；
+ *   - paymentPrev* 快照仅在首次写回（paymentPrevStatus 为空）时写入，绝不二次覆盖原快照；
+ *   - PAYMENT_RECEIVED 仅新入账（PLANNED 进入实收池）发送，entityKey 与回款 confirm 一致；差异通知按差异 ID 唯一。
  */
 async function writebackPaymentOnMatch(
   tx: Prisma.TransactionClient,
@@ -822,36 +890,42 @@ async function writebackPaymentOnMatch(
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `回款当前状态 ${payment.status}，不可匹配`, 422);
   }
 
-  // 金额一致性校验（容差 0.01）, 不一致记差异
-  const amountDiff = Math.abs(Number(transaction.amount) - Number(payment.amount));
+  const txAmount = new Prisma.Decimal(transaction.amount.toString());
+  const payAmount = new Prisma.Decimal(payment.amount.toString());
+  const signedDiff = txAmount.minus(payAmount);
+  const absDiff = signedDiff.abs();
+  const isMismatch = absDiff.greaterThan(MONEY_TOLERANCE);
+
   let discrepancy: { id: string; severity: string; description: string } | null = null;
-  if (amountDiff > 0.01) {
-    discrepancy = await tx.reconciliationDiscrepancy.create({
-      data: {
-        type: "AMOUNT_MISMATCH",
-        severity: amountDiff > 100 ? "HIGH" : "MEDIUM",
-        bankTransactionId: transaction.id,
-        paymentId: payment.id,
-        invoiceId: payment.invoiceId,
-        expectedAmount: payment.amount,
-        actualAmount: transaction.amount,
-        difference: new Prisma.Decimal(amountDiff),
-        description: `银行流水金额 ¥${transaction.amount} 与回款金额 ¥${payment.amount} 不一致，差额 ¥${amountDiff.toFixed(2)}`,
-      },
+  let createdNewDiscrepancy = false;
+  if (isMismatch) {
+    const existingOpen = await tx.reconciliationDiscrepancy.findFirst({
+      where: { bankTransactionId: transaction.id, type: "AMOUNT_MISMATCH", status: "OPEN" },
     });
+    if (existingOpen) {
+      discrepancy = existingOpen;
+    } else {
+      const signLabel = signedDiff.greaterThan(0) ? "+" : "";
+      discrepancy = await tx.reconciliationDiscrepancy.create({
+        data: {
+          type: "AMOUNT_MISMATCH",
+          severity: absDiff.greaterThan(100) ? "HIGH" : "MEDIUM",
+          bankTransactionId: transaction.id,
+          paymentId: payment.id,
+          invoiceId: payment.invoiceId,
+          expectedAmount: payment.amount,
+          actualAmount: transaction.amount,
+          difference: signedDiff,
+          description: `银行流水金额 ¥${txAmount.toFixed(2)} 与回款金额 ¥${payAmount.toFixed(2)} 不一致，差额（流水-回款）¥${signLabel}${signedDiff.toFixed(2)}`,
+        },
+      });
+      createdNewDiscrepancy = true;
+    }
   }
 
   const wasPlanned = payment.status === "PLANNED";
   const ref = transaction.bankRefNo;
 
-  // 与 payment.ts confirm 同款的并发与金额守门
-  // 加分布式锁防止同一流水号并发确认导致重复
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref})::bigint)`;
-  // 对合同/发票行加锁, 序列化同一合同/发票下的并发确认, 防止累计金额超限
-  await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${payment.contractId} AND "deletedAt" IS NULL FOR UPDATE`;
-  if (payment.invoiceId) {
-    await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${payment.invoiceId} AND "deletedAt" IS NULL FOR UPDATE`;
-  }
   // R-10: 流水号唯一 (在 CONFIRMED/RECONCILED 池里, 已删除记录不占号)
   const dup = await tx.payment.findFirst({
     where: { bankRefNo: ref, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: payment.id } },
@@ -861,11 +935,10 @@ async function writebackPaymentOnMatch(
   if (wasPlanned) {
     // R-11/R-12 仅在新入账 (PLANNED → 入池) 时校验; 已 CONFIRMED 的回款在原 confirm 时已校验过
     const TOL = MONEY_TOLERANCE;
-    // R-11 (若挂发票): 累计回款 ≤ 发票金额
     if (payment.invoiceId) {
       const inv = await tx.invoice.findUniqueOrThrow({ where: { id: payment.invoiceId } });
       const sum = await tx.payment.aggregate({
-        where: { invoiceId: payment.invoiceId, status: { in: ["CONFIRMED", "RECONCILED"] }, NOT: { id: payment.id } },
+        where: { invoiceId: payment.invoiceId, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: payment.id } },
         _sum: { amount: true },
       });
       const sumAmt = new Prisma.Decimal(sum._sum.amount?.toString() ?? "0");
@@ -874,9 +947,8 @@ async function writebackPaymentOnMatch(
         throw new ApiError(ERROR_CODES.PAYMENT_OVER_INVOICE, "该发票累计回款将超过发票金额", 422);
       }
     }
-    // R-12: 累计回款 ≤ 合同总额
     const sumC = await tx.payment.aggregate({
-      where: { contractId: payment.contractId, status: { in: ["CONFIRMED", "RECONCILED"] }, NOT: { id: payment.id } },
+      where: { contractId: payment.contractId, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: payment.id } },
       _sum: { amount: true },
     });
     const contract = await tx.contract.findUniqueOrThrow({ where: { id: payment.contractId } });
@@ -887,49 +959,72 @@ async function writebackPaymentOnMatch(
     }
   }
 
-  // 更新流水状态 (记 paymentPrevStatus 供 unmatch 回滚)
+  const now = new Date();
+  const targetPaymentStatus = !isMismatch ? "RECONCILED" : wasPlanned ? "CONFIRMED" : "CONFIRMED";
+  const wasNewlyReceived = wasPlanned;
+
   const updated = await tx.bankTransaction.update({
     where: { id: transaction.id },
     data: {
       matchStatus: matchedStatus,
       paymentId: payment.id,
-      paymentPrevStatus: payment.status,
-      matchedAt: new Date(),
+      // 只在尚无快照时写入原始快照；已有快照绝不覆盖（防止 AUTO_MATCHED/重复确认覆盖原状态）
+      ...(transaction.paymentPrevStatus == null
+        ? {
+            paymentPrevStatus: payment.status,
+            paymentPrevBankRefNo: payment.bankRefNo,
+            paymentPrevReceivedAt: payment.receivedAt,
+            paymentPrevReconcileUserId: payment.reconcileUserId,
+            paymentPrevReconciledAt: payment.reconciledAt,
+          }
+        : {}),
+      matchedAt: now,
       matchedById: user.id,
     },
   });
 
-  // 更新 Payment: 补录银行流水号, 终态 RECONCILED (对账完成);
-  // PLANNED 新入账时把 receivedAt 更正为流水交易日期 (同 payment.ts confirm 语义)
   await tx.payment.update({
     where: { id: payment.id },
-    data: {
-      bankRefNo: ref,
-      status: "RECONCILED",
-      reconcileUserId: user.id,
-      reconciledAt: new Date(),
-      ...(wasPlanned ? { receivedAt: transaction.transactionDate } : {}),
-    },
+    data: isMismatch
+      ? wasPlanned
+        ? {
+            bankRefNo: ref,
+            status: "CONFIRMED",
+            receivedAt: transaction.transactionDate,
+            reconcileUserId: null,
+            reconciledAt: null,
+          }
+        : { bankRefNo: ref }
+      : {
+          bankRefNo: ref,
+          status: "RECONCILED",
+          reconcileUserId: user.id,
+          reconciledAt: now,
+          ...(wasPlanned ? { receivedAt: transaction.transactionDate } : {}),
+        },
   });
   if (wasPlanned && payment.invoiceId) {
     await syncAutoPlannedPaymentsForInvoice(tx, payment.invoiceId, user.id);
   }
 
-  // 审计
   await audit(tx, {
     actorId: user.id,
     action: auditAction,
     entity: "BankTransaction",
     entityId: transaction.id,
     before: { matchStatus: transaction.matchStatus, paymentStatus: payment.status },
-    after: { matchStatus: matchedStatus, paymentId: payment.id, paymentStatus: "RECONCILED" },
+    after: {
+      matchStatus: matchedStatus,
+      paymentId: payment.id,
+      paymentStatus: targetPaymentStatus,
+      difference: signedDiff.toFixed(2),
+      mismatch: isMismatch,
+    },
   });
 
-  // 事件: PLANNED 新入账 → 回款到账通知 (与回款页 confirm 一致);
-  // 有差异 → 差异提醒. 事件在事务内 emit, 由调用方 flushPendingKicks 推送.
-  if (wasPlanned || discrepancy) {
+  if (wasNewlyReceived || createdNewDiscrepancy) {
     const admins = await listAdminUserIds(tx);
-    if (wasPlanned) {
+    if (wasNewlyReceived) {
       const ct = await tx.contract.findUniqueOrThrow({ where: { id: payment.contractId }, select: { ownerUserId: true } });
       const customer = await tx.customer.findUniqueOrThrow({ where: { id: payment.customerId }, select: { name: true } });
       await emit(tx, {
@@ -939,7 +1034,7 @@ async function writebackPaymentOnMatch(
         receivers: Array.from(new Set([ct.ownerUserId, payment.recorderUserId, ...admins])),
       });
     }
-    if (discrepancy) {
+    if (createdNewDiscrepancy && discrepancy) {
       await emit(tx, {
         type: "RECONCILIATION_DISCREPANCY",
         payload: {
@@ -958,6 +1053,60 @@ async function writebackPaymentOnMatch(
   return updated;
 }
 
+/** 锁顺序：BankTransaction → advisory(ref) → Contract → Invoice → Payment；锁后重读校验，防并发重复占用与 TOCTOU。 */
+async function executeMatchInTx(
+  tx: Prisma.TransactionClient,
+  user: SessionUser,
+  transactionId: string,
+  paymentId: string,
+  matchedStatus: "CONFIRMED_MATCHED" | "MANUAL_MATCHED",
+  auditAction: "RECONCILIATION_CONFIRM_MATCH" | "RECONCILIATION_MANUAL_MATCH"
+): Promise<BankTransaction> {
+  const lockedBt = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "BankTransaction" WHERE id = ${transactionId} AND "deletedAt" IS NULL FOR UPDATE`;
+  if (lockedBt.length === 0) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
+  const transaction = await tx.bankTransaction.findUniqueOrThrow({ where: { id: transactionId } });
+
+  if (transaction.matchStatus === "CONFIRMED_MATCHED" || transaction.matchStatus === "MANUAL_MATCHED") {
+    if (transaction.paymentId === paymentId) {
+      // 同流水同回款幂等返回，不重复推进、不重复发通知或建差异
+      return transaction;
+    }
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "已确认匹配的流水请先取消匹配再改绑", 422);
+  }
+  if (transaction.matchStatus === "IGNORED") {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "已忽略流水请先取消忽略再匹配", 422);
+  }
+  if (transaction.matchStatus !== "UNMATCHED" && transaction.matchStatus !== "AUTO_MATCHED") {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `流水当前状态 ${transaction.matchStatus} 不可匹配`, 422);
+  }
+  if (transaction.matchStatus === "AUTO_MATCHED" && transaction.paymentId !== paymentId) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "该流水已自动匹配到其他回款，请先取消原匹配", 422);
+  }
+
+  const ref = transaction.bankRefNo;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref})::bigint)`;
+
+  // 仅用预读确定要锁的合同/发票 id，锁完 Payment 后再重读真实字段与状态
+  const prePay = await tx.payment.findFirst({
+    where: { id: paymentId, deletedAt: null },
+    select: { id: true, contractId: true, invoiceId: true },
+  });
+  if (!prePay) throw new ApiError(ERROR_CODES.NOT_FOUND, "回款记录不存在", 404);
+  await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${prePay.contractId} AND "deletedAt" IS NULL FOR UPDATE`;
+  if (prePay.invoiceId) {
+    await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${prePay.invoiceId} AND "deletedAt" IS NULL FOR UPDATE`;
+  }
+  const lockedPay = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Payment" WHERE id = ${paymentId} AND "deletedAt" IS NULL FOR UPDATE`;
+  if (lockedPay.length === 0) throw new ApiError(ERROR_CODES.NOT_FOUND, "回款记录不存在", 404);
+  const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
+  if (payment.deletedAt) throw new ApiError(ERROR_CODES.NOT_FOUND, "回款记录不存在", 404);
+  if (payment.contractId !== prePay.contractId || payment.invoiceId !== prePay.invoiceId) {
+    throw new ApiError(ERROR_CODES.CONFLICT, "回款关联信息在匹配期间发生变化，请重试", 409);
+  }
+
+  return writebackPaymentOnMatch(tx, user, transaction, payment, matchedStatus, auditAction);
+}
+
 /**
  * 确认匹配（财务复核后确认）
  */
@@ -968,22 +1117,9 @@ export async function confirmMatch(
 ): Promise<BankTransaction> {
   requireReconciliationPermission(user, ACTION.UPDATE);
   requireFinanceOrAdmin(user);
-
-  const result = await prisma.$transaction(async (tx) => {
-    const transaction = await tx.bankTransaction.findFirst({
-      where: { id: transactionId, deletedAt: null },
-    });
-    if (!transaction) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
-
-    const payment = await tx.payment.findFirst({
-      where: { id: paymentId, deletedAt: null },
-    });
-    if (!payment) throw new ApiError(ERROR_CODES.NOT_FOUND, "回款记录不存在", 404);
-
-    return writebackPaymentOnMatch(tx, user, transaction, payment, "CONFIRMED_MATCHED", "RECONCILIATION_CONFIRM_MATCH");
-  });
-  flushPendingKicks();
-  return result;
+  return withReconciliationTransaction((tx) =>
+    executeMatchInTx(tx, user, transactionId, paymentId, "CONFIRMED_MATCHED", "RECONCILIATION_CONFIRM_MATCH"),
+  );
 }
 
 /**
@@ -996,26 +1132,33 @@ export async function manualMatch(
 ): Promise<BankTransaction> {
   requireReconciliationPermission(user, ACTION.UPDATE);
   requireFinanceOrAdmin(user);
+  return withReconciliationTransaction((tx) =>
+    executeMatchInTx(tx, user, transactionId, paymentId, "MANUAL_MATCHED", "RECONCILIATION_MANUAL_MATCH"),
+  );
+}
 
-  const result = await prisma.$transaction(async (tx) => {
-    const transaction = await tx.bankTransaction.findFirst({
-      where: { id: transactionId, deletedAt: null },
-    });
-    if (!transaction) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
-
-    const payment = await tx.payment.findFirst({
-      where: { id: paymentId, deletedAt: null },
-    });
-    if (!payment) throw new ApiError(ERROR_CODES.NOT_FOUND, "回款记录不存在", 404);
-
-    return writebackPaymentOnMatch(tx, user, transaction, payment, "MANUAL_MATCHED", "RECONCILIATION_MANUAL_MATCH");
-  });
-  flushPendingKicks();
-  return result;
+function resetBankToUnmatchedFields() {
+  return {
+    matchStatus: "UNMATCHED",
+    paymentId: null,
+    paymentPrevStatus: null,
+    paymentPrevBankRefNo: null,
+    paymentPrevReceivedAt: null,
+    paymentPrevReconcileUserId: null,
+    paymentPrevReconciledAt: null,
+    matchScore: null,
+    matchReason: null,
+    matchedAt: null,
+    matchedById: null,
+  } satisfies Prisma.BankTransactionUncheckedUpdateInput;
 }
 
 /**
- * 取消匹配
+ * 取消匹配：
+ *   - 仅 UNMATCHED 拒绝 422；IGNORED 仅重置流水表不动 Payment；
+ *   - 有 paymentPrevStatus 快照且回款仍处匹配后状态（CONFIRMED/RECONCILED）按快照精确恢复全部字段并同步计划；
+ *   - 无快照（如 AUTO_MATCHED 从未改过 Payment）只重置流水表，绝不碰 Payment；
+ *   - 关联 OPEN 差异随取消匹配自动关闭。
  */
 export async function unmatchTransaction(
   user: SessionUser,
@@ -1024,70 +1167,92 @@ export async function unmatchTransaction(
   requireReconciliationPermission(user, ACTION.UPDATE);
   requireFinanceOrAdmin(user);
 
-  return prisma.$transaction(async (tx) => {
-    const transaction = await tx.bankTransaction.findFirst({
-      where: { id: transactionId, deletedAt: null },
-    });
-    if (!transaction) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
+  return withReconciliationTransaction(async (tx) => {
+    const lockedBt = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "BankTransaction" WHERE id = ${transactionId} AND "deletedAt" IS NULL FOR UPDATE`;
+    if (lockedBt.length === 0) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
+    const transaction = await tx.bankTransaction.findUniqueOrThrow({ where: { id: transactionId } });
 
-    const updated = await tx.bankTransaction.update({
-      where: { id: transactionId },
+    if (transaction.matchStatus === "UNMATCHED") {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "该流水当前未匹配", 422);
+    }
+    if (!["AUTO_MATCHED", "CONFIRMED_MATCHED", "MANUAL_MATCHED", "IGNORED"].includes(transaction.matchStatus)) {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "当前流水状态不支持取消匹配", 422);
+    }
+
+    if (transaction.matchStatus === "IGNORED") {
+      const updated = await tx.bankTransaction.update({ where: { id: transactionId }, data: resetBankToUnmatchedFields() });
+      await audit(tx, {
+        actorId: user.id,
+        action: "RECONCILIATION_UNMATCH",
+        entity: "BankTransaction",
+        entityId: transactionId,
+        before: { matchStatus: "IGNORED" },
+        after: { matchStatus: "UNMATCHED", paymentTouched: false },
+      });
+      return updated;
+    }
+
+    let paymentTouched = false;
+    let skippedReason: string | null = null;
+    if (transaction.paymentId && transaction.paymentPrevStatus !== null) {
+      const prePay = await tx.payment.findUnique({ where: { id: transaction.paymentId }, select: { id: true, contractId: true, invoiceId: true } });
+      if (prePay) {
+        await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${prePay.contractId} FOR UPDATE`;
+        if (prePay.invoiceId) {
+          await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${prePay.invoiceId} FOR UPDATE`;
+        }
+        await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${prePay.id} FOR UPDATE`;
+        const payment = await tx.payment.findUnique({ where: { id: prePay.id } });
+        if (payment && payment.deletedAt === null && (payment.status === "CONFIRMED" || payment.status === "RECONCILED")) {
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: {
+              status: transaction.paymentPrevStatus,
+              bankRefNo: transaction.paymentPrevBankRefNo,
+              receivedAt: transaction.paymentPrevReceivedAt ?? payment.receivedAt,
+              reconcileUserId: transaction.paymentPrevReconcileUserId,
+              reconciledAt: transaction.paymentPrevReconciledAt,
+            },
+          });
+          paymentTouched = true;
+          if (transaction.paymentPrevStatus === "PLANNED" && payment.invoiceId) {
+            await syncAutoPlannedPaymentsForInvoice(tx, payment.invoiceId, user.id);
+          }
+        } else {
+          skippedReason = "PAYMENT_STATUS_CHANGED";
+        }
+      } else {
+        skippedReason = "PAYMENT_MISSING";
+      }
+    } else {
+      skippedReason = "NO_PAYMENT_SNAPSHOT";
+    }
+
+    await tx.reconciliationDiscrepancy.updateMany({
+      where: { bankTransactionId: transaction.id, status: "OPEN" },
       data: {
-        matchStatus: "UNMATCHED",
-        paymentId: null,
-        paymentPrevStatus: null,
-        matchScore: null,
-        matchReason: null,
-        matchedAt: null,
-        matchedById: null,
+        status: "RESOLVED",
+        resolution: "取消银行流水匹配，差异随关联撤销自动关闭",
+        resolvedAt: new Date(),
+        resolvedById: user.id,
       },
     });
 
-    // 回滚匹配对 Payment 的副作用, 避免孤儿状态:
-    //   - bankRefNo 是本流水写入的 → 清空
-    //   - status 是本次匹配推进到 RECONCILED 的 → 退回 paymentPrevStatus 记的原状态,
-    //     并清掉 reconcileUserId/reconciledAt
-    // 旧数据 (paymentPrevStatus 为 null, 修复前匹配的) 退化到原启发式:
-    //   confirmMatch 只在推进状态时把 receivedAt 覆写为流水交易日期,
-    //   因此 "bankRefNo 匹配 且 receivedAt == 交易日期 且仍在 CONFIRMED" 即当时写入的签名;
-    //   原本就 CONFIRMED/RECONCILED 的回款不会被误退。
-    if (transaction.paymentId) {
-      const payment = await tx.payment.findFirst({
-        where: { id: transaction.paymentId, deletedAt: null },
-      });
-      if (payment && payment.bankRefNo === transaction.bankRefNo) {
-        const prev = transaction.paymentPrevStatus;
-        const legacyAdvanced =
-          payment.status === "CONFIRMED" &&
-          payment.receivedAt.getTime() === transaction.transactionDate.getTime();
-        const rollbackStatus = prev ?? (legacyAdvanced ? "PLANNED" : null);
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: {
-            bankRefNo: null,
-            ...(rollbackStatus
-              ? { status: rollbackStatus, reconcileUserId: null, reconciledAt: null }
-              : {}),
-          },
-        });
-      }
-    }
-
+    const updated = await tx.bankTransaction.update({ where: { id: transactionId }, data: resetBankToUnmatchedFields() });
     await audit(tx, {
       actorId: user.id,
       action: "RECONCILIATION_UNMATCH",
       entity: "BankTransaction",
       entityId: transactionId,
-      before: { matchStatus: transaction.matchStatus, paymentId: transaction.paymentId },
-      after: { matchStatus: "UNMATCHED" },
+      before: { matchStatus: transaction.matchStatus, paymentId: transaction.paymentId, paymentPrevStatus: transaction.paymentPrevStatus },
+      after: { matchStatus: "UNMATCHED", paymentTouched, ...(skippedReason ? { skippedReason } : {}) },
     });
-
     return updated;
   });
 }
 
 /**
- * 忽略流水（标记为非回款）
+ * 忽略流水（仅允许 UNMATCHED，已 IGNORED 幂等；已匹配须先取消匹配）
  */
 export async function ignoreTransaction(
   user: SessionUser,
@@ -1096,14 +1261,58 @@ export async function ignoreTransaction(
   requireReconciliationPermission(user, ACTION.UPDATE);
   requireFinanceOrAdmin(user);
 
-  const transaction = await prisma.bankTransaction.findFirst({
-    where: { id: transactionId, deletedAt: null },
+  return withReconciliationTransaction(async (tx) => {
+    const lockedBt = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "BankTransaction" WHERE id = ${transactionId} AND "deletedAt" IS NULL FOR UPDATE`;
+    if (lockedBt.length === 0) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
+    const transaction = await tx.bankTransaction.findUniqueOrThrow({ where: { id: transactionId } });
+    if (transaction.matchStatus === "IGNORED") return transaction;
+    if (transaction.matchStatus !== "UNMATCHED") {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "仅未匹配流水可忽略；已匹配流水请先取消匹配", 422);
+    }
+    const updated = await tx.bankTransaction.update({
+      where: { id: transactionId },
+      data: { matchStatus: "IGNORED", paymentId: null, matchScore: null, matchReason: null, matchedAt: null, matchedById: null },
+    });
+    await audit(tx, {
+      actorId: user.id,
+      action: "RECONCILIATION_IGNORE",
+      entity: "BankTransaction",
+      entityId: transactionId,
+      before: { matchStatus: "UNMATCHED" },
+      after: { matchStatus: "IGNORED" },
+    });
+    return updated;
   });
-  if (!transaction) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
+}
 
-  return prisma.bankTransaction.update({
-    where: { id: transactionId },
-    data: { matchStatus: "IGNORED" },
+/** 取消忽略（仅 IGNORED → UNMATCHED，不动 Payment） */
+export async function unignoreTransaction(
+  user: SessionUser,
+  transactionId: string
+): Promise<BankTransaction> {
+  requireReconciliationPermission(user, ACTION.UPDATE);
+  requireFinanceOrAdmin(user);
+
+  return withReconciliationTransaction(async (tx) => {
+    const lockedBt = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "BankTransaction" WHERE id = ${transactionId} AND "deletedAt" IS NULL FOR UPDATE`;
+    if (lockedBt.length === 0) throw new ApiError(ERROR_CODES.NOT_FOUND, "银行流水不存在", 404);
+    const transaction = await tx.bankTransaction.findUniqueOrThrow({ where: { id: transactionId } });
+    if (transaction.matchStatus !== "IGNORED") {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "仅已忽略流水可取消忽略", 422);
+    }
+    const updated = await tx.bankTransaction.update({
+      where: { id: transactionId },
+      data: { matchStatus: "UNMATCHED", paymentId: null, matchScore: null, matchReason: null, matchedAt: null, matchedById: null },
+    });
+    await audit(tx, {
+      actorId: user.id,
+      action: "RECONCILIATION_UNIGNORE",
+      entity: "BankTransaction",
+      entityId: transactionId,
+      before: { matchStatus: "IGNORED" },
+      after: { matchStatus: "UNMATCHED" },
+    });
+    return updated;
   });
 }
 
@@ -1129,43 +1338,42 @@ export async function listBankTransactions(
 
   const { page, pageSize, matchStatus, keyword, startDate, endDate, minAmount, maxAmount, direction } = params;
 
-  // SUGGESTED 是虚拟状态: 数据上仍是 UNMATCHED, 只是引擎已给出 ≥60 分建议
-  const isSuggested = matchStatus === "SUGGESTED";
-
-  const where: Prisma.BankTransactionWhereInput = {
-    deletedAt: null,
-    ...(direction ? { direction } : {}),
-    ...(matchStatus
-      ? isSuggested
-        ? { matchStatus: "UNMATCHED", matchScore: { gte: 60 } }
-        : { matchStatus }
-      : {}),
-    ...(keyword
-      ? {
-          OR: [
-            { bankRefNo: { contains: keyword, mode: "insensitive" } },
-            { counterpartyName: { contains: keyword, mode: "insensitive" } },
-            { summary: { contains: keyword, mode: "insensitive" } },
-          ],
-        }
-      : {}),
-    ...(startDate || endDate
-      ? {
-          transactionDate: {
-            ...(startDate ? { gte: new Date(startDate) } : {}),
-            ...(endDate ? { lte: new Date(endDate) } : {}),
-          },
-        }
-      : {}),
-    ...(minAmount !== undefined || maxAmount !== undefined
-      ? {
-          amount: {
-            ...(minAmount !== undefined ? { gte: new Prisma.Decimal(minAmount) } : {}),
-            ...(maxAmount !== undefined ? { lte: new Prisma.Decimal(maxAmount) } : {}),
-          },
-        }
-      : {}),
-  };
+  // 用 AND 数组组合各条件，避免非建议 OR 覆盖关键词 OR；UNMATCHED 仅指非建议待匹配（与汇总卡一致）
+  const andClauses: Prisma.BankTransactionWhereInput[] = [{ deletedAt: null }];
+  if (direction) andClauses.push({ direction });
+  if (matchStatus === "SUGGESTED") {
+    andClauses.push({ matchStatus: "UNMATCHED", matchScore: { gte: 60 } });
+  } else if (matchStatus === "UNMATCHED") {
+    andClauses.push({ matchStatus: "UNMATCHED", OR: [{ matchScore: null }, { matchScore: { lt: 60 } }] });
+  } else if (matchStatus) {
+    andClauses.push({ matchStatus });
+  }
+  if (keyword) {
+    andClauses.push({
+      OR: [
+        { bankRefNo: { contains: keyword, mode: "insensitive" } },
+        { counterpartyName: { contains: keyword, mode: "insensitive" } },
+        { summary: { contains: keyword, mode: "insensitive" } },
+      ],
+    });
+  }
+  if (startDate || endDate) {
+    andClauses.push({
+      transactionDate: {
+        ...(startDate ? { gte: parseFlexibleBoundary(startDate, false) } : {}),
+        ...(endDate ? { lte: parseFlexibleBoundary(endDate, true) } : {}),
+      },
+    });
+  }
+  if (minAmount !== undefined || maxAmount !== undefined) {
+    andClauses.push({
+      amount: {
+        ...(minAmount !== undefined ? { gte: new Prisma.Decimal(minAmount) } : {}),
+        ...(maxAmount !== undefined ? { lte: new Prisma.Decimal(maxAmount) } : {}),
+      },
+    });
+  }
+  const where: Prisma.BankTransactionWhereInput = { AND: andClauses };
 
   const [list, total] = await Promise.all([
     prisma.bankTransaction.findMany({
@@ -1231,7 +1439,7 @@ export async function getReconciliationSummary(user: SessionUser): Promise<Recon
   requireReconciliationPermission(user, ACTION.READ);
 
   const [unmatched, suggested, autoMatched, confirmed, ignored, discrepancy] = await Promise.all([
-    prisma.bankTransaction.count({ where: { deletedAt: null, matchStatus: "UNMATCHED" } }),
+    prisma.bankTransaction.count({ where: { deletedAt: null, matchStatus: "UNMATCHED", OR: [{ matchScore: null }, { matchScore: { lt: 60 } }] } }),
     prisma.bankTransaction.count({ where: { deletedAt: null, matchStatus: "UNMATCHED", matchScore: { gte: 60 } } }),
     prisma.bankTransaction.count({ where: { deletedAt: null, matchStatus: "AUTO_MATCHED" } }),
     prisma.bankTransaction.count({ where: { deletedAt: null, matchStatus: { in: ["CONFIRMED_MATCHED", "MANUAL_MATCHED"] } } }),
@@ -1278,17 +1486,34 @@ export async function resolveDiscrepancy(
   user: SessionUser,
   id: string,
   resolution: string
-): Promise<void> {
+): Promise<{ id: string; status: string }> {
   requireReconciliationPermission(user, ACTION.UPDATE);
   requireFinanceOrAdmin(user);
 
-  await prisma.reconciliationDiscrepancy.update({
-    where: { id },
-    data: {
-      status: "RESOLVED",
-      resolution,
-      resolvedAt: new Date(),
-      resolvedById: user.id,
-    },
+  return prisma.$transaction(async (tx) => {
+    const cleanResolution = resolution.trim();
+    const res = await tx.reconciliationDiscrepancy.updateMany({
+      where: { id, status: "OPEN" },
+      data: {
+        status: "RESOLVED",
+        resolution: cleanResolution,
+        resolvedAt: new Date(),
+        resolvedById: user.id,
+      },
+    });
+    if (res.count === 0) {
+      const existing = await tx.reconciliationDiscrepancy.findUnique({ where: { id }, select: { id: true } });
+      if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, "差异记录不存在", 404);
+      throw new ApiError(ERROR_CODES.CONFLICT, "差异已处理，请勿重复操作", 409);
+    }
+    await audit(tx, {
+      actorId: user.id,
+      action: "RECONCILIATION_DISCREPANCY_RESOLVE",
+      entity: "ReconciliationDiscrepancy",
+      entityId: id,
+      before: { status: "OPEN" },
+      after: { status: "RESOLVED", resolution: cleanResolution },
+    });
+    return tx.reconciliationDiscrepancy.findUniqueOrThrow({ where: { id }, select: { id: true, status: true } });
   });
 }
