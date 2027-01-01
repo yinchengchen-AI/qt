@@ -159,6 +159,8 @@ npx tsx scripts/dev/smoke-deepseek-contract.ts --confirm-paid
 | `classify-invoice-dq.ts` | 调共享 DQ runner（`lib/invoice/data-quality.ts` + `server/services/invoice/data-quality.ts`）重分类四类问题：新增 OPEN、重开 RESOLVED（清 resolvedAt）、自动关闭 stale OPEN、更新 detail；`issueRows` 表示问题项数，另打印 `affectedInvoices` 与各变更计数 | 先 `--dry-run`（默认，零写入）看汇总，确认后 `--apply`（Serializable 事务，写 `INVOICE_DQ_RECLASSIFY` 审计，`actorId=system`、`entityId=SCRIPT`）；异常数据页对 FINANCE/ADMIN（有 `INVOICE.UPDATE`）也提供在线预览确认入口 |
 | `confirm-force-backfill-payments.ts` | 处理 v0.26.1 之前遗留为 PLANNED 的 force 补录回款，逐笔调用 `paymentAction(confirm)`（缺 `bankRefNo` 跳过并容错） | 先 `--dry-run` 预览，确认后 `--apply`；`--apply` 会改回款状态、发 `PAYMENT_RECEIVED` 消息并写审计，操作前务必备份 |
 
+其中 `backfill-invoice-dq-dates.ts` 只覆盖异常字段：`actualIssueDate` 异常时回填匹配旧票据的 `invoiceDate`；`dueDate` 异常时统一补为该旧票据 `invoiceDate + 30 天`，即使 `actualIssueDate` 正常也是如此。这个 +30 天是合成账期假设，不是原始票据的到期日数据，也不是按当前正常 `actualIssueDate` 再推 30 天，执行 `--apply` 前务必先审 `--dry-run` 样本。
+
 这些脚本读取 `DATABASE_URL`（部分直接连 DB、部分调 service），**没有“非本地库拒绝执行”保护**，执行前务必用 §1 的 URL 解析命令确认库名并先备份。
 
 ## 7. `scripts/prod/` 与 `scripts/ops/`（运维脚本）

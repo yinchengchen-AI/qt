@@ -154,10 +154,11 @@ describe("在线数据质量重分类：权限、预览不写库、自动关闭/
       expect(staleAfter.status).toBe("RESOLVED");
       expect(staleAfter.resolvedAt).not.toBeNull();
       const auditRow = await prisma.operationLog.findFirst({
-        where: { action: "INVOICE_DQ_RECLASSIFY", entityId: financeUser!.id },
+        where: { action: "INVOICE_DQ_RECLASSIFY", entityId: "ONLINE_RECLASSIFY", actorId: financeUser!.id },
         orderBy: { at: "desc" },
       });
       expect(auditRow).not.toBeNull();
+      expect(auditRow).toMatchObject({ entity: "InvoiceDataQualityIssue", entityId: "ONLINE_RECLASSIFY", actorId: financeUser!.id });
       const diff = auditRow?.diff as { before?: { issueRows?: number }; after?: { issueRows?: number } } | null;
       expect(typeof diff?.before?.issueRows).toBe("number");
       expect(typeof diff?.after?.issueRows).toBe("number");

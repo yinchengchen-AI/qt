@@ -346,7 +346,7 @@ export async function executeInvoiceDqReclassify(options: { apply: boolean; acto
           actorId: options.actorId,
           action: "INVOICE_DQ_RECLASSIFY",
           entity: "InvoiceDataQualityIssue",
-          entityId: options.actorId === "system" ? "SCRIPT" : options.actorId,
+          entityId: options.actorId === "system" ? "SCRIPT" : "ONLINE_RECLASSIFY",
           before: { issueRows: existingOpen.issueRows, byCode: existingOpen.byCode },
           after: {
             issueRows: plan.issueRows,

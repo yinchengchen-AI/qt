@@ -6,7 +6,7 @@ import { nextBusinessNo } from "@/server/db/sequence";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 import type {CustomerCreateInput, CustomerUpdateInput} from "@/lib/validators/customer";
-import { buildCustomerUpdateData } from "@/lib/customer/update";
+import { buildCustomerUpdateData, normalizeCustomerNullableString } from "@/lib/customer/update";
 import { Prisma } from "@prisma/client";
 import { rlsTransaction } from "@/server/db/rls";
 
@@ -217,12 +217,12 @@ export async function createCustomer(user: SessionUser, input: CustomerCreateInp
           contactName: input.contactName || null,
           contactTitle: input.contactTitle || null,
           sourceChannel: input.sourceChannel || null,
-          invoiceTitle: input.invoiceTitle || null,
-          invoiceTaxNo: input.invoiceTaxNo || null,
-          invoiceBankName: input.invoiceBankName || null,
-          invoiceBankAccount: input.invoiceBankAccount || null,
-          invoiceAddress: input.invoiceAddress || null,
-          invoicePhone: input.invoicePhone || null,
+          invoiceTitle: normalizeCustomerNullableString(input.invoiceTitle),
+          invoiceTaxNo: normalizeCustomerNullableString(input.invoiceTaxNo),
+          invoiceBankName: normalizeCustomerNullableString(input.invoiceBankName),
+          invoiceBankAccount: normalizeCustomerNullableString(input.invoiceBankAccount),
+          invoiceAddress: normalizeCustomerNullableString(input.invoiceAddress),
+          invoicePhone: normalizeCustomerNullableString(input.invoicePhone),
           createdById: user.id,
           updatedById: user.id
         }
