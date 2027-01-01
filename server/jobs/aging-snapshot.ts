@@ -19,7 +19,7 @@ function shiftBusinessIso(iso: string, days: number): string {
 }
 
 export async function runAgingSnapshot(now: Date = new Date(), days = 30): Promise<AgingSnapshotResult> {
-  if (days <= 0) return { upserted: 0, days };
+  if (!Number.isFinite(days) || !Number.isInteger(days) || days <= 0) return { upserted: 0, days: 0 };
   const today = businessIsoDate(now);
   const dates = Array.from({ length: days }, (_, index) => shiftBusinessIso(today, index - days + 1));
   const dbDate = (date: string) => new Date(`${date}T00:00:00.000Z`);

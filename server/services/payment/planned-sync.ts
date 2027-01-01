@@ -34,14 +34,19 @@ export async function syncAutoPlannedPaymentsForInvoice(
 
   const [payments, confirmedSum] = await Promise.all([
     tx.payment.findMany({
-      where: { invoiceId, deletedAt: null, status: "PLANNED" },
+      where: { invoiceId, deletedAt: null, status: { in: ["PLANNED", "CANCELLED"] } },
       select: { id: true, amount: true, status: true, paymentNo: true, origin: true },
-      orderBy: { createdAt: "asc" }
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }]
     }),
     getEffectivePaidForInvoice(tx, invoiceId),
   ]);
   let manualPlannedSum = new PrismaNS.Decimal(0);
-  const autoPlanned = payments.filter((p) => p.status === "PLANNED" && isSystemPlanPayment(p));
+  const autoPlanned = payments.filter((p) =>
+    isSystemPlanPayment(p) && (
+      p.status === "PLANNED" ||
+      (p.status === "CANCELLED" && new PrismaNS.Decimal(p.amount).lessThanOrEqualTo(0))
+    )
+  );
   for (const p of payments) {
     const amt = new PrismaNS.Decimal(p.amount);
     if (p.status === "PLANNED" && !isSystemPlanPayment(p)) manualPlannedSum = manualPlannedSum.plus(amt);

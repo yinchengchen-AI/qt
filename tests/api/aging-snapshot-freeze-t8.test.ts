@@ -110,7 +110,21 @@ describe("runAgingSnapshot 冻结历史并批量补缺", () => {
       }
       const todayRows = await prisma.agingSnapshot.findMany({ where: { asOfDate: new Date(`${today}T00:00:00.000Z`) } });
       expect(todayRows).toHaveLength(2);
-      expect(todayRows.every((row) => row.totalReceivable.toFixed(2) !== "999999.00" && row.invoiceCount !== 777)).toBe(true);
+      for (const basis of ["issue", "due"] as const) {
+        const parts = parseIsoDateOnly(today)!;
+        const expected = await getInvoiceAging(admin, { basis, asOf: businessDayEnd(parts.year, parts.month, parts.day), pageSize: 200 });
+        const actual = todayRows.find((row) => row.basis === basis)!;
+        expect(actual.totalReceivable.toNumber()).toBe(expected.summary.totalReceivable);
+        expect(actual.invoiceCount).toBe(expected.total);
+        expect(actual.dataQualityExcluded.toNumber()).toBe(expected.dataQualityExcluded.amount);
+        expect(actual.dataQualityInvoiceCount).toBe(expected.dataQualityExcluded.invoiceCount);
+        expect({
+          "0-30": actual.bucket0_30.toNumber(),
+          "31-60": actual.bucket31_60.toNumber(),
+          "61-90": actual.bucket61_90.toNumber(),
+          "90+": actual.bucket90.toNumber(),
+        }).toEqual(expected.buckets);
+      }
 
       const second = await runAgingSnapshot(now, 3);
       expect(second).toEqual({ upserted: 2, days: 3 });
@@ -129,5 +143,11 @@ describe("runAgingSnapshot 冻结历史并批量补缺", () => {
         } },
       ]);
     }
+  });
+
+  it("NaN days 直接返回零写入结果，不抛错也不改快照", async () => {
+    const before = await prisma.agingSnapshot.count();
+    await expect(runAgingSnapshot(new Date(), Number.NaN)).resolves.toEqual({ upserted: 0, days: 0 });
+    expect(await prisma.agingSnapshot.count()).toBe(before);
   });
 });
