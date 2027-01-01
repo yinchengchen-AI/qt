@@ -26,7 +26,7 @@ const mockState = vi.hoisted(() => ({
     deletedAt: Date | null;
     contract: { ownerUserId: string };
   }>,
-  payments: [] as Array<{ invoiceId: string | null; amount: number | { toString(): string }; status: string; allocations?: Array<{ invoiceId: string; amount: number | { toString(): string } }> }>,
+  payments: [] as Array<{ invoiceId: string | null; amount: number | { toString(): string }; status: string; deletedAt?: Date | null; allocations?: Array<{ invoiceId: string; amount: number | { toString(): string } }> }>,
   messages: [] as Array<{
     type: string;
     receiverUserId: string;
@@ -82,6 +82,7 @@ vi.mock("@/server/db/prisma", () => {
           return mockState.payments
             .filter((p) => {
               if (statusSet && !statusSet.has(p.status)) return false;
+              if (p.deletedAt) return false;
               if (!ors || ors.length === 0) return true;
               return ors.some((cond) => {
                 const directIds = cond.invoiceId?.in;

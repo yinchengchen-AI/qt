@@ -18,11 +18,11 @@ const ADMIN: SessionUser = {
 
 // 追踪事务内调用: 确认 R-11 复检真的跑了
 const captured = {
-  paymentAggregateCalls: 0,
-  paymentOrBranches: [] as Array<Array<Record<string, unknown>>>,
+  paidFindManyCalls: 0,
+  manualPlannedWheres: [] as Array<Record<string, unknown>>,
 };
 
-function makeMockTx(opts: { paymentSum?: number | string; updatedCount?: number } = {}) {
+function makeMockTx(opts: { paymentSum?: number | string; manualPlannedSum?: number | string; updatedCount?: number } = {}) {
   return {
     $queryRaw: vi.fn(async () => [
       { totalAmount: new Prisma.Decimal(10000) } // FOR UPDATE 返回合同总额
@@ -50,11 +50,14 @@ function makeMockTx(opts: { paymentSum?: number | string; updatedCount?: number 
       })),
     },
     payment: {
-      aggregate: vi.fn(async ({ where }: { where: { OR?: Array<Record<string, unknown>> } }) => {
-        captured.paymentAggregateCalls += 1;
-        const ors = (where && where.OR) ?? [];
-        captured.paymentOrBranches.push(ors);
-        return { _sum: { amount: opts.paymentSum ?? 0 } };
+      findMany: vi.fn(async () => {
+        captured.paidFindManyCalls += 1;
+        return [{ invoiceId: "inv-1", amount: opts.paymentSum ?? 0, allocations: [] }];
+      }),
+      groupBy: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+        captured.manualPlannedWheres.push(where);
+        const sum = opts.manualPlannedSum ?? 0;
+        return [{ invoiceId: "inv-1", _sum: { amount: sum } }];
       }),
       updateMany: vi.fn(async () => ({ count: opts.updatedCount ?? 0 })),
     },
@@ -91,8 +94,8 @@ vi.mock("@/server/db/prisma", () => ({
 }));
 
 beforeEach(() => {
-  captured.paymentAggregateCalls = 0;
-  captured.paymentOrBranches = [];
+  captured.paidFindManyCalls = 0;
+  captured.manualPlannedWheres = [];
 });
 
 describe("updateInvoice - 降额 R-11 守卫", () => {
@@ -104,8 +107,8 @@ describe("updateInvoice - 降额 R-11 守卫", () => {
 
     await updateInvoice(ADMIN, "inv-1", { amount: 2000 });
     // R-08 复检跑(R-08 无条件执行), 但 updateInvoice 当前的"newAmount < inv.amount"分支
-    // 应不进入 — 我们用 paymentAggregateCalls == 0 验证
-    expect(captured.paymentAggregateCalls).toBe(0);
+    // 应不进入 — 我们用 paidFindManyCalls == 0 验证
+    expect(captured.paidFindManyCalls).toBe(0);
   });
 
   it("降额且已回款超过新金额 → 抛 PAYMENT_OVER_INVOICE", async () => {
@@ -118,13 +121,12 @@ describe("updateInvoice - 降额 R-11 守卫", () => {
       updateInvoice(ADMIN, "inv-1", { amount: 500 })
     ).rejects.toMatchObject({ errorCode: ERROR_CODES.PAYMENT_OVER_INVOICE, status: 422 });
     // R-11 复检跑了一次
-    expect(captured.paymentAggregateCalls).toBe(1);
-    // 验证 where 条件: OR 分支含 CONFIRMED/RECONCILED 与 手工 PLANNED(非 -PLANNED 后缀)
-    const ors = captured.paymentOrBranches[0] ?? [];
-    expect(ors).toHaveLength(2);
-    expect(ors[0]).toHaveProperty("status", { in: expect.arrayContaining(["CONFIRMED", "RECONCILED"]) });
-    expect(ors[1]).toHaveProperty("status", "PLANNED");
-    expect(ors[1]).toHaveProperty("paymentNo", { not: { endsWith: "-PLANNED" } });
+    expect(captured.paidFindManyCalls).toBe(1);
+    // 有效已收由分摊 helper 计算，手工 PLANNED 另按 manualPlannedPaymentWhere 单独聚合（排除 -PLANNED 系统后缀）
+    const manualWhere = captured.manualPlannedWheres[0] ?? {};
+    expect(manualWhere).toHaveProperty("status", "PLANNED");
+    expect(manualWhere).toHaveProperty("paymentNo", { not: { endsWith: "-PLANNED" } });
+    expect(manualWhere).toHaveProperty("NOT", { origin: "SYSTEM_INVOICE_PLAN" });
   });
 
   it("降额但已回款在容差内 → 允许", async () => {
@@ -158,6 +160,6 @@ describe("updateInvoice - 降额 R-11 守卫", () => {
     (prisma.$transaction as any).mockImplementationOnce((fn: (tx: unknown) => Promise<unknown>) => fn(txMock));
 
     await updateInvoice(ADMIN, "inv-1", { titleName: "不改金额" });
-    expect(captured.paymentAggregateCalls).toBe(0);
+    expect(captured.paidFindManyCalls).toBe(0);
   });
 });
