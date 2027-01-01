@@ -1,6 +1,6 @@
 "use client";
 import { ProCard, ProDescriptions, ProTable } from "@ant-design/pro-components";
-import { Alert, App as AntdApp, Button, Empty, Space, Tabs, Tag } from "antd";
+import { Alert, App as AntdApp, Button, Checkbox, Empty, Form, Input, Modal, Select, Space, Tabs, Tag } from "antd";
 import { CloudUploadOutlined, DeleteOutlined, FilePdfOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -192,6 +192,18 @@ export default function ContractDetailPage() {
   const { message: msg, modal } = AntdApp.useApp();
   const [activeTab, setActiveTab] = useState("info");
   const serviceTypeLabelMap = useDictLabelMap("SERVICE_TYPE");
+  // 发布/重开受控弹窗: 失败保留弹窗并在弹窗内展示后端错误, 成功后关闭并刷新
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishSubmitting, setPublishSubmitting] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [eligibility, setEligibility] = useState<{ eligible: boolean; missing: string[] } | null>(null);
+  const [publishForm] = Form.useForm<{ force?: boolean; reason?: string }>();
+  const publishForce = Form.useWatch("force", publishForm);
+  const [reopenOpen, setReopenOpen] = useState(false);
+  const [reopenSubmitting, setReopenSubmitting] = useState(false);
+  const [reopenError, setReopenError] = useState<string | null>(null);
+  const [reopenForm] = Form.useForm<{ reason: string; reasonNote?: string }>();
+  const reopenReason = Form.useWatch("reason", reopenForm);
 
   if (error) {
     return (
@@ -340,6 +352,101 @@ export default function ContractDetailPage() {
   const canManageAttachments =
     isAdmin || (!!me && (contract.ownerUserId === me || contract.signerId === me));
   const allowed = isAdmin ? can : [];
+  // 发布: DRAFT 且 (ADMIN 或 有 CONTRACT.UPDATE 的负责人) 可见"检查并发布"
+  const canPublishContract =
+    contract.status === "DRAFT" &&
+    (isAdmin || (canUpdateContract && !!me && contract.ownerUserId === me));
+  // 重开: CLOSED 且 ADMIN + CONTRACT.UPDATE (reopenContract 服务端仅放行 ADMIN)
+  const canReopenContract = contract.status === "CLOSED" && isAdmin && canUpdateContract;
+
+  // 打开发布弹窗: 先拉一次完整性检查, 在弹窗内预告缺失项 (只读提示, 后端仍会硬校验)
+  const openPublishModal = async () => {
+    setPublishError(null);
+    setEligibility(null);
+    publishForm.resetFields();
+    setPublishOpen(true);
+    try {
+      const res = await fetch(`/api/contracts/${id}/publish-eligibility`, { credentials: "include" });
+      const j = await res.json();
+      if (j.code === 0) {
+        const data = j.data as { status: string; eligible: boolean; missing: string[] };
+        setEligibility({ eligible: data.eligible, missing: data.missing ?? [] });
+      }
+    } catch {
+      // 预览失败不阻断发布, 提交时后端仍校验
+    }
+  };
+
+  const submitPublish = async () => {
+    const values = await publishForm.validateFields().catch(() => null);
+    if (!values) return;
+    const forceOn = isAdmin && publishForce === true;
+    setPublishSubmitting(true);
+    setPublishError(null);
+    try {
+      const res = await fetch(`/api/contracts/${id}/publish`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          force: forceOn,
+          ...(forceOn ? { reason: (values.reason ?? "").trim() } : {})
+        })
+      });
+      const j = await res.json();
+      if (j.code !== 0) {
+        setPublishError(j.message || "发布失败");
+        return;
+      }
+      msg.success("合同已发布 (ACTIVE)");
+      setPublishOpen(false);
+      publishForm.resetFields();
+      await mutate();
+      await mutateOverview();
+    } catch (e) {
+      setPublishError((e as Error).message || "发布失败，请重试");
+    } finally {
+      setPublishSubmitting(false);
+    }
+  };
+
+  const openReopenModal = () => {
+    setReopenError(null);
+    reopenForm.resetFields();
+    setReopenOpen(true);
+  };
+
+  const submitReopen = async () => {
+    const values = await reopenForm.validateFields().catch(() => null);
+    if (!values) return;
+    setReopenSubmitting(true);
+    setReopenError(null);
+    try {
+      const res = await fetch(`/api/contracts/${id}/reopen`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          reason: values.reason,
+          reasonNote: values.reasonNote?.trim() || undefined
+        })
+      });
+      const j = await res.json();
+      if (j.code !== 0) {
+        setReopenError(j.message || "重新打开失败");
+        return;
+      }
+      msg.success("合同已重新打开 (ACTIVE)");
+      setReopenOpen(false);
+      reopenForm.resetFields();
+      await mutate();
+      await mutateOverview();
+    } catch (e) {
+      setReopenError((e as Error).message || "重新打开失败，请重试");
+    } finally {
+      setReopenSubmitting(false);
+    }
+  };
 
   const tabItems = [
     {
@@ -578,6 +685,12 @@ export default function ContractDetailPage() {
             {canUpdateContract && (isAdmin || (contract.status === "DRAFT" && contract.ownerUserId === me)) && (
               <Button onClick={() => router.push(`/contracts/${id}/edit`)}>编辑</Button>
             )}
+            {canPublishContract && (
+              <Button type="primary" onClick={() => void openPublishModal()}>检查并发布</Button>
+            )}
+            {canReopenContract && (
+              <Button onClick={openReopenModal}>重新打开</Button>
+            )}
             {canUpdateContract && allowed.map((a) => (
               <Button
                 key={a}
@@ -606,6 +719,104 @@ export default function ContractDetailPage() {
         }
       />
       <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
+      <Modal
+        title="检查并发布合同"
+        open={publishOpen}
+        okText="确认发布"
+        cancelText="取消"
+        confirmLoading={publishSubmitting}
+        okButtonProps={{ disabled: eligibility !== null && !eligibility.eligible && !(isAdmin && publishForce) }}
+        onOk={() => void submitPublish()}
+        onCancel={() => {
+          if (publishSubmitting) return;
+          setPublishOpen(false);
+          setPublishError(null);
+        }}
+        destroyOnHidden
+      >
+        {eligibility && !eligibility.eligible ? (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="当前资料不完整，正常发布将被拒绝"
+            description={
+              <ul style={{ paddingLeft: 20, margin: 0 }}>
+                {eligibility.missing.map((m, i) => (
+                  <li key={i}>{m}</li>
+                ))}
+              </ul>
+            }
+          />
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="发布后合同进入 ACTIVE，开票/回款将按该合同继续累计。"
+          />
+        )}
+        {publishError ? (
+          <Alert type="error" showIcon style={{ marginBottom: 12 }} message={publishError} />
+        ) : null}
+        <Form form={publishForm} layout="vertical">
+          {isAdmin ? (
+            <Form.Item name="force" valuePropName="checked" initialValue={false}>
+              <Checkbox>强制发布（跳过资料完整性校验，需填写原因）</Checkbox>
+            </Form.Item>
+          ) : null}
+          {isAdmin && publishForce ? (
+            <Form.Item
+              name="reason"
+              label="强制发布原因"
+              rules={[{ required: true, whitespace: true, message: "请填写强制发布原因" }]}
+            >
+              <Input.TextArea maxLength={500} rows={3} placeholder="将写入审计日志" />
+            </Form.Item>
+          ) : null}
+        </Form>
+      </Modal>
+      <Modal
+        title="重新打开合同"
+        open={reopenOpen}
+        okText="确认重开"
+        cancelText="取消"
+        confirmLoading={reopenSubmitting}
+        onOk={() => void submitReopen()}
+        onCancel={() => {
+          if (reopenSubmitting) return;
+          setReopenOpen(false);
+          setReopenError(null);
+        }}
+        destroyOnHidden
+      >
+        {reopenError ? (
+          <Alert type="error" showIcon style={{ marginBottom: 12 }} message={reopenError} />
+        ) : null}
+        <Form form={reopenForm} layout="vertical">
+          <Form.Item
+            name="reason"
+            label="重开原因"
+            rules={[{ required: true, message: "请选择重开原因" }]}
+          >
+            <Select
+              options={[
+                { value: "recovered_from_fake_close", label: "误关恢复" },
+                { value: "data_correction", label: "数据修正" },
+                { value: "reopen_for_payment", label: "补录回款" },
+                { value: "other", label: "其他" }
+              ]}
+            />
+          </Form.Item>
+          <Form.Item
+            name="reasonNote"
+            label="补充说明"
+            rules={reopenReason === "other" ? [{ required: true, whitespace: true, message: "选择其他原因时必须填写说明" }] : []}
+          >
+            <Input.TextArea maxLength={500} rows={3} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </Page>
   );
 }

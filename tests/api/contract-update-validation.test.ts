@@ -122,7 +122,9 @@ async function mkContract(status: "DRAFT" | "ACTIVE", suffix: string) {
   if (!c) throw new Error("createContract returned null");
   createdContractIds.push(c.id);
   if (status === "ACTIVE") {
-    await publishContract(adminUser, c.id);
+    // fixture 无附件不满足 checkPublishable; 本组测试关心的是 ACTIVE 状态下的更新校验,
+    // 走 ADMIN 强制发布通道把合同推到 ACTIVE
+    await publishContract(adminUser, c.id, { force: true, reason: "测试强制发布" });
   }
   return c;
 }

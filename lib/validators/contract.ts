@@ -77,6 +77,16 @@ export const contractUpdateSchema = contractCreateSchema
   });
 
 /**
+ * 合同发布 (publish) 请求体.
+ * 正常发布不传 body; force=true 为 ADMIN 强制发布, 必填 reason (service 层校验非空).
+ */
+export const contractPublishSchema = z.object({
+  force: z.boolean().optional(),
+  reason: z.string().trim().max(500).optional(),
+});
+export type ContractPublishInput = z.infer<typeof contractPublishSchema>;
+
+/**
  * 合同 reopen (admin 重新打开已完结合同) 请求体.
  * 跟 server/services/contract/reopen.ts 的 ContractReopenReason 保持同步.
  * reason=other 时必填 reasonNote, 在 service 层校验.

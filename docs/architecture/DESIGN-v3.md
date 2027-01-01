@@ -152,7 +152,7 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 
 **即使 DB 给角色勾了对应资源 action，以下 service 硬门仍会生效**：
 
-- 合同强制发布（`POST /api/contracts/[id]/publish`）、强制完结、重新打开：仅 ADMIN；合同软删及删除预检：仅 ADMIN 且有 `CONTRACT.DELETE`。
+- 合同手动发布（`POST /api/contracts/[id]/publish`）：ADMIN 或有 `CONTRACT.UPDATE` 的合同负责人，正常发布须通过 `checkPublishable` 完整性校验；`force=true` 强制发布仅 ADMIN 且必填非空 reason。强制完结、重新打开（reopen）：仅 ADMIN；合同软删及删除预检：仅 ADMIN 且有 `CONTRACT.DELETE`。
 - 客户负责人转移、合同负责人/签订人改为他人：仅 ADMIN（非 ADMIN 创建合同时负责人只能是本人，ADMIN 默认继承客户负责人）。
 - 发票 `issue/reject/void/red-flush`：仅 FINANCE 或 ADMIN，且有 `INVOICE.UPDATE`；`submit/withdraw/resubmit` 需 `INVOICE.UPDATE`，SALES/EXPERT 还需合同负责人是本人。
 - 回款 `confirm/reconcile/refund/return`：仅 FINANCE 或 ADMIN，且有 `PAYMENT.UPDATE`；`cancel` 需 `PAYMENT.CREATE`，且限创建人本人或 ADMIN/FINANCE（受限角色还受查询归属约束）。
@@ -197,17 +197,17 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 ```text
 DRAFT ──[自动：字段齐备 + attachments ≥ 1]──▶ ACTIVE
   │                                           │
-  └──[API 手动发布：仅 ADMIN]────────────────▶│
+  └──[手动发布：ADMIN 或有 UPDATE 的负责人；force 仅 ADMIN]─▶│
                                               ├──[自动：已过东八区止期(次日0点) 且开票净额、确认回款双足额]──▶ CLOSED
                                               └──[手动完结：仅 ADMIN]─────────────────────────────▶ CLOSED
 CLOSED ──[手动 reopen：仅 ADMIN]──▶ ACTIVE
 ```
 
 - **自动发布 `tryAutoPublish`**：新建或编辑保存时在事务内评估，随后每小时 `contract-auto-publish` 再扫。`checkPublishable` 检查客户、合同号、标题、服务类型、签订/起止日期、`totalAmount > 0`、`taxRate >= 0`、负责人、签订人以及 `attachments.length >= 1`。不满足时静默 `SKIPPED`，不写迁移；补齐后保存或下一小时任务自动发布。
-- **手动发布 API 的边界**：`POST /api/contracts/[id]/publish` 调用 `publishContract`，仅 ADMIN 且当前为 DRAFT，代码只检查状态、**不复查 `checkPublishable` 字段/附件门槛**。当前详情页按钮只提供“检查是否可发布”（调用 `publish-eligibility` 展示缺项），不直接调强制发布；调用方直接打 API 时需知此差异。
+- **手动发布 `publishContract`**：`POST /api/contracts/[id]/publish` 接收 `{ force?: boolean; reason?: string }`。正常发布（默认）要求 `CONTRACT.UPDATE` 且通过 `assertRecordWritable` 归属守门（ADMIN 放行，SALES/EXPERT 仅负责人），在 Serializable 事务内先 `FOR UPDATE` 锁行再校验状态为 DRAFT 并跑 `checkPublishable`（P2034 最多重试 3 次），不完整抛 422 `CONTRACT_INCOMPLETE` 并列出缺失项；审计记 `force:false`。强制发布 `force=true` 仅 ADMIN（否则 403）且 `reason` trim 非空（否则 422），跳过完整性门槛但仍仅允许 DRAFT，审计记 `force:true` + reason。两种路径都写 `MANUAL_PUBLISH` review log。详情页“检查并发布”按钮对 ADMIN 或有 `CONTRACT.UPDATE` 的负责人显示，弹窗内预告 `publish-eligibility` 缺失项，ADMIN 额外有“强制发布”勾选；另保留 ADMIN 只读的“检查是否可发布”按钮。
 - **自动完结 `tryAutoClose`**：必须同时满足已过东八区服务止期（`endDate` 所在业务日结束，即次日 `00:00+08:00` 起；`lib/contract/schedule.ts#isContractPastEnd`）、有效开票净额 `≥ totalAmount - 0.01`、确认回款（`CONFIRMED + RECONCILED`）`≥ totalAmount - 0.01`。schema 中 `completionInvoiceRatio`（默认 0.95）字段仍在，但现行自动完结固定按 100% 足额减 0.01 容差判断，不读取该字段。手动 `publish/close/reopen` 也统一走 `runTransitionInTx` 原子状态更新。
 - **过期未结清不强关**：宽限期自动强关（`tryAutoCloseOnOverdue`）早已移除；过期且钱/票未齐的合同保持 `ACTIVE`，由 `contract-stale-notify` 发提醒。历史 `reviewComment = overdue_terminated` 和消息枚举仅用于历史兼容。
-- **手动完结与重开**：详情页只对 ADMIN 暴露状态操作按钮——DRAFT 显示只读的“检查是否可发布”，ACTIVE 显示“完结”（提交 `reason="terminated"` 业务终止；service/API 另接受 `completed | expired` 供受控调用）。重开 `POST /api/contracts/[id]/reopen` 仅 ADMIN，将 CLOSED → ACTIVE，原因枚举 `recovered_from_fake_close | data_correction | reopen_for_payment | other`（`other` 必须填说明），写 `MANUAL_REOPEN` review log 与审计。**当前前端没有“重新打开”按钮，该能力只通过 API 提供给管理员受控修复**，普通用户手册不写“详情页点重开”。
+- **手动完结与重开**：ACTIVE 详情页对 ADMIN 显示“完结”（提交 `reason="terminated"` 业务终止；service/API 另接受 `completed | expired` 供受控调用）。重开 `POST /api/contracts/[id]/reopen` 仅 ADMIN，将 CLOSED → ACTIVE，原因枚举 `recovered_from_fake_close | data_correction | reopen_for_payment | other`（`other` 必须填说明），写 `MANUAL_REOPEN` review log 与审计；详情页对 ADMIN（且有 `CONTRACT.UPDATE`）的 CLOSED 合同显示“重新打开”按钮与原因弹窗。
 - **编辑与删除**：
   - 非 ADMIN 只能编辑 `DRAFT` 合同；ADMIN 可编辑 ACTIVE/CLOSED 字段（`status` 与 `customerId` 不从 PATCH 写入）。创建后客户不可换；负责人/签订人改为他人仅 ADMIN。
   - 合同编号 `contractNo` 手工录入（≤50 字），未软删行唯一；软删后同号可重建。
@@ -267,7 +267,7 @@ CANCELLED、REFUNDED 为终态
 | 规则 | 现行实现 | 主要错误表现 |
 |---|---|---|
 | R-01 信用代码 | 可选；填写时 trim+大写并过加权校验（`isValidCreditCode`）；未软删客户间唯一（DB 部分唯一索引 + service 查重） | Zod 格式错 HTTP 400 `VALIDATION_FAILED`；重复由 service 抛 422 `VALIDATION_FAILED` |
-| R-04 发布条件 | 自动发布要求关键字段齐备且 `attachments.length ≥ 1`；不满足静默跳过 | `publish-eligibility` 返回 `{status, eligible, missing[]}`；手动 publish API 只查 DRAFT（见 §6.1） |
+| R-04 发布条件 | 自动发布要求关键字段齐备且 `attachments.length ≥ 1`；不满足静默跳过 | `publish-eligibility` 返回 `{status, eligible, missing[]}`；手动 publish 正常发布在锁内复查同一门槛（不完整 422 列出缺失项），`force=true` 仅 ADMIN 可跳过（见 §6.1） |
 | R-07 合同自动完结 | 已过东八区服务止期（止期次日 0 点起）且开票净额与 `CONFIRMED+RECONCILED` 回款均 `≥ totalAmount - 0.01` | 自动任务条件不符 `SKIPPED`；手动 close 状态不符 403 `ENTITY_IMMUTABLE` |
 | R-08 合同开票限额 | 占额口径累计 + 本票 `≤ totalAmount + 0.01`；创建、改金额、提交、重提、开票均复检；`FOR UPDATE` 锁合同行防并发双过 | 422 `INVOICE_OVER_LIMIT`；合同状态非 ACTIVE 为 422 `CONTRACT_STATUS_INVALID` |
 | R-09 发票号码合规 | `applicationNo` 全表唯一；正式号 `invoiceNo` 部分唯一（仅非空值，含软删行）；两类电子票 issue 时须 20 位数字；专票 submit/resubmit/issue 须有 15/17/18/20 位字母数字税号且不得为个人抬头 | 422 `INVOICE_INFO_INVALID` 或 422 `VALIDATION_FAILED`（撞唯一） |

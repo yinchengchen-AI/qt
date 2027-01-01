@@ -5,7 +5,7 @@ import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION } from "@/lib/shared/permissions";
 
-import {ownerEq} from "@/server/auth/ownership";
+import { ownerEq, assertRecordWritable } from "@/server/auth/ownership";
 import { Prisma } from "@prisma/client";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { listAdminUserIds } from "@/server/events/bus";
@@ -15,27 +15,100 @@ import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import { SYSTEM_USER_ID } from "@/lib/shared/system";
 import { isContractPastEnd } from "@/lib/contract/schedule";
 
-export async function publishContract(user: SessionUser, id: string) {
+/**
+ * 手动发布合同: DRAFT → ACTIVE.
+ *
+ * 正常发布 (默认):
+ *   - requirePermission(CONTRACT.UPDATE) + assertRecordWritable 归属守门
+ *     (ADMIN 放行; SALES/EXPERT 仅能发布自己负责的合同, 非负责人 403)
+ *   - 事务锁内基于 current 校验状态 DRAFT + checkPublishable 完整性,
+ *     不完整抛 422 CONTRACT_INCOMPLETE, message 列出全部缺失项中文描述
+ *   - 审计 after 记 force:false
+ *
+ * 强制发布 (force === true):
+ *   - 仅 ADMIN (非 ADMIN 403); reason trim 非空 (缺失/空白 422)
+ *   - 跳过 checkPublishable 门槛, 但仍仅允许 DRAFT (ACTIVE/CLOSED 不可重发)
+ *   - 审计 after 记 force:true + reason
+ *
+ * 不改变 tryAutoPublish 的自动触发语义 (它仍按完整条件自动发).
+ */
+export async function publishContract(
+  user: SessionUser,
+  id: string,
+  options?: { force?: boolean; reason?: string },
+) {
   requirePermission(user.roleCode, RESOURCE.CONTRACT, ACTION.UPDATE);
-  if (user.roleCode !== "ADMIN") throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可发布合同", 403);
-  return runWithKickScope(() => prisma.$transaction(async (tx) => {
-    const result = await runTransitionInTx(tx, {
-      entity: "Contract",
-      loadInTx: (t) => t.contract.findFirst({ where: { id, deletedAt: null, ...ownerEq(user) } }),
-      from: ["DRAFT"],
-      to: "ACTIVE",
-      extraData: () => ({ updatedById: user.id }),
-      audit: (c) => ({
-        actorId: user.id,
-        action: "CONTRACT_PUBLISH",
-        before: { status: c.status },
-        after: { status: "ACTIVE" },
-      }),
-      reviewLog: () => ({ reviewerId: user.id, action: "MANUAL_PUBLISH", comment: "admin 强制发布" }),
-      mismatchError: { code: ERROR_CODES.ENTITY_IMMUTABLE, status: 403, message: (c) => `当前状态 ${c.status} 不可发布（须 DRAFT）` },
-    });
-    return result.updated!;
-  }));
+  const force = options?.force === true;
+  const reason = options?.reason?.trim() ?? "";
+  if (force) {
+    if (user.roleCode !== "ADMIN") throw new ApiError(ERROR_CODES.FORBIDDEN, "仅管理员可强制发布合同", 403);
+    if (!reason) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "强制发布必须填写原因 (reason)", 422);
+  }
+  // 并发加固: 与 status-machine.runTransition 同模式 —— 外层 Serializable + P2034 最多 3 次
+  // 重试, 包在 runWithKickScope 内; loadInTx 先 FOR UPDATE 锁行再读, 防止完整性校验
+  // 读到的 attachments/字段在提交前被并发事务修改 (TOCTOU)。返回类型保持 result.updated!。
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await runWithKickScope(() => prisma.$transaction(async (tx) => {
+        const result = await runTransitionInTx(tx, {
+          entity: "Contract",
+          loadInTx: async (t) => {
+            await t.$queryRaw`SELECT id FROM "Contract" WHERE id = ${id} FOR UPDATE`;
+            return t.contract.findFirst({
+              where: { id, deletedAt: null },
+              // select 覆盖 checkPublishable 全部判定字段, 保证完整性校验基于事务内锁住的同一行 (无 TOCTOU)
+              select: {
+                id: true, status: true, customerId: true, contractNo: true, title: true,
+                serviceType: true, signDate: true, startDate: true, endDate: true,
+                totalAmount: true, taxRate: true, ownerUserId: true, signerId: true, attachments: true,
+              },
+            });
+          },
+          from: ["DRAFT"],
+          to: "ACTIVE",
+          precondition: (c) => {
+            // 归属守门 (SALES/EXPERT 仅 owner 可发布; ADMIN 直接放行)
+            assertRecordWritable(user, c.ownerUserId, "合同");
+            if (!force) {
+              const check = checkPublishable(c);
+              if (!check.eligible) {
+                throw new ApiError(
+                  ERROR_CODES.CONTRACT_INCOMPLETE,
+                  `合同资料不完整，无法发布：${check.missing.join("；")}`,
+                  422,
+                );
+              }
+            }
+          },
+          extraData: () => ({ updatedById: user.id }),
+          audit: (c) => ({
+            actorId: user.id,
+            action: "CONTRACT_PUBLISH",
+            before: { status: c.status },
+            after: force
+              ? { status: "ACTIVE", force: true, reason }
+              : { status: "ACTIVE", force: false },
+          }),
+          reviewLog: () => ({
+            reviewerId: user.id,
+            action: "MANUAL_PUBLISH",
+            comment: force ? `admin 强制发布: ${reason}` : "检查并发布（资料完整性校验通过）",
+          }),
+          mismatchError: { code: ERROR_CODES.ENTITY_IMMUTABLE, status: 403, message: (c) => `当前状态 ${c.status} 不可发布（须 DRAFT）` },
+        });
+        return result.updated!;
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: 10_000,
+      }));
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034" && attempt < 3) {
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error("unreachable: publishContract retry exhausted");
 }
 
 
