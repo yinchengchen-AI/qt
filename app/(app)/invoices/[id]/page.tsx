@@ -18,7 +18,7 @@ import { useGoBack } from "@/lib/client/navigation";
 import { useActionCall } from "@/lib/client/use-action-call";
 import { openPrintWindow } from "@/lib/client/print-client";
 import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
-import { formatDateTime } from "@/lib/shared/format";
+import { formatCurrency, formatDateTime } from "@/lib/shared/format";
 import { INVOICE_TYPE_MAP, METHOD_MAP, TITLE_TYPE_MAP } from "@/lib/shared/enum-maps";
 import { AttachmentList } from "@/components/file/attachment-list";
 import { DunningSection } from "@/app/(app)/invoices/_components/dunning-section";
@@ -140,7 +140,24 @@ export default function InvoiceDetailPage() {
       width: 210,
       render: (_: unknown, r: RelatedPayment) => <Link href={`/payments/${r.id}`}>{r.paymentNo}</Link>,
     },
-    { title: "金额", dataIndex: "amount", width: 140, align: "right" as const, render: (v: string) => <CurrencyCell value={v} /> },
+    {
+      title: "计入本票金额",
+      dataIndex: "allocatedAmount",
+      width: 170,
+      align: "right" as const,
+      render: (_: unknown, r: RelatedPayment) => {
+        const share = r.allocatedAmount ?? Number(r.amount);
+        const full = r.paymentAmount ?? Number(r.amount);
+        return (
+          <div>
+            <CurrencyCell value={share} />
+            {Math.abs(full - share) > 0.004 ? (
+              <div style={{ fontSize: 12, color: "var(--qt-text-muted)" }}>整笔 {formatCurrency(full)}</div>
+            ) : null}
+          </div>
+        );
+      },
+    },
     { title: "方式", dataIndex: "method", width: 110, render: (v: string) => METHOD_MAP[v] ?? v },
     { title: "到账日", dataIndex: "receivedAt", width: 170, render: (v: string) => <DateTimeCell value={v} /> },
     { title: "状态", dataIndex: "status", width: 100, render: (v: string) => <StatusTag status={v} domain="payment" /> },
@@ -257,7 +274,7 @@ export default function InvoiceDetailPage() {
           locale={{ emptyText: "暂无关联回款" }}
         />
         <div style={{ marginTop: 8, fontSize: 12, color: "var(--qt-text-muted)" }}>
-          已确认回款与未收余额仅统计「已确认 / 已对账」实收；「计划中」记录仅代表回款计划或预登记，不计入实收。
+          关联回款按「计入本票金额」展示（多票分摊回款只显示分摊到本票的金额，并在下方小字标注整笔回款额）；已确认回款与未收余额仅统计「已确认 / 已对账」有效分摊实收，「计划中」不计入实收。
         </div>
       </ProCard>
 

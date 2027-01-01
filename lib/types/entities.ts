@@ -178,6 +178,19 @@ export type Payment = {
   reconcileUserId: string | null;
   reconciledAt: string | null;
   invoice: Invoice | null;
+  allocations?: Array<{
+    id: string;
+    invoiceId: string;
+    amount: string;
+    createdAt?: string;
+    invoice?: {
+      id: string;
+      invoiceNo: string | null;
+      applicationNo: string;
+      amount: string | number;
+      status: string;
+    } | null;
+  }>;
   // 关联合同"上下文"(后端 getPayment / listPayments 已带出); 详情页"关联合同"展示合同号/标题/客户/服务类型/金额
   // 列表场景合同号/标题/服务类型用于"合同"列渲染; 不含 deliverables — 交付物仅在合同管理侧展示
   contract?: {
