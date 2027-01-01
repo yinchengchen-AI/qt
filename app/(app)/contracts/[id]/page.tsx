@@ -147,7 +147,7 @@ function DeliverablesTab({
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message={t("contract.deliverable.manageHint")}
+          title={t("contract.deliverable.manageHint")}
         />
       ) : null}
       <AttachmentList
