@@ -2,6 +2,96 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.32.0(2027-01-01)核心业务与财务闭环升级：申请单号分离、多票分摊、对账加固与资金并发治理
+
+本版按“先止损、再补流程与对账闭环、后做模型与统计结构升级”的顺序，对探索阶段发现的业务与财务模块问题做分阶段完整落地（覆盖前后端、数据库迁移、CLI 脚本、测试与持续维护文档）。历史迁移 SQL 零修改、零依赖新增、两份 lockfile 未变；**不静默改写 `Role.permissions` 或种子字典**。
+
+### 数据库、认证与存储影响（显式声明）
+
+- **DB schema / migrations：有变化**。新增 **7 个迁移目录**（迁移 README 序号 **#67–#73**，全部位于 #66 `202612311210_message_archive_grant_qt_app` 之后），所有已提交历史 `migration.sql` 保持字节不变（checksum 实测一致）：
+
+| # | 迁移目录 | 核心内容与数据回填 |
+|---|---|---|
+| 67 | `202612311300_finance_safety_foundation` | PG 原生 `MessageType` 增加 `PAYMENT_RETURNED`；`Payment.origin`（默认 `'MANUAL'`，区分 `MANUAL` / `SYSTEM_INVOICE_PLAN` / `FORCE_BACKFILL`）存量 `-PLANNED` 行回填为 `SYSTEM_INVOICE_PLAN` 并建 `(origin, status)` 索引 |
+| 68 | `202612311301_attachment_upload_integrity` | `Attachment.uploadCompletedAt`：存量回填 `uploadedAt` 兼容；新 `presign` 建行为 `NULL`，仅浏览器同源 PUT 写 MinIO 成功后由服务端写入完成时间 |
+| 69 | `202612311302_invoice_app_and_customer_invoice_profile` | `Invoice.applicationNo` 全表非空唯一（Prisma `@default(cuid())` 客户端默认不落 SQL DEFAULT；service 创建显式写东八区 `QT-INV-YYYY-####` 序号，存量回填 `COALESCE(NULLIF(BTRIM(invoiceNo),''),'APP-'||id)`）；`invoiceNo` 改可空并降级为 `WHERE "invoiceNo" IS NOT NULL` 部分唯一索引（**含软删行仍占正式号**，正式号永不复用）；`Customer` 新增 6 个可空开票资料字段 |
+| 70 | `202612311303_normalize_blank_invoice_no` | 存量空串/纯空格 `invoiceNo` 归一为 `NULL`（幂等，避免占住部分唯一索引槽位） |
+| 71 | `202612311304_reconciliation_hardening` | `BankTransaction` 新增 `direction`（`IN/OUT`）、`accountNo` 及 4 个解绑回滚快照列；六元组唯一约束 `BankTx_Dedupe_Key`（`accountNo, bankRefNo, transactionDate, amount, direction, currency`）；CTE 释放历史重复活跃占用 loser 流水（保留流水行并清占用字段）后建部分唯一索引 `BankTransaction_active_payment_uidx`；新建无外键导入批次台账表 `BankImportBatch`（存量按批次聚合回填并带角色保护 `GRANT` 给 `qt_app`） |
+| 72 | `202612311305_payment_allocations` | 重建多票分摊表 `PaymentAllocation`（`(paymentId, invoiceId)` 唯一索引、`invoiceId` 索引、双向 `onDelete: Cascade` FK、`qt_app` 幂等 `GRANT`）；存量未软删 `CONFIRMED/RECONCILED` 且 `invoiceId` 非空回款按整笔回填为分摊行（`id='pa_'||paymentId`，`ON CONFLICT DO NOTHING` 幂等） |
+| 73 | `202612311306_payment_confirmed_at` | `Payment.confirmedAt TIMESTAMPTZ(6)` 可空与 `(status, confirmedAt)` 索引；存量 `CONFIRMED/RECONCILED` 行以 `COALESCE(reconciledAt, receivedAt)` **近似回填**（注释标明近似值），历史已收 cutoff 统一使用 `COALESCE(confirmedAt, receivedAt)` |
+
+- **全新库引导与 `1302` 前置兼容保护（migration wrapper 行为变化）**：
+  - `migrate-deploy.sh`（CI、`dev:setup`、全新库统一入口）除原有 `20260630` enum 撞型与 `20260817` 先于建表失败两条补偿外，新增 **1304 引用 `paymentPrevStatus` 早于补偿列** fresh 时序缺口的精确恢复：仅当库内同时存在未解决 failed `1304` 记录且 `BankTransaction` 表存在而 `paymentPrevStatus` 列缺失时，幂等补列后执行 `migrate resolve --rolled-back` 再由 `prisma migrate deploy` 真实重放（绝不伪装 `--applied`，列已存在仍失败则原样退出；循环上限 6 轮）。修复前全新库会在 `1304` 卡死（CI fresh DB 也会失败）。
+  - 新增非迁移纯 SQL 文件 `scripts/shared/pre-migrate-invoice-app.sql`：`migrate-deploy.sh`（循环前）与生产 `scripts/prod/deploy.sh`（每次 `prisma migrate deploy` 前，用 owner `MIGRATION_DATABASE_URL` 与 `npx`）都会执行，防止存量库中 `'INV-1'` 与 `' INV-1 '` 这类原始不同但 `BTRIM` 相同的 `invoiceNo` 在 `1302` 回填 `applicationNo` 时撞唯一约束。空库（无 `Invoice` 表）或约束已存在库通过 PL/pgSQL `RETURN` 直接早退（纯 no-op，不用字面量 `::regclass` 强转）；否则仅为重复组按 `id` 排序 `rn > 1` 的行预填 `APP-<id>`，其余 NULL 行交给 `1302` 原 SQL 回填。预兼容失败立即中止迁移；**不改 `1302` SQL 或 checksum**。生产只读核查确认当前生产 `trim_collision_groups=0` 且 `1300–1306` 均未应用，生产预兼容将匹配 0 行。
+  - `scripts/prod/deploy.sh` 日常增量迁移除上述 `1302` 前置 SQL 保护外仍只额外兜底 `20260630`，**不兜底** `20260817` 与 `1304` fresh 时序；已有生产库早已越过 `20260817` 所以日常无碍，**全新生产库首次建库必须先用 `migrate-deploy.sh` 完整引导**。
+- **Auth / 权限运行时语义**：认证方式（NextAuth Credentials + JWT）与 DB `Role.permissions` 真源不变，不改 `Role.permissions`、不改默认角色矩阵、不静默剥权。**前端按钮与 `Authority` 显隐**从按静态 `roleCode` 矩阵改为读取会话 `session.user.permissions`（`hasPermissionInList`），与后端第一层权限真源一致；后端 `requirePermission` 与服务层 `FINANCE/ADMIN`、`ADMIN` 角色硬门及归属校验继续并存。
+- **Storage（附件存储）：路径与网络模型不变**。仍走 `/api/files/presign-upload` 建 `Attachment` 行 → 浏览器带 cookie PUT `/api/files/upload/[id]` 同源代理写 MinIO → `/api/files/raw/[id]` 代理下载；MinIO 不公网暴露。收紧的是**附件完整性校验**（见下）。
+
+### 行为与接口契约变化（上线与外部脚本需知）
+
+- **发票编号与状态规则**：
+  - 新建开票页不再手工填写正式 `invoiceNo`，保存后自动生成申请单号 `applicationNo`；正式号在财务“确认开票（`issue`）”弹窗录入（必填、trim 后非空且唯一，电子票 20 位）。后端 `createInvoice` API 向后兼容仍接受可选 `invoiceNo`（显式传入则 trim 后写入查重；省略落 `null`），`applicationNo` 不可通过创建/更新接口指定或修改。展示码统一 `invoiceNo || applicationNo`（空正式号回退申请单号，前端标注“待开具”），发票搜索同时匹配申请单号、正式号、合同号与客户。
+  - **票面编辑收紧**：`updateInvoice` **所有角色（含 ADMIN）仅限 `DRAFT/REJECTED`**（事务内先锁合同再锁发票行重读状态与归属、R-08/R-11 校验、税额重算，写 `OperationLog` + `InvoiceAuditLog` 双审计；支持 `null` 清空可选字段）。正式号只能在 `issue` 录入（`updateInvoice` 始终忽略 `invoiceNo`/`applicationNo`）。
+  - **专票资料门**：`PERSONAL + VAT_SPECIAL` 在创建/编辑即拒绝；增值税专用发票在 `submit`/`resubmit`/`issue` 状态机 precondition 内校验非个人抬头且 `taxNo` 为 15/17/18/20 位字母数字，否则 422 `INVOICE_INFO_INVALID`（草稿保存允许暂缺）。客户开票资料 6 字段支持 `null` 显式清空与纯空白字符串归一 `NULL`，审计对 `invoiceTaxNo`/`invoiceBankAccount`/`invoicePhone` 脱敏。
+  - **作废/红冲与实收解耦**：`void`/`red-flush` 仅取消未确认 `PLANNED` 回款（并同步系统计划），**不再把已 `CONFIRMED/RECONCILED` 实收自动改为 `REFUNDED`**。红冲支持可选 `redInvoiceNo`（默认 `RED-<applicationNo>-<ts>`，超 50 字历史申请单号自动使用有界唯一默认号，恒 ≤50 字），红冲负票拥有自己的 `applicationNo`。账龄/工作台未开票净额口径按 `INVOICE_ISSUED_AMOUNT_STATUSES`（`ISSUED`+`RED_FLUSHED`）净额计算。
+- **多票分摊与统一有效已收（核心口径）**：
+  - 新接口 `PUT /api/payments/[id]/allocations`（薄路由 + Zod，service `replacePaymentAllocations`）：需 `PAYMENT.UPDATE` 且角色 `FINANCE/ADMIN`；仅未软删 `CONFIRMED/RECONCILED` 回款可编辑；目标发票须未软删、`ISSUED` 且**同合同**（跨合同 422）。每行 `amount > 0`、≤2 位小数、同票不重复，合计 `≤ payment.amount + 0.01`；逐受影响发票（新旧并集）复核“排除本回款旧贡献的有效已收 + 本次分摊 ≤ 票面 + 0.01”（R-11），任一超额整事务回滚。
+  - 写库规则：`0` 行清空分摊并置 `invoiceId = null`；`1` 行写 1 行并置 `invoiceId` 为该票（部分分摊也只贡献该行金额）；`≥2` 行逐行写入且 `invoiceId = null`。审计 `PAYMENT_ALLOCATIONS_UPDATE` 记录前后明细，并同步受影响发票系统预建计划。
+  - **统一有效已收规则**（`server/services/payment/allocation.ts`）：仅未软删 `CONFIRMED/RECONCILED` 回款计入——**有 allocations 行只按行累加（完全忽略 `Payment.invoiceId`），无 allocations 行才回退 `invoiceId` 整笔金额**（嵌套 allocations 查询不带过滤，杜绝部分行触发全额回退双算）。统一用于发票详情/列表 `remainingPayableAmount`/`confirmedPaidAmount`、创建/确认/调额/对账 R-11、系统计划同步、账龄与快照、发票逾期提醒任务。发票详情与 PDF 的“回款记录”按“计入本票金额（`allocatedAmount`）”展示（与整笔不同时标注“整笔”），关联列表同时包含直接挂票和分摊指向本票的回款。**合同实收 R-12 与合同/客户回款统计仍按合同下实收 `Payment` 总额（未分配余额属合同现金）**。
+  - **生命周期联动**：`refund`/`cancel`/`return`（`CONFIRMED→PLANNED`）及解绑恢复到非实收状态时，同事务删除该回款分摊行（保留 `Payment.invoiceId` 作默认回退挂票）并同步计划；解绑恢复到实收状态时保留分摊。对账 `manualMatch`/`confirmMatch` 不改写 `Payment.invoiceId`。前端在回款详情提供“发票分摊明细”表与受控编辑弹窗（仅同合同正金额 `ISSUED` 发票下拉、排除已选重复与负数红冲票、千分位实时合计/未分配、超额禁用保存、失败留弹窗显示原因、成功才关窗刷新）。
+- **`Payment.confirmedAt` 首次确认时点**：`PLANNED→CONFIRMED/RECONCILED` 与 force 直接确认写当前写入时刻（force 不受回溯 `receivedAt` 影响）；`CONFIRMED→RECONCILED` 与分摊编辑保留原 `confirmedAt`；退款、退回（`→PLANNED`）、取消与解绑恢复非实收清空为 `null`（重确认写新确认时刻）。历史 asOf 已收按“当前 `CONFIRMED/RECONCILED` 未软删且 `COALESCE(confirmedAt, receivedAt) <= asOfEnd`”在回款级先过滤再按完整分摊归属，防止 `receivedAt` 回溯修改污染；历史已退款时点不回溯重演（冻结快照本就不重写）。
+- **系统预建计划重激活**：因足额入账被自动归零为 `CANCELLED`/¥0 的系统预建行，在退款、退回、解绑回计划或移走分摊使有效已收下降时，自动恢复为 `PLANNED` 剩余目标额（写 `PAYMENT_PLAN_AUTO_ADJUST` 审计）；**人工手动取消（仍保留正金额）的系统行不恢复**且不计入手动 PLANNED 占用。
+- **合同发布/重开**：`publishContract` 正常发布（默认）要求 `CONTRACT.UPDATE` 且通过归属守门（ADMIN 或合同负责人，非负责人 FINANCE/OPS 运行时获 UPDATE 也不可代发）并强制 `checkPublishable` 完整性检查，缺项抛 **422 `CONTRACT_INCOMPLETE`**（message 含中文缺失项）——旧的“无条件直接发布”调用需补全资料或走强制发布；`force: true` 仅 ADMIN 且 `reason` trim 非空（审计记录 `force` 与 `reason`），仍只允许从合法状态发布。合同详情页新增“检查并发布”（含缺失项提示与仅 ADMIN 可见的强制发布+原因）与“重新打开”（ADMIN + `CONTRACT.UPDATE`、4 枚举 reason、`other` 必填说明）弹窗。自动完结与工作台过期按东八区“止期次日 0 点”判定；工作台逾期 KPI/待办只算 `ACTIVE` 自有合同（不再混入 `CLOSED` 历史强关 `overdue_terminated`）。
+- **列表筛选与导出**：
+  - 合同列表新增 `serviceType`、`ownerUserId`；发票列表新增 `invoiceType`、`actualIssueDateFrom/To`（东八区起止日），关键词增加合同号匹配；回款列表新增 `method`、`customerId`、`receivedAtFrom/To`、`includeSystemPlans`（`"true"/"false"`）。`listPayments` service 默认口径不变；前端“显示系统预建计划”开关默认关闭并显式传 `includeSystemPlans: "false"`（只隐藏 `SYSTEM_INVOICE_PLAN` 的 `PLANNED/CANCELLED` 预建行，已确认/已对账系统来源真实回款保留），列表与导出同当前筛选参数。ProTable 可搜索列不设自定义错位 `key`，并有反射 `KNOWN_KEYS` 的契约测试锁定。
+  - 发票导出 Excel 新增“申请单号”“到期日”，修复“合同号”与“发票号”空值；日期边界 `parseFlexibleBoundary` 严格拒绝 `2026-02-30` 类不存在日历日（400 而非静默进位）。账龄 Excel 导出明细按 200 行/页循环聚合至导出上限 `MAX_ROWS`（不再静默截断在 200 行）。
+- **统计与账龄接口参数**：
+  - `GET /api/statistics/aging/uninvoiced-contracts` **响应字段更名**：`daysSinceSign` → **`daysSinceStart`**（`signDate` 仍返回作展示，列表改按 `startDate` 升序）。5 个消费方（统计未开票 Tab、工作台待办、合同详情 `warnings.noInvoice`、工作台行动项、`daily-linkage-check`）统一为同一 evaluator：`startDate` + 东八区 `businessDayDiff` + 净有效开票 `≤ MONEY_TOLERANCE(0.01)`（`0.00`/`0.01` 算未开票）+ 严格 `daysSinceStart > thresholdDays`；`thresholdDays` 默认读在线 `linkage.noInvoiceDays`，直接 query/参数限定 **1～365 整数**（不一致旧口径已消除）。
+  - `/api/statistics/aging/by-customer`、`/by-owner`、`/invoice-aging` 支持可选严格 `asOf=YYYY-MM-DD`（真实日历日，转东八区当日末；非法日期 400 非 500），`by-owner` 补 `minAmount`（按维度合计过滤，与客户维度一致）；维度聚合与 `getInvoiceAging` 主表同源。统计其余内联 `Number(query)` 全部改 Zod 校验（NaN/负数/越界返回 400）。工作台自定义区间应收卡片与下钻统一用 `resolved.to`。
+- **银行导入与对账写回**：
+  - 负数金额/支出列/方向列解析为 `direction='OUT'` 且 `amount` 为正绝对值（`0` 拒绝，方向列优先于借贷分列，括号负数兼容）；`OUT` 流水不参与自动匹配（明确拒绝，可忽略）。支持本方 `accountNo`、币种（默认 `CNY`），去重键改为六元组并由 DB `BankTx_Dedupe_Key` 兜底（P2002 计 `skipped` 而非失败）。CSV/TXT 先 UTF-8 fatal 解码、失败回退内置 `gb18030`（GBK 流水无需新增依赖）；行号使用真实物理行号（跳过空行仍报原始行号，粘贴支持 `sourceRows`）。新增 `GET /api/reconciliation/import-template` 下载标准 xlsx 模板（鉴权与导入一致）。导入批次写 `BankImportBatch`（`totalRows/successCount/skippedCount/failedCount`）与批次审计，非 P2002 错误不向客户端泄露原始 Prisma 错误串；前端导入弹窗支持本方账号、下载模板、展示并导出/复制完整失败+跳过明细（CSV 公式注入中和、剪贴板制表符/换行清理）。
+  - 对账写回状态机：金额一致推进 `RECONCILED`；金额不一致（容差 0.01 外）推进 `PLANNED→CONFIRMED`（非 `RECONCILED`）并创建带正负号差额（`流水-回款`）的 `AMOUNT_MISMATCH` 差异（|差额|>100 为 HIGH，同流水 OPEN 差异去重）。完整 `paymentPrev*` 快照（状态、原流水号、到账时间、对账人、对账时间）仅首次写回且完整时记录、绝不二次覆盖；无快照或历史半快照解绑只重置流水表不动 Payment。有完整快照解绑按快照精确恢复并同步计划，若原流水号已与其他实收回款冲突抛 409 `PAYMENT_DUPLICATE_REF` 整事务回滚；解绑恢复回非实收状态同时清分摊。活跃匹配流水占用部分唯一索引 `BankTransaction_active_payment_uidx` 保证一笔回款最多被一条活跃流水占用，P2002 映射为友好业务错误（兼容 Prisma 7 driver adapter 嵌套 meta）。存在有效银行匹配的 `Payment` 直接退款被拦截（409，提示先取消匹配）。
+- **全局资金锁顺序**：统一为 **`advisory(ref) → Contract → Invoice（按 id 排序）→ Payment`**（对账先锁 `BankTransaction` 行后走同一后续顺序）。修复了 `createPayment(force)` 原先“先锁合同、后取流水号 advisory 锁”与普通 confirm/对账“先取 advisory 再锁合同”构成的 AB-BA 死锁窗口；confirm 的流水号 `ref` 统一 trim 后同时用于 advisory 锁键、查重、落库与审计（消除空白差异绕过锁键）。多票分摊编辑本身严格 `Contract → 排序 Invoice → Payment`（无 advisory 冲突，Serializable + P2034 最多 3 次重试，锁后复查发票并集变化触发重试）。
+- **历史账龄趋势与快照**：
+  - 纯分桶逻辑抽到 `lib/invoice/aging-calc.ts`（无 Prisma 单例），与 `getInvoiceAging` 同源（顺序统一为基准日到达 → 剩余 >0.01 → DQ 隔离；修复旧内部 `getInvoiceAgingForDate` 把未来基准日 DQ 金额提前计入 `dataQualityExcluded` 的漂移；仅 `DQ_AGING_EXCLUDED_CODES` 隔离）。`position` 三类应收拆分与 `summary.dataQualityExcludedAmount` 的既定差异保留。历史存在性校验 `actualIssueDate <= asOfEnd`（空 `actualIssueDate` 走既定 `basisDate` 回退）。
+  - `getAgingTrend` 按东八区业务日轴：非受限角色仍优先用 `AgingSnapshot`（缺失日一次性批量取数回算），受限角色不读全局快照、按 owner 范围一次批量计算全部缺失日——查询次数由每 30 天 90+ 次降为**恒定 ≤4 次**。今日点按当日业务日末口径与快照一致。
+  - `runAgingSnapshot` **不再每小时重写过去 29 天**：过去日期仅对缺失键 `createMany({ skipDuplicates: true })`（已存在及并发刚写入行均不改写），今日两个基准 `upsert`；返回 `upserted` 改为**实际写入行数**（历史新增行数 + 今日 2 行），`days` 参数非有限整数或 ≤0 时直接返回 `{ upserted: 0, days: 0 }` 零写入。任务注册描述已同步，任务总数仍为 **15**。
+
+### 安全、权限、附件与通知止损（阶段 1 与后续闭环）
+
+- **客户与归属**：`ownerUserId` 空串、越权指定他人（非 ADMIN）、不存在或停用员工负责人拒绝；客户转移写审计。客户/合同/发票/回款列表“读开放”保留（有 `READ` 可跨负责人浏览），但客户相关子端点补 `CUSTOMER.READ` 检查、写操作继续由 `assertRecordWritable` 限制本人归属；统计、工作台、回收站与受限角色查询强制 `ownerEq/ownerViaContract` 交集（防 query `ownerUserId` 覆盖越权 IDOR）。客户 360 已开票净额与已回款口径修正并同步标签/PDF。
+- **权限治理 UI**：角色详情与编辑页矩阵上方新增只读说明 Alert（如实说明 DB `Role.permissions` 约 2 秒缓存真源、经代码核对的 `FINANCE/ADMIN` 与 `ADMIN` 硬门类别、读开放/写归属范围及矩阵不能绕过 service 硬门）。合同发布按钮显隐与后端 `CONTRACT.UPDATE` 对齐（定制去掉 ADMIN 的 UPDATE 时不再显示死按钮）。回款/发票/客户详情 SWR 错误显示可重试 `ErrorBox`；列表“新建/导出”按会话权限显隐，手机 KPI `mobileColumns=2` 防挤压。
+- **附件完整性**：新 presign 行 `uploadCompletedAt` 为 `NULL`（存量回填兼容）；绑定合同/发票前必须 `uploadCompletedAt` 非空（拒绝未完成上传或伪造 legacy 快照绕过发布门槛）、tmp 附件只能上传者本人绑定、不重复、不重绑其它父级或员工档案；绑定 `updateMany` 增加 `deletedAt: null` 与影响行数复核（并发删除返回 409 领域冲突），legacy 信任集在事务内基于锁后 `locked.attachments` 校验；历史 `legacy-` 项仅允许保留父单据原有快照 ID。纯 tmp 附件仅上传者可读、父单据软删不可读、已开发票附件非 ADMIN 不可删；软删附件同步从合同/发票 JSON 快照过滤（MinIO 对象保留给存储生命周期/GC）。
+- **通知、提醒与日期**：`MessageType` 新增 `PAYMENT_RETURNED`（退回重录通知登记人，枚举/schema/builder/文案映射同步）；`emit` 返回真实插入数（0 插入不广播）；事务内通知 kick 通过 ALS `runWithKickScope` 绑定事务作用域，**commit 后才推送、回滚丢弃、并发事务互不提前/错发**。提醒按东八区日期 `YYYYMMDD` 拼 `entityKey` 去重并按真实插入数累计 `created`；合同到期提醒过滤软删；发票逾期提醒有 `dueDate` 按东八区到期日判定、无 `dueDate` 回退 `invoice.overdueRemindDays`（读在线参数）且排除 `NO_INVOICE_REQUIRED` 隔离发票，剩余未收用统一有效分摊已收计算。序列号年份/月改用东八区 `businessDateParts`。
+- **会话/登录/搜索/前端健壮性**：登录表单、JWT/session 空值保护，`GlobalSearch` `highlight` 对可空 `invoiceNo` 安全且搜索发票支持申请单号；发票/回款/客户/合同详情页补齐展示字段、正式号只读说明、红冲弹窗可选红字发票号、催收登记弹窗与完整的关联回款份额列。前端清理本次涉及页面的 AntD v6 弃用属性（`Alert message`→`title`、`Space direction`→`orientation`、`Drawer width`→`size`、`Modal maskClosable`→`mask.closable`、风险报告 `List` 改语义列表），消除相关页面 dev 弃用警告（非本次范围的 `releases/page.tsx` 与 `profile-wizard.tsx` 未改动）。
+- **财务移动端底部导航**：`FINANCE` 角色手机底部导航为 5 项紧凑入口（工作台 `/dashboard`、开票 `/invoices`、回款 `/payments`、对账 `/payments/reconciliation`、消息 `/messages`）；其他角色保持原 4 项不变。选中态按路径段边界最长 `href` 前缀匹配（`/payments/reconciliation` 精确选中“对账”而非“回款”；非财务 `/contracts/workbench` 只选中“我的”不选中“合同”）。纯函数与 375px/390px 浏览器几何均锁定无溢出重叠。
+- **分期计划与预留字段**：`installmentPlan` 显式传入时必须为非空数组、每期 `amount > 0` 且合计等于合同 `totalAmount`（容差 0.01，整数分计算，422 `VALIDATION_FAILED`）；更新时计算生效 `plan` 与生效 `total`（调低 `totalAmount` 也会校验既有非空计划），未触碰的历史 `[]`/非数组旧 JSON 不阻塞无关编辑（保持 Zod `.omit` 兼容，不对 schema 挂 `.superRefine`）。合同详情“详细信息”内新增只读“分期计划”表与合计/合同总额展示。`completionInvoiceRatio`（默认 0.95）经核实**当前不参与任何计算或校验**，文档已如实标注为预留存储字段。
+
+### 催收、数据质量与运维 CLI
+
+- **催收跟进闭环（`DunningNote`）**：发票详情新增“催收跟进记录”区与“登记催收跟进”弹窗（状态 `CONTACTED/PROMISED/DISPUTED/LEGAL`、渠道 `PHONE/WECHAT/EMAIL/VISIT`、最近联系时间、可选承诺付款日、备注 ≤1000 字），账龄列表提供“催收”直达。API 仅 `GET/POST /api/invoices/[id]/dunning`（**append-only 只追加，无修改/删除接口**）；要求 `PAYMENT.CREATE`，SALES/EXPERT 还须通过合同归属写校验；service 内二次校验枚举、真实日历日期（拒 `2026-02-30`）与 `promisedDate` 空串归 `null`，写库与 `DUNNING_NOTE_CREATE` 审计同事务。
+- **数据质量（DQ）在线治理**：分类规则抽为纯函数 `lib/invoice/data-quality.ts#classifyInvoiceDqIssues`，离线脚本与在线 service 共用。异常数据页新增“重新检测数据质量”（按权限显隐，服务端 `INVOICE.UPDATE` + `FINANCE/ADMIN` 硬门）与预览确认弹窗：默认 `apply: false` 只预览将新增 OPEN / 自动 RESOLVED / 重新 OPEN 计数（`entityId` 审计标识 `ONLINE_RECLASSIFY`、`actorId` 为操作人），确认 `apply: true` 在 Serializable 事务内执行、清理脏 `resolvedAt`、幂等重跑全 0 并写审计。`classify-invoice-dq.ts` 修 dry-run `issueRows` 把问题项数与发票行数混淆的 bug、默认 dry-run 且自动关闭/重开失效项、事务+审计；`backfill-invoice-dq-dates.ts` 只覆盖判为异常的日期字段（异常 `dueDate` 用 `invoiceDate + 30 天` 合成账期假设已在 `scripts/README.md` 明示）、事务内行锁复核与审计、默认 dry-run。
+- **孤儿 `tmp/` 附件清理 CLI**：新增 `scripts/ops/cleanup-orphan-attachments.ts`（**默认 dry-run**，仅 `--apply` 写库；支持 `--dry-run`、`--older-than-days=N`（整数 ≥1，默认 7）与 `--ids=a,b,c` 白名单）。候选须 `deletedAt IS NULL`、`objectKey` 以 `tmp/` 开头、`uploadedAt < now - N 天`、三个父外键（`contractId/invoiceId/employeeProfileId`）与交付物标记均为空，且 ID **不在任何引用集中**：扫描全部（含软删回收站父行）合同/发票 `attachments` JSON（兼容字符串与 `{id}` 元素）、员工头像 `avatarAttachmentId`、证书附件、OCR 结果 `ContractOcrResult.attachmentId`、AI 任务 `AiTask.attachmentId`。`--apply` 每 100 条一批在事务内复查标量引用并以守卫 `updateMany` 条件更新，仅对实际翻转行写 `ATTACHMENT_ORPHAN_CLEANUP` 审计；**只软删 DB 行**（不删 OCR 缓存、不删 MinIO 对象——物理对象留待存储生命周期清理，与现有软删惯例一致），**不新增定时任务**（保持 15 个任务不变）。
+- **测试防线与测试卫生**：Vitest 全局 `globalSetup` 对所有测试强制接入 `test-db-guard`（本机非 `/qt_biz_ci_test` 直接拒绝启动、0 用例执行）；新增/加固测试使用 TAG 前缀与 `runCleanupSteps` 聚合错误（不吞清理异常），精确按 `(entity, entityId)` 清理自身审计和自身实体键清理消息，多份旧发票/对账测试审计泄漏修复后经连续两轮实测 `OperationLog` 总行数净增量为 0。
+
+### 验证（均为本机实测真实数字，测试全部在隔离库 `/qt_biz_ci_test` 与全新独立库执行）
+
+- **依赖与迁移历史完整性**：全分支相对基线 `d29b126`（`origin/main`）`package.json` dependencies、`package-lock.json`、`pnpm-lock.yaml` diff 为空（零新增依赖）；7 个新迁移之外的已提交 `migration.sql` 零修改；`prisma migrate status` 在隔离测试库与全新库均通过。
+- **发布代码提交门禁**（在 pre-bump 提交 `bd5a0dc3e526b54af081fdd3a29631ed2378435c` 上实测；随后的 `npm version minor` bump 提交仅改版本号字段与本地 tag，不触碰业务代码）：
+  - `npm run typecheck`：PASS（0 error，`tsc --noEmit`）。
+  - `npm run lint`：PASS（0 error、0 warning，`eslint .`）。
+  - `npm run build`（生产构建）：PASS（`next build` 成功）。
+  - 全量串行 `npm test -- --reporter=dot`（显式 `DATABASE_URL=.../qt_biz_ci_test`）：**318 个测试文件、2328 个用例全部通过（0 failed、0 skipped）**，`Duration 88.71s`。
+- **全新库重放与存量升级真实演练**：
+  - 全新空库（`qt_biz_ci_fresh_guard_v2` 等）经 `bash scripts/shared/migrate-deploy.sh` 从 **0 到 73 个迁移一次跑通**（`20260630`/`20260817`/`1304` 三个 fresh 时序缺口由包装脚本自动精确补偿），`unresolved_failed=0`、`Database schema is up to date!`；新库 73 个迁移 checksum 与隔离测试库对应 73 条逐字节一致；`npm run seed` 与 `seed:dev-users` 均成功（5 角色、`SYSTEM` + 5 测试账号）。
+  - `qt_app` 真实角色权限：在事务内建真实 FK 父行后切 `SET LOCAL ROLE qt_app`，对两张新表 `PaymentAllocation` 与 `BankImportBatch` 执行 `INSERT` 成功并读回 1 行，随后 `ROLLBACK`，回滚后各表残留均为 **0**（无 `42501` 权限错误）。
+  - 模拟存量升级（`qt_biz_ci_legacy_wrap_final2`）：先只应用 `<1302` 的 68 个迁移，手工插入 trim 冲突 `'INV-SIM-1'`/`' INV-SIM-1 '` 与纯空白 `' '`/`'  '` 共 4 行（断言恰好 4 行），仅运行已提交 `migrate-deploy.sh` 自动完成预兼容 SQL 与 `1302–1306` 升级：`applicationNo` 分别为 `INV-SIM-1`、`APP-sim_inv_2`、`APP-sim_inv_3`、`APP-sim_inv_4`，全表非空唯一、`invoiceNo` 空白归 `NULL`、73 迁移 up to date；预兼容 SQL 二次执行全表 md5 不变（纯 no-op）。
+  - **测试库审计泄漏治理前后对照**：修复前 7 文件单轮使 `OperationLog` 净增 **+93**；修复后同 7 文件（82 用例）连续两轮均为 `10263→10263→10263`（两轮净增 **0**），所有新测试 TAG 跨表残留核查均为 **0**。
+- **生产服务器浏览器 / Playwright 验收（均在 `/tmp` 隔离导出副本与独立端口执行，未占用或污染主 checkout `.next` 与 `:3000`）**：
+  - 生产 `next start` 自定义浏览器验收 **5/5 场景全过、`pageerror=0`、AntD 目标弃用/表单警告 = 0**，自建数据清理后 7 类表 TAG 残留全 0，截图人工查看确认：375/390px 生产环境财务 5 项底部导航无遮挡无重叠且选中正确、非财务原 4 项与“我的/合同”互斥、分摊弹窗与发票详情份额展示准确；另在真实生产服务器上验证 HTTP `confirm` 全额入账自动取消计划后 HTTP `refund` 使计划重激活为 `PLANNED/¥5,000`，以及 `PUT` 分摊 600/800 后发票 A/B PDF 分别输出 `¥600.00`/`¥800.00` 份额且计划收缩为 `4400/4200`。（自定义浏览器首轮在 `07e8a968` 代码上实测；其后 F20 仅把 4 处同类 `Alert message` 改为 `title`，已在上述 pre-bump 提交全量 typecheck/lint/Vitest 覆盖并复审 ADDRESSED。）
+  - 仓库 Playwright（连隔离库与独立生产服务）：桌面 `chromium`（`03/05/08/15/16/21`）**31/31 passed**；`iphone-13`（WebKit）`20-mobile-pwa` **4 passed + 1 按断点规则 skip**（唯一 skip 的 `20.5` 非手机导航用例已单独在 `ipad-portrait` 补跑 **1/1 passed**）；`ipad-portrait` `15-aging-redesign` **5/5 passed**。目标内 **41 个不同 E2E 用例全部实际执行通过、0 failed、无未覆盖 skip**；跑后对 14 张测试涉及表按运行前 ID 基线做差集清理，核验**基线原有行零丢失（missingBaseline=0）且本次新增行零残留（remainingNew=0）**。
+- **发布边界说明**：本版本地提交、文档、`CHANGELOG`、`npm version minor` 版本 bump 与本地 annotated tag `v0.32.0` 已完成；**未执行 `git push`（含 tag）、未执行生产部署（`remote-deploy.sh`/`deploy.sh`）、未在生产库跑迁移或写业务数据、未执行 `release:publish`**。后续上线前建议按本文“数据库迁移与行为变更”先在预发/备份核对迁移耗时与锁等待，再由负责人明确授权后推送并部署。上线后核对：新迁移 #67–#73 全部 applied、`qt_app` 对新表权限正常、部分唯一索引生效，以及 `AppRelease` 由部署脚本 `release:publish` 自动写入。
+
 ## v0.31.1(2026-12-31)消息归档 qt_app GRANT 权限回填热修
 
 v0.31.0 上线后巡检发现并确认一个上线前即存在的生产数据库表级权限缺陷：`MessageArchive` 表自 `20260801132739_message_archive` 建表以来漏了对应用运行时账号 `qt_app` 授权，导致定时消息归档与管理端消息归档查询报 `42501`。本版仅新增一个幂等 `GRANT` 回填迁移修复权限，**不改写任何已提交迁移，不改表结构、业务数据、认证或存储，也不触碰 `Role.permissions`**。
