@@ -9,7 +9,7 @@ import { INVOICE_ISSUED_AMOUNT_STATUSES } from "@/lib/invoice/amounts";
 import type { DateRange } from "@/lib/shared/date-range";
 import { SERVICE_TYPE_MAP } from "@/lib/shared/enum-maps";
 import { getOpenAgingExcludedIssues } from "@/server/services/invoice/data-quality";
-import { businessDayDiff, businessDayEnd, businessDayStart, businessIsoDate, parseIsoDateOnly } from "@/lib/shared/business-date";
+import { businessDayEnd, businessDayStart, businessIsoDate, parseIsoDateOnly } from "@/lib/shared/business-date";
 import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 import { ensureConfigFresh, getConfig } from "@/server/services/system/config";
 import { ApiError } from "@/server/http/api";

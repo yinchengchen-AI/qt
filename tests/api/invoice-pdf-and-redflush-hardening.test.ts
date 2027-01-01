@@ -20,7 +20,6 @@ const TAG = `T9FX4-${Date.now().toString(36).toUpperCase()}`;
 let finance: SessionUser;
 let customerId = "";
 let contractId = "";
-let sequence = 0;
 
 beforeAll(async () => {
   const user = await prisma.user.findFirstOrThrow({
@@ -94,7 +93,6 @@ afterAll(async () => {
 });
 
 async function mkInvoice(label: string, amount: string, applicationNo?: string) {
-  sequence += 1;
   return prisma.invoice.create({
     data: {
       invoiceNo: `${TAG}-INV-${label}`, ...(applicationNo ? { applicationNo } : {}),
