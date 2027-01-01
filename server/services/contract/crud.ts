@@ -20,6 +20,7 @@ import { tryAutoPublish } from "./status";
 import { assertContractEditable } from "./policy";
 import { recordPrefillOutcome } from "@/server/services/ai/prefill-outcome";
 import { runWithKickScope } from "@/server/notifications/kick-scope";
+import { validateInstallmentPlanTotal } from "@/lib/contract/installment";
 
 function assertDateOrder(start?: string | Date | null, end?: string | Date | null, label = "服务"): void {
   if (!start || !end) return;
@@ -293,6 +294,8 @@ export async function createContract(user: SessionUser, input: ContractCreateInp
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `合同编号 ${input.contractNo} 已被使用`, 422);
   }
   assertTrustedLegacyAttachments(input.attachments ?? [], null);
+  const installmentError = validateInstallmentPlanTotal(input.installmentPlan, input.totalAmount, { allowEmpty: false });
+  if (installmentError) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, installmentError, 422);
   return runWithKickScope(() => prisma.$transaction(async (tx) => {
     const { taxAmount, amountExcludingTax } = calcTaxBreakdown(input.totalAmount, input.taxRate);
     let created;
@@ -439,6 +442,15 @@ export async function updateContract(user: SessionUser, id: string, input: Contr
     });
     if (user.roleCode !== "ADMIN" && locked.status !== "DRAFT") {
       throw new ApiError(ERROR_CODES.ENTITY_IMMUTABLE, "当前状态不可修改", 403);
+    }
+    const planTouched = input.installmentPlan !== undefined;
+    const effectivePlan = planTouched ? input.installmentPlan : locked.installmentPlan;
+    const effectiveTotal = input.totalAmount !== undefined ? input.totalAmount : locked.totalAmount.toString();
+    if (planTouched || (Array.isArray(effectivePlan) && effectivePlan.length > 0)) {
+      const installmentError = validateInstallmentPlanTotal(effectivePlan, effectiveTotal, {
+        allowEmpty: !planTouched && Array.isArray(effectivePlan) && effectivePlan.length === 0,
+      });
+      if (installmentError) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, installmentError, 422);
     }
 
     // 税额重算必须以事务内 locked 行为基准: 并发 PATCH (A 改总额 / B 改税率) 时,

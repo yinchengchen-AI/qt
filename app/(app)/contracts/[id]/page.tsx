@@ -34,6 +34,7 @@ import { formatCurrency } from "@/lib/shared/format";
 import { OperationTimeline } from "@/app/(app)/contracts/[id]/_components/operation-timeline";
 import { RiskReportView } from "@/app/(app)/contracts/_components/risk-report-view";
 import { EntityDeleteButton } from '@/components/business/entity-delete-button';
+import { InstallmentPlanSection } from "@/app/(app)/contracts/[id]/_components/installment-plan";
 
 const DESC_COL = { xs: 1, sm: 1, md: 2, lg: 2, xl: 3 } as const;
 
@@ -558,6 +559,7 @@ export default function ContractDetailPage() {
             { title: "备注", dataIndex: "remark", render: (v) => v || "—" },
             { title: "状态", dataIndex: "status", render: (_, r) => <StatusTag status={r.status as string} domain="contract" /> }
           ]} />
+          <InstallmentPlanSection plan={contract.installmentPlan} totalAmount={contract.totalAmount} />
         </ProCard>
       )
     },
