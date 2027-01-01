@@ -2,6 +2,32 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## 未发布（年度经营回顾全屏故事动画）
+
+新增数据驱动的年度经营回顾全屏故事动画与每年 1 月登录提醒机制（本地实现，尚未 bump 版本或部署；发版时由发布者归入对应版本号段落）。
+
+### 功能与口径
+
+- **路由与形态**：新增 `/annual-review/[year]`（位于 `app/(app)` 下继承登录与强制改密守卫，仅允许查看 `2000` 年至上一已结束自然年），10 幕约 116 秒全屏故事动画，深海军蓝 + 品牌蓝 + 香槟金舞台，纯 SVG + `requestAnimationFrame` 驱动数字滚动与图表生长，不引入新依赖、不渲染 MP4。支持播放/暂停、上一/下一幕、点进度段跳幕、重播、键盘方向键/空格/Esc、触屏横滑切幕；切后台自动暂停；`prefers-reduced-motion` 默认暂停并直接显示终值。舞台通过 React Portal 挂到 `document.body`，避免外层 `Content` 的 `.app-anim-in` 变换包含块导致 `position: fixed` 错位。
+- **每年自动循环**：每年东八区 `1 月 1 日 00:00:00.000` 至 `1 月 31 日 23:59:59.999` 自动开启上一自然年（2027-01 回顾 2026，2028-01 自动回顾 2027），不依赖 cron 或手工开关。窗口外不再自动弹窗，仍可从年度总结页头部按钮、右上角头像菜单或直达链接回放。
+- **提醒规则**：新增 `AnnualReviewUserState`（`(userId, reviewYear)` 唯一）。`GET /api/annual-review/prompt` 在窗口内以 `session.user.sessionVersion` 原子认领本会话一次提醒（同一登录会话刷新与并发不重复弹，跨设备一致）；点“稍后看”/X/Esc 仅跳过本次；到达最后一幕幂等写 `completedAt`、或点“本年不再提醒”写 `optOut=true` 后，本年度不再自动提醒，但不影响下一年度自动开启。与登录后 `AppRelease` 版本更新弹窗互斥：年度邀请优先，`AppRelease` 在邀请关闭后或无邀请时再弹（邀请接口异常静默放行旧弹窗）。
+- **数据与权限**：数据接口要求 `STATISTICS.READ`（复用现有资源，不改 `ROLE_PERMISSIONS` 矩阵、不动 DB `Role.permissions`）。所有具权限角色看**全公司**汇总、月度曲线、服务结构、区域与账龄；实名 Top5 客户与负责人金额榜仅不受行级限制的角色（`ADMIN/FINANCE/OPS`，`!isRowRestricted`）在服务端查询并返回，SALES/EXPERT 返回 `null` 且服务端不查询姓名，只看非个人集中度等汇总卡。服务端 10 分钟有界内存缓存仅按 `${year}:rank|agg` 两个变体缓存非用户聚合结果（最多 4 个 key），`viewer` 逐请求合并。
+- **业务口径**：区间统一用 `businessDayStart(y,1,1)` / `businessDayEnd(y,12,31)` 东八区边界，金额全程 `Prisma.Decimal`。新增客户按“历史首份有效合同（ACTIVE/CLOSED、非 0.01 占位、未软删）签日落在当年”计算（避免 2026-06 迁移补录导致 `createdAt` 虚增到两千余家），并与存量成交客户互斥加总成年度成交客户；服务类型按字典中文 `label` 合并展示（Top5 + 其余合计，不展示 `LEGACY-*` 原始编码）；实收按 `receivedAt` 统计 `CONFIRMED/RECONCILED`（排除 PLANNED 计划、退款、取消）；年末逾期应收在精确年末时点按有效分摊 + `COALESCE(confirmedAt,receivedAt)` cutoff 与 DQ 隔离回算（`getAnnualAgingAt` 抽出的共享纯 reducer `server/services/statistics/annual-aging.ts` 复用，原返回结构不变）。因续签关联 `renewedFromId` 历史覆盖不全，动画不展示续签指标。
+- **新增 API**：`GET /api/annual-review/prompt`、`POST /api/annual-review/state`（`start|complete|optOut`，strict Zod 拒绝越权字段）、`GET /api/annual-review/[year]`；统一返回 `Cache-Control: private, no-store`。
+
+### DB / Auth / Storage / 上线基线影响
+
+- **DB schema / migration**：新增 `prisma/schema.prisma` 模型 `AnnualReviewUserState` 与新迁移 `prisma/migrations/202701010001_annual_review_user_state`（排在 `202612311306` 之后，含 `pg_roles` 保护与 `GRANT ALL ON TABLE "AnnualReviewUserState" TO qt_app`，不改写任何已提交迁移）。
+- **Auth**：不修改 `authOptions` 或 JWT 签发逻辑，仅读取 session 回调已返回的 `session.user.sessionVersion`（`SessionUser` 类型新增可选字段）。**Storage**：无改动。无新增环境变量、在线参数或定时任务。
+- **上线基线提醒**：本功能按当前本地 HEAD 开发，依赖 `202612311300`–`202612311306` 迁移（`Payment.origin/confirmedAt`、`PaymentAllocation`）。本地 HEAD 与生产当前部署版本之间还隔着多个提交与上述 7 个迁移，标准部署会把它们一并带上生产；发版部署前必须先备份生产库并跑 `prisma migrate status` 检查 drift。
+
+### 本地验证结果（2027-01-01）
+
+- `npm run typecheck`：PASS（0 error）；`npm run lint`：PASS（0 error / 0 warning）；`SKIP_ENV_VALIDATION=1 npm run build`：PASS（编译成功，146 个静态页生成，新增页面与 3 个 API 均进入动态路由清单）。
+- 迁移：本地隔离库 `qt_biz_ci_test` 经 `bash scripts/shared/migrate-deploy.sh` 应用到第 **74** 个迁移，含 `qt_app` GRANT；另在全新空库完整重放 **74/74** 迁移通过，以 `SET LOCAL ROLE qt_app` 实测新表 `INSERT/UPDATE/SELECT` 正常并 `ROLLBACK` 零残留（临时验证库验证后已删除）。历史迁移文件未改一字节。
+- 全量 Vitest（显式 `DATABASE_URL` 指向 `/qt_biz_ci_test`）：**315 个测试文件、2,330 个用例全部通过（0 failed、0 skipped）**；其中本次新增 5 个 Vitest 文件、28 个用例（含 12 并发原子认领只放行 1 次、首签抗迁移、`PaymentAllocation` 优先于 `invoiceId`、`COALESCE(confirmedAt, receivedAt)` 年末 cutoff、SALES 全公司汇总一致且实名零泄漏）。
+- Playwright（独立端口启动绑定 `/qt_biz_ci_test` 的隔离服务，不碰 `:3000` 既有服务）：新增 `30-annual-review.spec.ts` 在 chromium 全量 **7 个通过**，ipad-portrait / iphone-13 各执行 2 个、共 **11 passed**（其余 10 个为限定桌面验证的主动 skip，三项目 `exit=0`）。另用脚本在 1440×900 与 390×844 对 10 幕逐幕满进度截图与几何检查：**0 横向溢出、0 按钮重叠、滚到底正文不被底栏遮挡、0 `pageerror`**，并已人工目检截图。全程未连接或写入生产数据库。
+
 ## v0.31.1(2026-12-31)消息归档 qt_app GRANT 权限回填热修
 
 v0.31.0 上线后巡检发现并确认一个上线前即存在的生产数据库表级权限缺陷：`MessageArchive` 表自 `20260801132739_message_archive` 建表以来漏了对应用运行时账号 `qt_app` 授权，导致定时消息归档与管理端消息归档查询报 `42501`。本版仅新增一个幂等 `GRANT` 回填迁移修复权限，**不改写任何已提交迁移，不改表结构、业务数据、认证或存储，也不触碰 `Role.permissions`**。

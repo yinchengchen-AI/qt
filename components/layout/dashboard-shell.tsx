@@ -1,7 +1,7 @@
 
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useUnreadCount } from "@/lib/message/unread";
 import { useMessageRealtime } from "@/lib/client/use-message-realtime";
 import { NotificationDrawer } from "@/components/layout/notification-drawer";
@@ -17,6 +17,7 @@ import {
   Dropdown,
   Badge,
   Drawer,
+  Tag,
   Typography,
   theme,
   type MenuProps
@@ -29,15 +30,21 @@ import {
   UserOutlined,
   DownOutlined,
   FileTextOutlined,
+  PlayCircleOutlined,
 } from "@ant-design/icons";
 import type { RoleCode } from "@/lib/types/enums";
-import { ACTION, RESOURCE, type Action, type Resource } from "@/lib/shared/permissions";
+import { ACTION, RESOURCE, hasPermissionInList, type Action, type Resource } from "@/lib/shared/permissions";
 import { MENU, filterMenu, findSelectedKey, type MenuItem } from "./menu-config";
 import { useResponsive } from "@/lib/client/use-breakpoint";
 import { ROLE_LABEL } from "@/lib/shared/status";
 import { ReleasePopup, type ReleasePopupData } from "@/components/layout/release-popup";
 import { GlobalSearch } from "@/components/layout/global-search";
 import { RouteHistoryTracker } from "@/components/layout/route-history-tracker";
+import { AnnualReviewPrompt } from "@/components/layout/annual-review-prompt";
+import { fetchApiData } from "@/lib/client/fetch-api";
+import { postAnnualReviewState } from "@/lib/client/annual-review-client";
+import { maxAnnualReviewYear } from "@/lib/annual-review/campaign";
+import type { AnnualReviewPromptData } from "@/lib/types/annual-review";
 
 const { Sider, Header, Content } = Layout;
 const { Text } = Typography;
@@ -92,6 +99,31 @@ export function DashboardShell({ user, children }: Props) {
   // (release=null + open=false 表示没有未读 / 已关闭)
   const [pendingRelease, setPendingRelease] = useState<ReleasePopupData | null>(null);
   const [releasePopupOpen, setReleasePopupOpen] = useState(false);
+  // 年度经营回顾邀请：优先于 AppRelease 弹窗展示，避免两个 Modal 叠加
+  const canViewAnnualReview = hasPermissionInList(user.permissions, RESOURCE.STATISTICS, ACTION.READ);
+  const hasAppReleaseRead = hasPermissionInList(user.permissions, RESOURCE.APP_RELEASE, ACTION.READ);
+  const {
+    data: annualPrompt,
+    error: annualPromptError,
+    mutate: mutateAnnualPrompt
+  } = useSWR<AnnualReviewPromptData>(
+    canViewAnnualReview ? "/api/annual-review/prompt" : null,
+    (url: string) => fetchApiData<AnnualReviewPromptData>(url),
+    { shouldRetryOnError: false, revalidateOnFocus: false }
+  );
+  const annualPromptSettled = !canViewAnnualReview || annualPrompt !== undefined || annualPromptError !== undefined;
+  const [annualPromptDismissed, setAnnualPromptDismissed] = useState(false);
+  const releaseCheckStartedRef = useRef(false);
+  const navigatingToReviewRef = useRef(false);
+  const isAnnualReviewRoute = pathname.startsWith("/annual-review/");
+  // 派生展示状态：数据到达与开弹窗在同一帧生效，避免与 ReleasePopup 的 effect 抢跑/取消竞争
+  const annualPromptOpen = Boolean(
+    annualPrompt?.shouldPrompt && !annualPromptDismissed && !isAnnualReviewRoute
+  );
+  const annualReviewMenuYear = annualPrompt?.reviewYear ?? maxAnnualReviewYear();
+  const annualMenuHighlight = Boolean(
+    annualPrompt?.showMenuEntry && !annualPrompt.state.completedAt && !annualPrompt.state.optOut
+  );
 
   const { key: selectedKey, open: defaultOpen } = useMemo(
     () => findSelectedKey(pathname),
@@ -135,12 +167,18 @@ export function DashboardShell({ user, children }: Props) {
   // 全局唯一 SSE 协调器: 未读红点 + 已挂载消息列表缓存同步 (页面与抽屉共用)。
   useMessageRealtime();
 
-  // 拉取"未读首发"AppRelease,登录后弹窗。
-  // 设计取舍:
-  //  - 仅在 mount 时拉一次(本 layout 在路由间复用,避免每次切页都打接口)
+  // 拉取"未读首发"AppRelease,登录后弹窗（年度回顾邀请关闭后或无邀请时才弹）：
+  //  - 仅检查一次（releaseCheckStartedRef 防切页重开，本 layout 在路由间复用）
   //  - 静默失败:接口 500/超时不能让 layout 整个崩;忽略即可
-  //  - 跟现有消息 unread 轮询不同步:release 是低频操作(管理员手动发布),不需要轮询
   useEffect(() => {
+    if (releaseCheckStartedRef.current) return;
+    if (!annualPromptSettled || annualPromptOpen) return;
+    if (isAnnualReviewRoute) {
+      if (navigatingToReviewRef.current) releaseCheckStartedRef.current = true;
+      return;
+    }
+    releaseCheckStartedRef.current = true;
+    if (!hasAppReleaseRead) return;
     let cancelled = false;
     (async () => {
       try {
@@ -158,7 +196,7 @@ export function DashboardShell({ user, children }: Props) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [annualPromptSettled, annualPromptOpen, hasAppReleaseRead, isAnnualReviewRoute]);
 
   const { data: releaseLatest, mutate: mutateReleaseLatest } = useSWR<{
     code: number;
@@ -188,6 +226,24 @@ export function DashboardShell({ user, children }: Props) {
       disabled: true
     },
     { type: "divider" },
+    ...(canViewAnnualReview
+      ? [
+          {
+            key: "annual-review",
+            icon: <PlayCircleOutlined />,
+            label: (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 148, justifyContent: "space-between" }}>
+                <span>{annualReviewMenuYear} 年度回顾</span>
+                {annualMenuHighlight ? <Tag color="gold" style={{ marginInlineEnd: 0 }}>1月专题</Tag> : null}
+              </span>
+            ),
+            onClick: () => {
+              navigatingToReviewRef.current = true;
+              router.push(`/annual-review/${annualReviewMenuYear}`);
+            }
+          }
+        ]
+      : []),
     {
       key: "releases",
       icon: <FileTextOutlined />,
@@ -529,7 +585,7 @@ export function DashboardShell({ user, children }: Props) {
       {/* 登录后弹窗:展示未读 AppRelease */}
       <ReleasePopup
         release={pendingRelease}
-        open={releasePopupOpen && !!pendingRelease}
+        open={releasePopupOpen && !!pendingRelease && !annualPromptOpen && !isAnnualReviewRoute}
         onClose={async () => {
           // 关闭语义:打 /read 接口 + 清本地状态,避免下次刷新还弹同一条
           if (pendingRelease) {
@@ -544,6 +600,23 @@ export function DashboardShell({ user, children }: Props) {
           }
           setReleasePopupOpen(false);
           setPendingRelease(null);
+        }}
+      />
+
+      <AnnualReviewPrompt
+        open={annualPromptOpen && !!annualPrompt}
+        year={annualReviewMenuYear}
+        userName={user.name || user.employeeNo}
+        onLater={() => setAnnualPromptDismissed(true)}
+        onWatch={() => {
+          navigatingToReviewRef.current = true;
+          setAnnualPromptDismissed(true);
+          void postAnnualReviewState(annualReviewMenuYear, "start").catch(() => {});
+          router.push(`/annual-review/${annualReviewMenuYear}`);
+        }}
+        onOptOut={async () => {
+          await postAnnualReviewState(annualReviewMenuYear, "optOut");
+          await mutateAnnualPrompt();
         }}
       />
 
@@ -601,9 +674,11 @@ const CRUMB_LABEL: Record<string, string> = {
 };
 
 function Crumbs({ pathname, compact }: { pathname: string; compact?: boolean }) {
-  const override = pathname.startsWith("/announcements/")
-    ? ["通知中心", "公告详情"]
-    : BREADCRUMB_OVERRIDE[pathname];
+  const override = pathname.startsWith("/annual-review/")
+    ? ["统计分析", "年度回顾"]
+    : pathname.startsWith("/announcements/")
+      ? ["通知中心", "公告详情"]
+      : BREADCRUMB_OVERRIDE[pathname];
   const parts = override ?? pathname.split("/").filter(Boolean);
   if (parts.length === 0) {
     return <Text type="secondary">工作台</Text>;

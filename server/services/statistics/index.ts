@@ -17,6 +17,11 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import { getEffectivePaidByInvoiceIds } from "@/server/services/payment/allocation";
 import { calculateAgingForDate } from "@/lib/invoice/aging-calc";
 import { calculateAgingBatch } from "@/server/services/statistics/aging-batch";
+import {
+  emptyAnnualAgingSummary,
+  summarizeAnnualAgingRows,
+  toAnnualAgingData
+} from "@/server/services/statistics/annual-aging";
 import type { AnnualAgingData } from "@/lib/types/annual-summary";
 import {
   AGING_BUCKET_KEYS,
@@ -25,9 +30,7 @@ import {
   type ReceivablePosition
 } from "@/lib/types/aging";
 import {
-  bucketOfOverdueDays,
   classifyDueReceivable,
-  daysBetweenUtcCalendar,
   summarizeReceivableClasses,
   type DueReceivableClass
 } from "./receivable-position";
@@ -41,11 +44,6 @@ function dateWhere(range: DateRange, _fieldName: "actualIssueDate" | "receivedAt
   if (range.from) w.gte = range.from;
   if (range.to) w.lte = range.to;
   return w;
-}
-
-/** 按 UTC 日历日计算两个 Date 之间的整数天数,避免 86400_000 ms 法在 DST/时区边界差一天 */
-function daysBetween(later: Date, earlier: Date): number {
-  return daysBetweenUtcCalendar(later, earlier);
 }
 
 // 1. 总览：合同额 / 已开票额 / 已回款额 / 未回款额
@@ -259,11 +257,6 @@ export type AgingResult = {
   basisUsed: "issue" | "due";
   dataQualityExcluded: DataQualityExcluded;
 };
-
-function bucketOf(days: number): AgingBucketKey {
-  // 所有调用方均已排除基准日晚于 asOf 的记录（days >= 0）
-  return bucketOfOverdueDays(days);
-}
 
 /** 时点应收明细条目：cls.kind !== "skip"（已纳入 position 统计的发票），供 Dashboard 同源下钻使用。 */
 export type ReceivablePositionEntry = {
@@ -797,15 +790,6 @@ export async function getAgingTrend(
 // 年度总结专用:精确到 asOf 时刻的逾期应收,不把当前时刻扩张到 UTC 日末。
 export async function getAnnualAgingAt(user: SessionUser, asOf: Date): Promise<AnnualAgingData> {
   requirePermission(user.roleCode, RESOURCE.STATISTICS, ACTION.READ);
-  const empty: AnnualAgingData = {
-    buckets: { "0-30": 0, "31-60": 0, "61-90": 0, "90+": 0 },
-    totalReceivable: 0,
-    over90Amount: 0,
-    over90Ratio: 0,
-    dataQualityExcludedAmount: 0,
-    dataQualityExcludedInvoiceCount: 0,
-    customers: []
-  };
   const invoices = await prisma.invoice.findMany({
     where: {
       deletedAt: null,
@@ -822,63 +806,13 @@ export async function getAnnualAgingAt(user: SessionUser, asOf: Date): Promise<A
       dueDate: true
     }
   });
-  if (invoices.length === 0) return empty;
+  if (invoices.length === 0) return toAnnualAgingData(emptyAnnualAgingSummary());
 
   const [dqMap, paidMap] = await Promise.all([
     getOpenAgingExcludedIssues(invoices.map((invoice) => invoice.id)),
     getEffectivePaidByInvoiceIds(prisma, invoices.map((invoice) => invoice.id), { confirmedOrReceivedLte: asOf }),
   ]);
-  const customerMap = new Map<string, { name: string; total: Prisma.Decimal; over90: Prisma.Decimal; count: number }>();
-  let dataQualityExcludedAmount = new Prisma.Decimal(0);
-  let dataQualityExcludedInvoiceCount = 0;
-
-  for (const invoice of invoices) {
-    const basisDate = invoice.dueDate ?? invoice.actualIssueDate;
-    if (!basisDate) continue;
-    const remaining = new Prisma.Decimal(invoice.amount).minus(paidMap.get(invoice.id) ?? 0);
-    if (remaining.lessThanOrEqualTo(0.01)) continue;
-    if (asOf.getTime() < new Date(basisDate).getTime()) continue;
-    if (dqMap.get(invoice.id)?.length) {
-      dataQualityExcludedAmount = dataQualityExcludedAmount.plus(remaining);
-      dataQualityExcludedInvoiceCount += 1;
-      continue;
-    }
-    const days = daysBetween(asOf, new Date(basisDate));
-    const bucket = bucketOf(days);
-    const key = bucket === "0-30" ? "0-30" : bucket === "31-60" ? "31-60" : bucket === "61-90" ? "61-90" : "90+";
-    empty.buckets[key] = round2(new Prisma.Decimal(empty.buckets[key]).plus(remaining));
-    const customer = customerMap.get(invoice.customerId) ?? {
-      name: invoice.customerName,
-      total: new Prisma.Decimal(0),
-      over90: new Prisma.Decimal(0),
-      count: 0
-    };
-    customer.total = customer.total.plus(remaining);
-    if (key === "90+") customer.over90 = customer.over90.plus(remaining);
-    customer.count += 1;
-    customerMap.set(invoice.customerId, customer);
-  }
-
-  empty.totalReceivable = round2(
-    new Prisma.Decimal(empty.buckets["0-30"])
-      .plus(empty.buckets["31-60"])
-      .plus(empty.buckets["61-90"])
-      .plus(empty.buckets["90+"])
-  );
-  empty.over90Amount = empty.buckets["90+"];
-  empty.over90Ratio = empty.totalReceivable > 0
-    ? round2(new Prisma.Decimal(empty.over90Amount).div(empty.totalReceivable).mul(100))
-    : 0;
-  empty.dataQualityExcludedAmount = round2(dataQualityExcludedAmount);
-  empty.dataQualityExcludedInvoiceCount = dataQualityExcludedInvoiceCount;
-  empty.customers = [...customerMap.entries()].map(([key, row]) => ({
-    key,
-    name: row.name,
-    totalReceivable: round2(row.total),
-    over90Amount: round2(row.over90),
-    invoiceCount: row.count
-  })).sort((a, b) => b.totalReceivable - a.totalReceivable || a.name.localeCompare(b.name, "zh-CN"));
-  return empty;
+  return toAnnualAgingData(summarizeAnnualAgingRows({ invoices, paidMap, dqMap, asOf }));
 }
 
 // 4. Top 客户（按合同额 / 回款额）

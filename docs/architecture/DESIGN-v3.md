@@ -22,7 +22,7 @@ qt-biz 是杭州企泰安全科技的单机自托管内部业务系统，核心�
 - 工作台（`/dashboard`）与全局搜索（顶栏/内容区搜索条）。
 - 业务：客户管理、合同工作台、合同管理。
 - 财务：开票管理、回款管理、对账中心（银行流水导入与匹配）。
-- 统计分析：总览、年度总结、账龄分析、业绩排行、异常数据。
+- 统计分析：总览、年度总结、年度经营回顾全屏故事动画（`/annual-review/[year]`）、账龄分析、业绩排行、异常数据。
 - 通知中心：消息与公告统一入口 `/messages`；更新日志通过右上角头像菜单进入 `/releases`。
 - 员工管理与系统治理：员工、角色权限、部门、系统概览、字典与参数、审计日志、回收与归档、AI 用量与任务。
 
@@ -179,6 +179,7 @@ app/(app)/** page.tsx（RSC 壳或薄客户端页）
 | 附件与 OCR | `Attachment`（objectKey 唯一、可空 contract/invoice/employeeProfile 外键、category、isDeliverable、软删）、`ContractOcrResult`（按内容 sha + 用途 + pipeline 版本缓存页文本） |
 | 消息与公告 | `Message`（原生 `MessageType`、`entityKey` 去重、readAt、软删 deletedAt）、`MessageArchive`（只追加归档表）、`MessagePreference`（按用户+类型启停，后端/接口在用，`/messages` 页面刻意不展示订阅设置入口）、`Announcement`、`AnnouncementRead` |
 | 发布与审计 | `AppRelease`、`AppReleaseRead`、`OperationLog`（before/after diff + IP/UA/requestId/method/path/status） |
+| 年度回顾状态 | `AnnualReviewUserState`（`(userId, reviewYear)` 唯一，记录 `lastPromptedSessionVersion`、`startedAt`、`completedAt`、`optOut`；FK 随 User 级联删除，不写软删与操作审计） |
 | 字典与治理 | `Dictionary`（`(category, code)` 唯一）、`SystemConfig`（白名单参数覆盖 JSON）、`JobRun`（任务执行记录）、`ArchiveBatch`（审计归档包元数据与 sha256） |
 | 统计/风险/AI 派生 | `AgingSnapshot`、`RiskScoreSnapshot`、`AiUsageLog`、`AiUsageDailyStat`、`AiResponseCache`、`AiTask` |
 
@@ -360,9 +361,18 @@ CANCELLED、REFUNDED 为终态
 | 工作台 `/dashboard` | 区间流量（新签/开票净额/回款、上一等长区间对比、趋势）+ 时点应收三类构成 + 生效合同履约（开票/回款进度）+ 风险行动 + 客户贡献；应收时点取解析后区间止点 `resolved.to`（预设区间即当前时刻），应收卡片与 `GET /api/dashboard/drilldown`（bucket `all/overdue/not-due/dq/...`）按同一时点计算，自定义历史区间后来才到账的回款不提前扣减 |
 | 总览 `/statistics/overview`（`/statistics` 重定向至此） | 区间流量 KPI、同群新签转化（这批合同后续累计开票/回款）、区域/客户贡献（Top 10 + 其余合计行与总盘对账）、客户类型/规模画像、逾期速览；`GET /api/statistics/drilldown` 支持客户或区域过滤（互斥） |
 | 年度总结 `/statistics/annual-summary` | 指定自然年公司/个人年度同比、月度趋势、新签与续签拆分、Top5 客户集中度、团队/客户/区域/服务类型、期末逾期应收与 DQ 隔离提示；导出 Excel 明细/汇总与浏览器打印 PDF；附白名单事实的 AI 经营解读 |
+| 年度经营回顾 `/annual-review/[year]` | 全屏分幕故事动画（10 幕，约 116 秒，Portal 挂 `document.body`），全公司年度同比、月度趋势与峰值、首签/存量客户拆分、服务 label 合并、区域覆盖、团队/客户榜（实名榜分级）、回款季度与年末逾期四桶；详见下方约定 |
 | 账龄分析 `/statistics/aging` | `basis=due`（默认，`dueDate ?? actualIssueDate`）或 `issue`（`actualIssueDate`）；只把已到基准日且未收 >0.01 的有效已开发票放进逾期四桶，支持桶/客户/负责人/合同/最低金额筛选。Tab：明细（发票号旁有催收直达链接）、按客户、按业务人员、未开票合同。未开票合同 Tab 判定为 `ACTIVE` 且 `INVOICE_ISSUED_AMOUNT_STATUSES`（`ISSUED`+`RED_FLUSHED`）净额 ≤ `MONEY_TOLERANCE`（0.01），按签订日东八区 `businessDayDiff` 计算 `daysSinceSign`，`daysSinceSign > thresholdDays` 标超期；`thresholdDays` 未显式传时读在线 `linkage.noInvoiceDays`（UI 不传死 30，显式 query 支持 1～365），并透传共享 `customerId/ownerUserId/contractId`（与统计 owner 隔离取交集）。近 30 天趋势全局角色可读 `AgingSnapshot`（缺失日实时回算），SALES/EXPERT 为保行范围恒实时计算。页面 `position` 字段固定给 due 口径三类应收全量位置，不受分页和桶筛选影响。统计路由数值 query 参数统一在 `lib/validators/statistics.ts` / `lib/validators/invoice-dq.ts` 用 Zod `coerce.number().finite().int()` 与范围校验，NaN/负数/越界一律返回 400 |
 | 业绩排行 `/statistics/performance` | `dimension=owner`（负责人）、`signer`（签约人，默认）、`region`（区域，剔除“未填写”排行行但脚注展示未填写客户数）；指标合同额/已开票/已回款/合同数；区间 month/quarter/year 或自定义；点击行开明细抽屉或区域客户跳转；导出 xlsx 和打印 HTML（浏览器另存 PDF），需 `STATISTICS.EXPORT` |
 | 异常数据 `/statistics/data-quality` | 展示 `OPEN/RESOLVED` 记录、问题发票数和涉及金额，无逐条手工“标记已处理”按钮。四类 `issueCode`：`PENDING_INVOICE_NO`（占位发票号，隔离账龄）、`NO_INVOICE_REQUIRED`（内部无票收据，隔离）、`INVALID_AGING_DATE`（异常账龄日期，隔离）、`DUPLICATE_INVOICE_NO`（历史重复号，**只打标不隔离**）。具 `INVOICE.UPDATE` 且角色为 `ADMIN/FINANCE` 的用户可见“重新检测数据质量”：先调 `POST /api/statistics/invoice-data-quality/reclassify`（`apply:false` 默认预览、零写入），弹窗展示现有 OPEN 与目标命中汇总及将新增/重开/自动关闭/明细更新条数，确认后 `apply:true` 在 Serializable 事务内重读最新数据原子写入并刷新列表与卡片，写 `INVOICE_DQ_RECLASSIFY` 审计（含 before/after OPEN 汇总）。CLI `scripts/data-quality/classify-invoice-dq.ts` 与在线 service 共用 `lib/invoice/data-quality.ts` 分类与规划函数；`backfill-invoice-dq-dates.ts` 仅处理 `OPEN INVALID_AGING_DATE` 的 `ISSUED` 发票，只覆盖早于 2000-01-01 的异常日期字段（不改正常字段），事务内行锁重读后更新、关闭仍异常的 OPEN 问题并写 `INVOICE_DQ_DATE_BACKFILL` 审计 |
+
+#### 年度经营回顾动画与登录提醒（`server/services/annual-review/`）
+
+- **活动窗口**：每年东八区 `1 月 1 日 00:00:00.000` 至 `1 月 31 日 23:59:59.999` 自动开启上一自然年（`getAnnualReviewWindow`，固定 +08:00 计算，不依赖服务器/浏览器时区，也不依赖 cron）。仅允许回放 `2000` 年至 `当前东八年 - 1` 的已结束自然年；窗口外取消自动弹窗，保留年度总结页按钮、头像菜单与直达 URL 回放。
+- **按登录会话提醒一次**：`GET /api/annual-review/prompt` 读取 `(userId, reviewYear = 当前东八年 - 1)` 行；当窗口内、`STATISTICS.READ` 有效、`completedAt IS NULL`、`optOut = false` 且 `lastPromptedSessionVersion !== session.user.sessionVersion` 时，以带 `OR(lastPromptedSessionVersion IS NULL, != sessionVersion)` 的 `updateMany` 原子认领（行不存在并发 `create` 撞 P2002 安全返回 false），保证同一登录会话内刷新、StrictMode 双调用与并发请求只有一次返回 `shouldPrompt: true`。认领后立即返回弹窗所需 DTO，前端用派生状态 `open = shouldPrompt && !dismissed` 展示，与 `ReleasePopup` 互斥（年度邀请优先，关闭后再弹更新记录；邀请接口失败静默放行）。
+- **完成与 opt-out 按年隔离**：`POST /api/annual-review/state` 支持 `start`/`complete`/`optOut`，首次时间戳通过「先确保行存在、再带 `IS NULL`/`optOut=false` 条件 `updateMany`」保证只写第一次；到达末幕前端幂等上报 `complete`，看完或“本年不再提醒”只结束当前 `reviewYear` 的自动提醒，下一年度自动重新开启。无 `STATISTICS.READ` 时 prompt 接口返回 HTTP 200 `canView=false/shouldPrompt:false`（不刷 403、不落状态行），状态写入接口不校验统计权限但严格只写本人行。
+- **全公司汇总 + 榜单分级**：年度回顾不看个人 `ownerEq`，所有持 `STATISTICS.READ` 用户拿到同一套全公司 `kpis/series`；实名 `topCustomers` 与 `teams.topOwners` 仅对 `!isRowRestricted(user)`（ADMIN/FINANCE/OPS）查询并返回，SALES/EXPERT 为 `null` 且不查询姓名，展示公司集中度/户均等非个人指标。服务端 10 分钟有界 Map 缓存（key 仅 `${year}:rank|agg` 两种、最多 4 项），`viewer` 逐请求注入；响应头 `Cache-Control: private, no-store`。
+- **特有口径**：首签客户 = 当年有有效合同客户集 `∩` 非（年初前有效合同客户集），存量成交 = 当年有效成交 − 首签（两者互斥加总 = 成交客户）；上年首签 = 年初前客户集 − 上年年初前客户集，刻意避开 2026-06 历史迁移造成的 `Customer.createdAt` 虚高。服务类型按字典中文 `label` 合并并取 Top5 + `其余类型合计`（不出现 `LEGACY-*` code）；不展示 `renewedFromId` 续签指标（历史关联不全）。年末逾期应收与 `getAnnualAgingAt` 共用纯 reducer `summarizeAnnualAgingRows`，时点精确取 `businessDayEnd(year,12,31)`，已收按完整 `PaymentAllocation` 优先/回退与 `COALESCE(confirmedAt, receivedAt)` cutoff 计算。
 
 账龄计算真源为纯函数 `lib/invoice/aging-calc.ts#calculateAgingForDate`：先确定基准日，再排除 `actualIssueDate > asOfEnd` 的历史未来开票行（`actualIssueDate=null` 仍按既定基准 fallback）、未到基准日与剩余 `<=0.01` 行，最后隔离 OPEN DQ 并进入四桶；每张票的 `remaining` 只四舍五入一次，再以 Decimal 累计主桶、DQ 金额/票数/byCode。旧私有 `getInvoiceAgingForDate` 曾把 DQ 判断放在基准日判断之前并使用 UTC 日末，已随这次同源改造移除；`position/positionEntries` 仍保留固定 due 基准、DQ 优先且包含未到期票的独立三类口径。
 
@@ -497,6 +507,7 @@ AI 是可选增强，不是主流程硬依赖：
 | 统计 | `/api/statistics/` 下：`overview`、`drilldown`、`invoice-aging`、`aging/by-customer`、`aging/by-owner`、`aging/trend`、`aging/uninvoiced-contracts`、`performance`、`performance/pdf`、`employee-performance`、`employee-performance/by-signer`、`employee-performance/detail`、`annual-summary`、`annual-summary/export`、`annual-summary/pdf`、`top-customers`、`by-region`、`export`、`ai-report`、`invoice-data-quality`（除标注外均为 GET）、`POST /api/statistics/invoice-data-quality/reclassify`（需 `INVOICE.UPDATE` 且 `ADMIN/FINANCE`）。`invoice-aging` 与两个 aging 维度支持严格真实日期 `asOf`（东八区日末），两个维度均支持 `minAmount` 合计过滤与 1～1000 `limit` |
 | 消息/公告 | `GET /api/messages`、`PATCH/DELETE /api/messages/[id]`、`POST /api/messages/mark-all-read`、`batch`、`read/clear`（后两个完整前缀 `/api/messages/`）；`GET /api/messages/unread-count`、`unread-summary`、`stream`；兼容接口 `/api/messages/preferences`、`archive`、`archive/[id]/restore`、`recycle`、`[id]/restore`、`[id]/purge`；`GET/POST /api/announcements`、`GET/PATCH/DELETE /api/announcements/[id]`、`POST /api/announcements/[id]/read`、`GET /api/announcements/[id]/reads`、`GET /api/announcements/pinned` |
 | 发布日志 | `GET /api/app-releases`、`latest`、`[id]`；`POST /api/app-releases/[id]/read`、`/api/app-releases/read-all`；`GET /api/app-releases/[id]/read-stats`（发布内容只读） |
+| 年度回顾 | `GET /api/annual-review/prompt`、`POST /api/annual-review/state`、`GET /api/annual-review/[year]`（除 `state` 仅写本人提示状态外，均要求 `STATISTICS.READ`；`[year]` 限已结束自然年） |
 | 文件 | `POST /api/files/presign-upload`、`PUT /api/files/upload/[id]`、`POST /api/files/[id]/presign-download`、`GET /api/files/raw/[id]`、`DELETE /api/files/[id]` |
 | 用户/角色/部门/档案 | `GET/POST /api/users`，`GET/PATCH/DELETE /api/users/[id]`、`POST /api/users/[id]/reset-password`、`toggle-status`（POST 完整前缀 `/api/users/[id]/`）；`POST /api/admin/users/[id]/kick-sessions`；`GET /api/users/[id]/profile`、`GET/PATCH /api/users/[id]/with-profile`；`GET/POST /api/roles`、`GET/PATCH/DELETE /api/roles/[id]`（POST 被 service 拒）；`GET/POST /api/departments`、`GET/PATCH/DELETE /api/departments/[id]`、`POST /api/departments/[id]/move`；`GET /api/certificates/expiring` |
 | 字典与参数 | `GET/POST /api/dictionaries` 及 `/api/dictionaries/` 下 `batch-status`、`reorder`、`export`、`import-template`、`import/preview`、`import/commit`、`[id]/usages`，以及 `GET/PATCH/DELETE /api/dictionaries/[id]`；`GET/PUT /api/system/config`、`POST /api/system/config/reset`；`GET /api/divisions` |

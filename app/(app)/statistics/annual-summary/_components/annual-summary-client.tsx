@@ -23,6 +23,7 @@ import {
   FilePdfOutlined,
   FileTextOutlined,
   MoneyCollectOutlined,
+  PlayCircleOutlined,
   TeamOutlined
 } from "@ant-design/icons";
 import dayjs from "dayjs";
@@ -37,6 +38,7 @@ import { formatCompact, formatCurrency, formatDate, formatDateTime } from "@/lib
 import { ACTION, RESOURCE } from "@/lib/shared/permissions";
 import { openPrintWindow } from "@/lib/client/print-client";
 import { useResponsive } from "@/lib/client/use-breakpoint";
+import { getSummaryReviewTargetYear } from "@/lib/annual-review/campaign";
 import type {
   AnnualCustomerRow,
   AnnualOwnerRow,
@@ -117,6 +119,10 @@ export function AnnualSummaryClient() {
   const canExport = Boolean(session?.user.permissions.some((permission) =>
     permission.resource === RESOURCE.STATISTICS && permission.actions.includes(ACTION.EXPORT)
   ));
+  const canViewAnnualReview = Boolean(session?.user.permissions.some((permission) =>
+    permission.resource === RESOURCE.STATISTICS && permission.actions.includes(ACTION.READ)
+  ));
+  const reviewTargetYear = getSummaryReviewTargetYear(year);
 
   const download = async () => {
     setExporting(true);
@@ -231,6 +237,16 @@ export function AnnualSummaryClient() {
               disabledDate={(value) => value.year() < 2000 || value.year() > currentYear}
               aria-label="选择年度"
             />
+            {canViewAnnualReview ? (
+              <Button
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                href={`/annual-review/${reviewTargetYear}`}
+                aria-label={`观看 ${reviewTargetYear} 年度回顾`}
+              >
+                观看 {reviewTargetYear} 年度回顾
+              </Button>
+            ) : null}
             {canExport ? <Button icon={<FilePdfOutlined />} onClick={print}>导出 PDF</Button> : null}
             {canExport ? <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void download()}>导出 Excel</Button> : null}
           </Space>

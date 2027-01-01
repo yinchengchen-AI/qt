@@ -116,6 +116,7 @@ model User {
   dunningNotes           DunningNote[]
   publishedReleases      AppRelease[]         @relation("AppReleasePublishUser")
   releaseReads           AppReleaseRead[]
+  annualReviewStates     AnnualReviewUserState[]
   profile                EmployeeProfile?
   passwordResetTokens    PasswordResetToken[]
 
@@ -1010,6 +1011,29 @@ model AppReleaseRead {
   @@unique([userId, releaseId])
   @@index([userId, readAt])
   @@index([releaseId])
+}
+
+/// 年度经营回顾按「用户 × 回顾年份」隔离的登录提醒/观看状态。
+/// - 每次新登录会话用 sessionVersion 去重，刷新与并发请求不重复弹；
+/// - completedAt / optOut 只结束本年度回顾的自动提醒，下一年度自动重新开始；
+/// - 不挂软删、不写操作审计（与 AppReleaseRead 同为轻量用户回执）。
+model AnnualReviewUserState {
+  id                         String    @id @default(cuid())
+  userId                     String
+  reviewYear                 Int
+  lastPromptedSessionVersion Int?
+  lastPromptedAt             DateTime? @db.Timestamptz(6)
+  startedAt                  DateTime? @db.Timestamptz(6)
+  completedAt                DateTime? @db.Timestamptz(6)
+  optOut                     Boolean   @default(false)
+  optedOutAt                 DateTime? @db.Timestamptz(6)
+  createdAt                  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt                  DateTime  @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, reviewYear])
+  @@index([reviewYear])
 }
 
 // =====================================================

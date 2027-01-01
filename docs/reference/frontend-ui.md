@@ -104,6 +104,7 @@
 - 工具栏、分段选择器、图标按钮、分页器、徽章、抽屉头部按钮要有稳定最小尺寸，加载态切换文案（如“加载中…”、数字徽标变化）不能撑得工具栏乱跳。参考 `mobile-bottom-nav.tsx` 的固定底栏 + `env(safe-area-inset-bottom)` 占位与 `DashboardShell` 给内容底部预留安全区。
 - 骨架屏与正式内容保持相近高度，减少布局跳动；图表容器给明确高度（`chartHeight` 或固定 minHeight），空数据用 `EmptyState` 填满同高度，避免图表从无到有把下方表格推下去。
 - 表格列宽按内容类型给稳定值（编号 150～180、金额 130～150、状态 100～130、日期 120～180），金额使用 `CurrencyCell` 保证小数点对齐。
+- **全屏沉浸式覆盖层要用 Portal**：`DashboardShell` 的 `<Content className="app-anim-in">` 动画 `fill-mode: both` 会永久保留 `transform`，使内部 `position: fixed` 以 `Content` 而非浏览器视口为包含块（顶部偏移一个 Header 高度、侧栏压不住）。需要覆盖整个后台的全屏播放器（如 `app/(app)/annual-review/[year]`）应 `createPortal(..., document.body)` 并配 `100dvh` + 安全区；弹层内的 antd `Modal`/`Tooltip` 若舞台 `z-index` 高于默认 1000，须显式给 `zIndex` 高于舞台。E2E 在 `next dev` 下还需注意 Next 16 左下角 DevTools `<nextjs-portal>` 会盖住左下角自定义控制键（测试内样式隐藏即可，生产无此节点）。
 
 ## 10. 提交前端改动的自检清单
 
