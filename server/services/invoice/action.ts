@@ -315,8 +315,13 @@ export async function invoiceAction(user: SessionUser, id: string, input: Invoic
       // P1-3: 红冲需填 reason
       const reason = (input.reason ?? "").trim();
       if (!reason) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "红冲发票需填写原因", 400);
-      // 红冲票正式号: redInvoiceNo 优先, 其次 invoiceNo, 都缺省时生成 RED-<原申请单号>-<时间戳>
-      const redNo = input.redInvoiceNo?.trim() || input.invoiceNo?.trim() || `RED-${inv.applicationNo}-${Date.now()}`;
+      // 显式红冲号优先；默认号优先沿用申请单号，超长时改用原发票 ID 的有界唯一前缀。
+      const suffix = Date.now().toString();
+      const maxPrefix = 50 - "RED-".length - 1 - suffix.length;
+      const defaultPrefix = inv.applicationNo.length <= maxPrefix
+        ? inv.applicationNo
+        : (inv.id.slice(-maxPrefix) || inv.applicationNo.slice(0, maxPrefix));
+      const redNo = input.redInvoiceNo?.trim() || input.invoiceNo?.trim() || `RED-${defaultPrefix}-${suffix}`;
       if (redNo.length > 50) throw new ApiError(ERROR_CODES.INVOICE_INFO_INVALID, "红冲发票号不超过 50 字", 422);
       // 正式号部分唯一索引覆盖软删行, 预校验同口径查全量
       const dupRed = await tx.invoice.findFirst({ where: { invoiceNo: redNo }, select: { id: true } });

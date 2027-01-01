@@ -34,6 +34,14 @@ export function buildEntitySearchUrl(entity: RemoteEntityKind, keyword: string, 
 
 type OptionItem = { value: string; label: string; raw?: Record<string, unknown> };
 
+export function formatInvoiceOptionLabel(r: Record<string, unknown>): string {
+  const remaining = r.remainingPayableAmount !== undefined
+    ? ` · 未回 ${formatCurrency(Number(r.remainingPayableAmount))}`
+    : "";
+  const invoiceLabel = r.invoiceNo || r.applicationNo || "未开";
+  return `${String(invoiceLabel)} · ${formatCurrency(Number(r.amount ?? 0))}${remaining}`;
+}
+
 type Props = {
   entity: RemoteEntityKind;
   value?: string;
@@ -90,8 +98,7 @@ export function RemoteEntitySelect({
               return { value: String(r.id), label: `${String(r.contractNo ?? "")} · ${String(r.title ?? "")}`, raw: r };
             }
             if (entity === "invoice") {
-              const remaining = r.remainingPayableAmount !== undefined ? ` · 未回 ${formatCurrency(Number(r.remainingPayableAmount))}` : "";
-              return { value: String(r.id), label: `${String(r.invoiceNo ?? "未开")} · ${formatCurrency(Number(r.amount ?? 0))}${remaining}`, raw: r };
+              return { value: String(r.id), label: formatInvoiceOptionLabel(r), raw: r };
             }
             return { value: String(r.id), label: `${String(r.name ?? "")}（${String(r.employeeNo ?? "")}）`, raw: r };
           });
@@ -134,7 +141,7 @@ export function RemoteEntitySelect({
       onOpenChange={(open) => {
         if (open) setKeyword("");
       }}
-      placeholder={error ? `加载失败（点击重试）` : placeholder}
+      placeholder={error ? `加载失败（点击重试）` : placeholder ?? (entity === "invoice" ? "搜索申请单号/正式发票号" : undefined)}
       disabled={disabled}
       size={size}
       style={{ width: "100%", ...style }}

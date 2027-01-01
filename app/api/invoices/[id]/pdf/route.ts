@@ -41,7 +41,7 @@ export async function GET(
         where: { id: inv.contractId },
         select: { contractNo: true },
       });
-      const [applicant, finance, payments] = await Promise.all([
+      const [applicant, finance] = await Promise.all([
         prisma.user.findUnique({
           where: { id: inv.applicantUserId },
           select: { name: true, employeeNo: true },
@@ -52,15 +52,6 @@ export async function GET(
               select: { name: true, employeeNo: true },
             })
           : null,
-        prisma.payment.findMany({
-          where: { invoiceId: id, deletedAt: null },
-          select: {
-            paymentNo: true,
-            amount: true,
-            receivedAt: true,
-            status: true,
-          },
-        }),
       ]);
 
       const doc: PrintDoc = {
@@ -121,9 +112,9 @@ export async function GET(
         sections: [
           {
             title: "回款记录",
-            rows: payments.map((p) => ({
+            rows: inv.payments.map((p) => ({
               label: p.paymentNo,
-              value: `${pfAmount(p.amount)} · 到账 ${pfDateTime(p.receivedAt)} · ${PAYMENT_STATUS_MAP[p.status] ?? p.status}`,
+              value: `计入本票 ${pfAmount(p.allocatedAmount)}${p.allocatedAmount !== p.paymentAmount ? ` / 整笔 ${pfAmount(p.paymentAmount)}` : ""} · 到账 ${pfDateTime(p.receivedAt)} · ${PAYMENT_STATUS_MAP[p.status] ?? p.status}`,
             })),
             emptyText: "(暂无回款记录)",
           },
