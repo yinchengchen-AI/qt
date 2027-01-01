@@ -386,6 +386,7 @@ CANCELLED、REFUNDED 为终态
 - 等级阈值：`score <= 30` LOW，`<= 60` MEDIUM，`<= 80` HIGH，`> 80` CRITICAL。`risk-score-snapshot` 保存生效合同当日快照（幂等 upsert），较上一快照升档且达到 HIGH/CRITICAL 时发 `RISK_LEVEL_UP`。
 - `server/services/contract/risk-score-enhanced.ts` 在此基础上提供增强风险明细；合同详情概览、风险抽屉与 `/api/contracts/[id]/risk*` 共用风险口径。
 - 合同工作台的**指标卡、我的待办、风险预警**只看当前登录人名下未删除 `ACTIVE` 合同，KPI 为我的活跃合同、即将到期、逾期合同、风险预警。“我的待办”优先级为：逾期 → 7 天内到期 → 生效满 `linkage.noInvoiceDays`（默认 30 天）且累计有效开票净额 ≤0.01。已产生续签合同的源合同不再出现逾期/临期待办；逾期分支 `continue` 后同一合同不再重复生成临期/未开票待办；未开票分支按 `linkage.noInvoiceDays` 独立判断。下方“我的合同”表格请求 `GET /api/contracts?mine=true`：服务端强制 `ownerUserId = session.user.id`，但**不限制为 ACTIVE**，默认展示本人名下全部未删除、非 legacy 零元占位合同（含 `DRAFT/ACTIVE/CLOSED`）。手机底部导航“我的”指向该工作台。
+- **手机底部导航**：纯函数 `lib/layout/mobile-nav.ts` 按 `roleCode` 生成项目并按“路径段边界 + 最长 href”决定唯一选中态。FINANCE 固定为工作台/开票/回款/对账/消息 5 项；其他角色保持工作台/合同/消息/我的 4 项，`/contracts/workbench` 选中“我的”而非“合同”，FINANCE `/payments/reconciliation` 选中“对账”而非“回款”。链接使用 `minWidth:0`、10px 不换行短标签与 20px 图标，保留安全区与消息 Badge。
 
 ### 9.5 DeepSeek OCR、AI 预填、研判与经营解读
 

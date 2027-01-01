@@ -521,7 +521,7 @@ export function DashboardShell({ user, children }: Props) {
           </div>
           {children}
         </Content>
-        {isPhone ? <MobileBottomNav unreadMessages={unread} /> : null}
+        {isPhone ? <MobileBottomNav unreadMessages={unread} roleCode={user.roleCode} permissions={user.permissions} /> : null}
       </Layout>
 
       <NotificationDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
