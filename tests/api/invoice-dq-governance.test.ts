@@ -92,6 +92,7 @@ afterAll(async () => {
     {
       name: "delete only test-created reclassify logs",
       run: async () => {
+        if (!baselineLoaded) return;
         const current = await prisma.operationLog.findMany({ where: { action: "INVOICE_DQ_RECLASSIFY" }, select: { id: true } });
         const ownIds = current.map((r) => r.id).filter((id) => !baselineReclassifyLogIds.has(id));
         for (let i = 0; i < ownIds.length; i += 500) {
