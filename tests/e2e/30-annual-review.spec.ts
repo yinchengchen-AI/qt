@@ -234,6 +234,10 @@ async function gotoApp(page: Page, url: string) {
   // Next 16 dev 模式左下角 DevTools 工具钮会覆盖全屏播放器左下角控制键（生产构建不渲染）
   await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
 }
+// 生产构建（next start）会注册 PWA Service Worker；WebKit 受控页面的透传请求可能绕过 page.route。
+// 本 spec 基于 /api/annual-review/** mock 断言，统一禁用 SW 保证 dev 与 next start 下契约一致。
+test.use({ serviceWorkers: "block" });
+
 test.describe("年度经营回顾动画与登录提醒", () => {
   test("登录后优先弹年度邀请且不与版本弹窗叠加，稍后看后再弹版本更新", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "chromium", "互斥状态机在桌面项目验证");
