@@ -22,6 +22,7 @@ import { ERROR_CODES } from "@/lib/types/errors";
 import type { SessionUser } from "@/lib/types/session";
 import { publishContract, reopenContract } from "@/server/services/contract";
 import { contractPublishSchema, contractReopenSchema } from "@/lib/validators/contract";
+import { ACTION, RESOURCE, clearRuntimePermissions, setRuntimePermissions } from "@/lib/shared/permissions";
 
 let dbReachable = false;
 const TAG = `TEST-PUB-HARD-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -232,6 +233,40 @@ describe("publishContract 正常发布 (force 非 true)", () => {
     });
     const after = await prisma.contract.findUnique({ where: { id: c.id } });
     expect(after?.status).toBe("DRAFT");
+  }));
+
+  it("运行时被授予 CONTRACT.UPDATE 的 FINANCE/OPS 非负责人 → 正常发布他人合同仍 403 且不激活", guard(async () => {
+    for (const roleCode of ["FINANCE", "OPS"] as const) {
+      const row = await prisma.user.findFirstOrThrow({
+        where: { role: { code: roleCode }, deletedAt: null, status: "ACTIVE" },
+        select: { id: true, employeeNo: true, name: true, email: true },
+      });
+      const u: SessionUser = {
+        id: row.id,
+        employeeNo: row.employeeNo,
+        name: row.name,
+        email: row.email ?? `${row.employeeNo}@example.test`,
+        roleCode,
+        permissions: [],
+      };
+      const c = await mkContract({
+        status: "DRAFT",
+        suffix: `${roleCode}-NOT-OWNER`,
+        ownerUserId: salesUser!.id,
+        complete: true,
+      });
+      setRuntimePermissions(roleCode, [{ resource: RESOURCE.CONTRACT, actions: [ACTION.UPDATE] }]);
+      try {
+        await expect(publishContract(u, c.id)).rejects.toMatchObject({
+          errorCode: ERROR_CODES.FORBIDDEN,
+          status: 403,
+        });
+      } finally {
+        clearRuntimePermissions(roleCode);
+      }
+      const after = await prisma.contract.findUnique({ where: { id: c.id } });
+      expect(after?.status).toBe("DRAFT");
+    }
   }));
 });
 

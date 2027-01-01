@@ -20,7 +20,7 @@ import { isContractPastEnd } from "@/lib/contract/schedule";
  *
  * 正常发布 (默认):
  *   - requirePermission(CONTRACT.UPDATE) + assertRecordWritable 归属守门
- *     (ADMIN 放行; SALES/EXPERT 仅能发布自己负责的合同, 非负责人 403)
+ *     (正常发布仅 ADMIN 或合同负责人可执行; force 强制发布仅 ADMIN)
  *   - 事务锁内基于 current 校验状态 DRAFT + checkPublishable 完整性,
  *     不完整抛 422 CONTRACT_INCOMPLETE, message 列出全部缺失项中文描述
  *   - 审计 after 记 force:false
@@ -67,9 +67,12 @@ export async function publishContract(
           from: ["DRAFT"],
           to: "ACTIVE",
           precondition: (c) => {
-            // 归属守门 (SALES/EXPERT 仅 owner 可发布; ADMIN 直接放行)
             assertRecordWritable(user, c.ownerUserId, "合同");
             if (!force) {
+          // 正常发布明确限 ADMIN 或合同负责人 (即使 FINANCE/OPS 被运行时授予 UPDATE 也不可发布他人合同)
+          if (user.roleCode !== "ADMIN" && c.ownerUserId !== user.id) {
+            throw new ApiError(ERROR_CODES.FORBIDDEN, "仅合同负责人或管理员可发布合同", 403);
+          }
               const check = checkPublishable(c);
               if (!check.eligible) {
                 throw new ApiError(
