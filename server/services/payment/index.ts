@@ -156,8 +156,16 @@ export async function createPayment(
   if (options?.force === true && !options.forceReason?.trim()) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "force 模式下必须填写 forceReason 说明", 400);
   }
+  const forceRef = options?.force === true ? input.bankRefNo?.trim() : undefined;
+  if (options?.force === true && !forceRef) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "force 补录直接确认，必须填写银行流水号", 422);
+  }
 
   return runWithKickScope(() => prisma.$transaction(async (tx) => {
+    if (forceRef) {
+      // 与 confirm / 对账统一：先按流水号取 advisory lock，再锁 Contract → Invoice → Payment。
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${forceRef})::bigint)`;
+    }
     // 先锁合同行，序列化同一合同下的并发登记/补录确认（R-11/R-12 预检也受保护）
     await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${input.contractId} AND "deletedAt" IS NULL FOR UPDATE`;
     const contract = await tx.contract.findFirst({
@@ -184,13 +192,7 @@ export async function createPayment(
     // force = 补录语义 (v0.26.1): 隐含钱已到账 → 本笔直接落 CONFIRMED,
     // 合同"已回款"口径立即包含, 不再卡在 PLANNED 等二次确认。
     // 直接确认的前提: 必须有银行流水号且不与已确认池重复 (R-10, 与 confirm 同口径)。
-    const forceRef = options?.force === true ? input.bankRefNo?.trim() : undefined;
     if (options?.force === true) {
-      if (!forceRef) {
-        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "force 补录直接确认，必须填写银行流水号", 422);
-      }
-      // 加分布式锁防止同一流水号并发补录导致重复 (与 confirm 同一锁键)
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${forceRef})::bigint)`;
       // R-10: 流水号唯一 (在 CONFIRMED/RECONCILED 池里, 已删除记录不占号)
       const dup = await tx.payment.findFirst({
         where: { bankRefNo: forceRef, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null },
@@ -389,13 +391,15 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
 
     if (input.action === "confirm") {
       requireFinance();
+      const confirmRef = (current: { bankRefNo: string | null }) =>
+        (input.bankRefNo ?? current.bankRefNo)?.trim();
       const result = await runTransitionInTx(tx, {
         entity: "Payment",
         loadInTx: commonLoad,
         from: ["PLANNED"],
         to: "CONFIRMED",
         precondition: async (current, t) => {
-          const ref = input.bankRefNo ?? current.bankRefNo;
+          const ref = confirmRef(current);
           if (!ref) throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "请填写银行流水号", 400);
           // 加分布式锁防止同一流水号并发确认导致重复
           await t.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref})::bigint)`;
@@ -433,7 +437,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         extraData: (current) => {
           const confirmNow = new Date();
           return {
-            bankRefNo: input.bankRefNo ?? current.bankRefNo,
+            bankRefNo: confirmRef(current),
             // 预建/登记时的 receivedAt 可能是开票时间快照, confirm 时允许更正为实际到账日
             ...(input.receivedAt ? { receivedAt: new Date(input.receivedAt) } : {}),
             ...(input.method ? { method: input.method } : {}),
@@ -441,7 +445,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
           };
         },
         audit: (current) => {
-          const ref = input.bankRefNo ?? current.bankRefNo;
+          const ref = confirmRef(current);
           return {
             actorId: user.id,
             action: "PAYMENT_CONFIRM",
