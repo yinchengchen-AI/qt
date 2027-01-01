@@ -1,6 +1,6 @@
 # 脚本目录与 CLI 使用说明
 
-> 最近核对：2026-12-31（对照 `package.json` 与 `scripts/` 源码）。运行任何写库脚本前先确认当前 `.env` 或环境变量 `DATABASE_URL` 指向哪台机器、哪个库。这些 CLI **不共享应用 session，多数也没有测试库守卫**——把 `DATABASE_URL` 指到生产，它们就会直接改生产。
+> 最近核对：2027-01-01（对照 `package.json` 与 `scripts/` 源码）。运行任何写库脚本前先确认当前 `.env` 或环境变量 `DATABASE_URL` 指向哪台机器、哪个库。这些 CLI **不共享应用 session，多数也没有测试库守卫**——把 `DATABASE_URL` 指到生产，它们就会直接改生产。
 
 ## 1. 目录分工与通用规则
 
@@ -9,7 +9,7 @@ scripts/
 ├── data-quality/  当前数据模型的发票数据质量回填、分类、历史 force 回款确认 CLI
 ├── dev/           本地开发一键启动/停止、开发种子、压测、真实付费 AI 冒烟、UTF-8 检查
 ├── migrate/       历史迁移脚本（部分已失效于当前 schema，严禁日常运行）
-├── ops/           cron 健康自检脚本
+├── ops/           cron 健康自检、孤儿 tmp 附件 dry-run/软删清理 CLI
 ├── prod/          生产部署、回滚、远端触发、备份、审计归档包装与 cron 同步
 ├── release/       CHANGELOG 草稿打印与 AppRelease 幂等自动发布
 └── shared/        迁移包装、账号/角色/字典种子与同步、区划生成与 schema 快照工具
@@ -19,7 +19,7 @@ scripts/
 
 - **包管理**：`package.json` 中的脚本用 `npm run <name>` 执行即可，但 `dev:setup` / `dev:up` 与 `migrate-deploy.sh` 内部会调用 `pnpm`。给 `npm run` 脚本传 CLI 参数必须加 `--`，例如 `npm run create-admin -- --employeeNo admin ...`；直接 `npx tsx scripts/...` 调用则直接跟参数。
 - **“dry-run”约定不统一，先看脚本源码**：
-  - `data-quality/*.ts` 与 `customer-district-backfill.ts`：默认 **dry-run**，需 `--apply` 才写业务表。
+  - `data-quality/*.ts`、`customer-district-backfill.ts` 与 `ops/cleanup-orphan-attachments.ts`：默认 **dry-run**，需 `--apply` 才写业务表。
   - `contract-status-simplify-dict.ts`：**默认就真写库，只有传 `--dry-run` 才不写**。
   - 任何 `--dry-run` 只针对目标业务写入（具体看实现），仍可能读取外部库或往 `ops/legacy/reports/`、`/tmp` 写报告文件。
 - **报告文件会弄脏 git 工作区**：`legacy-fineui.mjs`（即使 dry-run）覆盖写已被 git 跟踪的 `ops/legacy/reports/migrate-report.json`，`verify.mjs` 覆盖跟踪的 `verify-report.json`，`legacy-fixup.mjs` 覆盖跟踪的 `fixup-report.json`；`customer-district-backfill.ts` 也在 `ops/legacy/reports/` 新建未忽略的 JSON 报告。`deploy.sh` preflight 要求 `git status --porcelain` 为空（含未跟踪非忽略文件），所以**不要在生产 `/opt/qt` 随手运行这些脚本**，否则下一次部署会因“工作区有未提交改动”失败。确需运行时先备份原报告，事后清理临时报告、恢复原报告文件，或在不与部署目录冲突的独立 checkout 中执行。
@@ -170,6 +170,25 @@ npx tsx scripts/dev/smoke-deepseek-contract.ts --confirm-paid
 | `prod/backup.sh` | **写备份文件/清理超期备份**：dump PG 到 `BACKUP_DIR`、可选镜像 MinIO 并写 `last-backup.json`，按 `DAYS_TO_KEEP`（默认 30）删旧 `.dump`。参数由环境变量控制（`DOCKER_PG`、`BACKUP_DIR`、`BACKUP_MIRROR_MINIO`、`MINIO_BACKUP_BUCKET`、`DAYS_TO_KEEP`、`MIGRATION_DATABASE_URL` 等） | [operations-runbook.md §4](../docs/ops/operations-runbook.md) |
 | `prod/audit-cleanup.sh` | **高危删库前归档**：需环境已 source `CRON_SECRET`，POST `${APP_URL:-http://127.0.0.1:3000}/api/jobs/audit-log-archive`（`x-cron-secret` + `{"force":true}`）。尾参 `$1` 年限只打印忽略提示，实际年限以页面参数为准；归档验证失败不删日志 | [operations-runbook.md §5](../docs/ops/operations-runbook.md) |
 | `ops/cron-healthcheck.sh` | 检查 crond、最近任务日志、3000 端口、`/login` 与 PG `pg_isready`；写 `/var/log/qt-cron.log`，有 fail 且配 `FEISHU_WEBHOOK_URL` 时发 webhook。**退出码有效**（fail=1，warn/ok=0）。详细输出只传 `--verbose`（脚本本就跑一次即退出，`--once` 变量未使用，且只解析 `$1`） | [operations-runbook.md §3](../docs/ops/operations-runbook.md) |
+
+### 7.1 `cleanup-orphan-attachments.ts`：孤儿 tmp 附件软删
+
+```bash
+# 默认就是 dry-run；显式 --dry-run 也完全相同，均不写 DB/审计
+npx tsx scripts/ops/cleanup-orphan-attachments.ts --dry-run
+
+# 仅预览两个指定 id 的 14 天候选（--ids 去重后最多 1000 个）
+npx tsx scripts/ops/cleanup-orphan-attachments.ts --dry-run --older-than-days 14 --ids=id1,id2
+
+# 核对目标库与候选后才允许写；--apply 和 --dry-run 同时传会报错退出
+npx tsx scripts/ops/cleanup-orphan-attachments.ts --apply --older-than-days=7
+```
+
+候选必须同时满足：未软删、`objectKey` 以 `tmp/` 开头、`uploadedAt < 当前时间 - N 天`（默认 7 天，N 为 ≥1 整数，等于 cutoff 也不算）、`contractId/invoiceId/employeeProfileId` 全空且非交付物。`uploadedById` 只是上传者，不被误当作绑定关系。输出 DTO 的 `createdAt` 为兼容报告契约，实际承载 `uploadedAt` 的 ISO 值。
+
+引用保护覆盖所有 `Contract.attachments` / `Invoice.attachments` JSON（支持字符串和 `{id}` 项，**软删父记录也参与保护**）、`EmployeeProfile.avatarAttachmentId`、`EmployeeCertificate.attachmentId`、`ContractOcrResult.attachmentId` 与 `AiTask.attachmentId`。`--apply` 按 100 条分批事务，事务内复查头像/证书/OCR/AI 新引用，再用条件 `updateMany` 软删；每个实际删除行写 `ATTACHMENT_ORPHAN_CLEANUP` 审计，竞争后 count=0 不写审计。`candidateCount/candidates` 是初始预览集合，`deletedCount` 是实际软删数。
+
+该 CLI 与正常附件软删一样**只软删 DB 行，不删除 MinIO 对象，也不删除 OCR 或父业务记录**；物理 `tmp/` 对象留给 MinIO 生命周期/GC。它不注册为定时任务。`--ids` 是非空 id 白名单，建议运维排障与测试优先使用。**执行 `--apply` 前必须按 §1 核实 `DATABASE_URL` 并做好备份；脚本本身没有生产库守卫。**
 
 ## 8. `scripts/release/` 发布自动化细节
 

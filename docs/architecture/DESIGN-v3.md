@@ -313,6 +313,7 @@ CANCELLED、REFUNDED 为终态
 - **交付物（`isDeliverable=true`）**：必须关联合同，写管理权限仅 ADMIN、合同签订人、合同负责人。详情页交付物上传/删除 UI 同口径。
 - **读取权限**：上传者本人可读（但父合同/发票已软删时附件一并不可读）；档案附件（含反向关联的头像/证书附件）仅档案本人 / ADMIN / OPS；绑定合同/发票的附件对拥有对应父资源 `READ` 权限的角色开放（ADMIN/FINANCE 也可读）；**纯 tmp 未绑定附件只限上传者本人**（其他角色包括 FINANCE 不提前放行）。员工档案 PII 附件不能因“业务读开放”被其他角色绕过。
 - **删除**：逻辑软删 `Attachment.deletedAt`，MinIO 对象保留；附件软删同时删除关联 `ContractOcrResult` 并清理合同/发票 JSON 快照。交付物删除走交付物权限；**已 `ISSUED` 发票的附件非 ADMIN 不可删除**；其余普通附件上传者本人、合同负责人、发票申请人/创建人/合同负责人/创建人或 ADMIN 可删；员工档案已挂 `employeeProfileId` 的附件，除上传者本人外仅 ADMIN 可删。回收站可恢复 `Attachment`（对象仍在 MinIO）。
+- **孤儿 tmp 运维清理**：`scripts/ops/cleanup-orphan-attachments.ts` 默认 dry-run，`--apply` 才按 `uploadedAt` 超过 7 天（可调）软删未绑合同/发票/档案且未被任何快照、头像、证书、OCR 或 AiTask 引用的 `tmp/` 行；软删父记录的 JSON 引用仍受保护，`--ids` 提供最多 1000 个白名单。分批事务复查新引用并逐行写 `ATTACHMENT_ORPHAN_CLEANUP`；不新增 JOB_DEFINITIONS，不物理删除 MinIO 对象，也不删除 OCR/父记录。完整命令与 DTO 说明见 [scripts/README.md](../../scripts/README.md)。
 
 ## 8. 通知、公告、发布记录与全局搜索
 
