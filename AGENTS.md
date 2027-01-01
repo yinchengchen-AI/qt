@@ -72,7 +72,8 @@ npm run db:snapshot      # 生成 gitignored 的 docs/db-schema-snapshot.sql
    - `20260630_message_type_enum_index`：裸 `CREATE TYPE "MessageType"` 撞 `20260627` 预建 enum（42710）→ resolve `--applied` + 补列类型转换/复合索引 DDL 后继续。
    - `20260817_reconciliation_fixes`：按文件名字典序先于 `20260820_bank_reconciliation` 建表执行，`ALTER TABLE "BankTransaction"` 报 `42P01` → 先补 4 个幂等 enum 值并 `resolve --applied`，后续迁移建表后由脚本幂等补 `paymentPrevStatus` 列。
    - `202612311304_reconciliation_hardening` 的 `paymentPrevStatus` 前置缺口：因 `20260817` 被 resolve 跳过，而下一轮 `migrate deploy` 从 `20260820` 建表直接冲到 `1304`（其 CTE 引用 `paymentPrevStatus`）会早于补列失败（`42703` 导致事务中止）→ 仅当库内同时满足「`1304` 在 `_prisma_migrations` 为 failed 未回滚」且「`BankTransaction` 存在但 `paymentPrevStatus` 列不存在」时，幂等补该列并 `resolve --rolled-back 202612311304_reconciliation_hardening`（**不改 1304 SQL、不伪装 applied**），随后由 `prisma migrate deploy` 正常重放 `1304`。列已存在仍失败则绝不介入。脚本末尾仍保留幂等补列兜底。
-   - **除此之外的任何失败绝不自动 `resolve`**。`scripts/prod/deploy.sh` 内联迁移步骤只兜底 `20260630`，不兜底 `20260817`；已有生产库早已越过 `20260817` 所以日常增量无碍，**全新生产库首次建库必须先用 `migrate-deploy.sh` 完整引导**。
+   - **`1302` 前置 SQL 兼容保护（非迁移 resolve）**：`migrate-deploy.sh` 与 `deploy.sh` 在 `prisma migrate deploy` 前都会先执行 `scripts/shared/pre-migrate-invoice-app.sql`——空库（无 `Invoice` 表）或 `Invoice_applicationNo_key` 已存在时 PL/pgSQL 直接 `RETURN`（纯 no-op，不用字面量 `::regclass` 强转）；否则仅为 `BTRIM(invoiceNo)` 重复组 `rn > 1` 行预填 `APP-<id>`，其余留给 `1302` 原 SQL。预兼容 SQL 失败立即中止迁移。
+   - **除此之外的任何迁移失败绝不自动 `resolve`**。`scripts/prod/deploy.sh` 内联迁移除上述 `1302` 前置 SQL 保护外只兜底 `20260630`，不兜底 `20260817` 与 `1304` 时序；已有生产库早已越过 `20260817` 所以日常增量无碍，**全新生产库首次建库必须先用 `migrate-deploy.sh` 完整引导**。
 
 4. **新表授权**：`qt_app` 有 `BYPASSRLS` 也只旁路 RLS、不旁路表级 GRANT（`DunningNote` 与 `MessageArchive` 均出过真实 `42501`）。所有 `CREATE TABLE` 迁移末尾加幂等授权，推荐带角色存在保护：
 

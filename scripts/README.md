@@ -71,7 +71,7 @@ node -e 'const u=new URL(process.env.DATABASE_URL); console.log({user:u.username
 | `npm run loadtest` | `scripts/dev/loadtest.mjs` 压测 `/api/customers`（GET），**硬编码 admin/123456 登录**，直接跑极易触发锁定，见 §4.1 |
 | `npm run migrate:contract-status-dict` / `migrate:customer-district` / `migrate:legacy*` | 见 §5 历史迁移区。**其中 `migrate:legacy*` 已不适配当前 schema，禁止运行** |
 
-`bash scripts/shared/migrate-deploy.sh` 与生产 `prod/deploy.sh` 会在 `prisma migrate deploy` 前先执行 `scripts/shared/pre-migrate-invoice-app.sql`：仅在 `Invoice` 已存在且 `Invoice_applicationNo_key` 尚未建立时，为 `BTRIM(invoiceNo)` 冲突的后序历史行补独立 `applicationNo`；已有约束的库纯 no-op。该文件是 1302 的前置兼容保护，不修改任何已发布迁移 SQL；生产 wrapper 显式使用 owner 的 `MIGRATION_DATABASE_URL`，预兼容失败会中止后续迁移。
+`bash scripts/shared/migrate-deploy.sh` 与生产 `prod/deploy.sh` 会在 `prisma migrate deploy` 前先执行 `scripts/shared/pre-migrate-invoice-app.sql`：空库（尚无 `Invoice` 表）或 `Invoice_applicationNo_key` 约束已存在的库通过 PL/pgSQL `RETURN` 直接早退跳过（**纯 no-op**）；仅对尚未建约束的旧库，为 `BTRIM(invoiceNo)` 非空重复组按 `id` 排序 `rn > 1` 的后序行预填 `APP-<id>`（其余 NULL 行由 `1302` 原 SQL 回填），事务 `lock_timeout` 10s。该文件是 1302 的前置兼容保护，不修改任何已发布迁移 SQL，也不走 `migrate resolve`；生产 wrapper 显式用 `DATABASE_URL="$MIGRATION_DATABASE_URL"`（owner），预兼容失败会中止后续迁移。
 
 ## 3. `scripts/shared/` 重点 CLI 参数与陷阱
 
