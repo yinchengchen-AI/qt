@@ -175,6 +175,18 @@ describe("催收跟进 validator 与权限、append-only 闭环", () => {
     ).rejects.toMatchObject({ issues: expect.any(Array) });
   });
 
+  it("空白 promisedDate 在 schema 与 service 中统一归一化为 null，非法真实日期仍 400", async () => {
+    const { dunningCreateSchema } = await val();
+    const parsed = dunningCreateSchema.safeParse({ ...validInput, promisedDate: "   " });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.promisedDate).toBeNull();
+    const s = await svc();
+    const n = await s.createDunningNote(financeUser!, salesInvId, { ...validInput, promisedDate: "" });
+    noteIds.push(n.id);
+    expect(n.promisedDate).toBeNull();
+    await expect(s.createDunningNote(financeUser!, salesInvId, { ...validInput, promisedDate: "2026-02-30" })).rejects.toMatchObject({ status: 400 });
+  });
+
   it("历史跟进列表不因超过 100 条而静默截断", async () => {
     const s = await svc();
     const marker = `${TAG}-批量历史跟进`;

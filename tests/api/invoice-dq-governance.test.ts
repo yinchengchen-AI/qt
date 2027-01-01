@@ -1,8 +1,10 @@
-import { describe, it, expect, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { prisma } from "@/server/db/prisma";
 import type { SessionUser } from "@/lib/types/session";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
+import { DQ_ISSUE_CODES } from "@/lib/invoice/data-quality";
 const TAG = `T6DQG${Date.now().toString(36).toUpperCase()}`;
 let adminUser: SessionUser | null = null;
 let financeUser: SessionUser | null = null;
@@ -10,7 +12,45 @@ let salesUser: SessionUser | null = null;
 const customerIds: string[] = [];
 const contractIds: string[] = [];
 const invoiceIds: string[] = [];
-const testStart = new Date();
+let baselineReclassifyLogIds = new Set<string>();
+let baselineLoaded = false;
+async function ensureBaselineLogs() {
+  if (baselineLoaded) return;
+  const rows = await prisma.operationLog.findMany({ where: { action: "INVOICE_DQ_RECLASSIFY" }, select: { id: true } });
+  baselineReclassifyLogIds = new Set(rows.map((r) => r.id));
+  baselineLoaded = true;
+}
+type SnapshotIssue = {
+  id: string; invoiceId: string; issueCode: string; status: string; detail: string | null;
+  resolvedAt: Date | null; createdAt: Date; updatedAt: Date;
+};
+async function withDqSnapshot<T>(fn: () => Promise<T>): Promise<T> {
+  const codes = [...DQ_ISSUE_CODES];
+  const snapshot: SnapshotIssue[] = await prisma.invoiceDataQualityIssue.findMany({ where: { issueCode: { in: codes } } });
+  const snapIds = new Set(snapshot.map((s) => s.id));
+  try {
+    return await fn();
+  } finally {
+    const current = await prisma.invoiceDataQualityIssue.findMany({ where: { issueCode: { in: codes } }, select: { id: true } });
+    const extraIds = current.map((c) => c.id).filter((id) => !snapIds.has(id));
+    const steps = [
+      ...(extraIds.length
+        ? [{ name: "delete extra DQ rows", run: () => prisma.invoiceDataQualityIssue.deleteMany({ where: { id: { in: extraIds } } }) }]
+        : []),
+      ...snapshot.map((s, i) => ({
+        name: `restore DQ snapshot ${i}`,
+        run: () => prisma.invoiceDataQualityIssue.update({
+          where: { id: s.id },
+          data: { status: s.status, detail: s.detail, resolvedAt: s.resolvedAt, updatedAt: s.updatedAt },
+        }),
+      })),
+    ];
+    await runCleanupSteps(steps);
+  }
+}
+beforeAll(async () => {
+  await ensureBaselineLogs();
+});
 async function ensureUsers() {
   if (adminUser && financeUser && salesUser) return;
   const rows = await Promise.all(["ADMIN", "FINANCE", "SALES"].map((code) =>
@@ -46,14 +86,32 @@ async function mkIssued(suffix: string, opts: { invoiceNo?: string; remark?: str
   return inv;
 }
 afterAll(async () => {
-  await prisma.operationLog.deleteMany({ where: { action: "INVOICE_DQ_RECLASSIFY", at: { gte: testStart } } }).catch(() => {});
-  await prisma.invoiceDataQualityIssue.deleteMany({ where: { invoiceId: { in: invoiceIds.length ? invoiceIds : ["__none__"] } } }).catch(() => {});
   const ids = [...invoiceIds, ...contractIds, ...customerIds];
-  if (ids.length) await prisma.operationLog.deleteMany({ where: { entityId: { in: ids } } }).catch(() => {});
-  await prisma.invoice.deleteMany({ where: { id: { in: invoiceIds.length ? invoiceIds : ["__none__"] } } }).catch(() => {});
-  await prisma.contract.deleteMany({ where: { id: { in: contractIds.length ? contractIds : ["__none__"] } } }).catch(() => {});
-  await prisma.customer.deleteMany({ where: { id: { in: customerIds.length ? customerIds : ["__none__"] } } }).catch(() => {});
-  await prisma.$disconnect().catch(() => {});
+  const none = ["__none__"];
+  await runCleanupSteps([
+    {
+      name: "delete only test-created reclassify logs",
+      run: async () => {
+        const current = await prisma.operationLog.findMany({ where: { action: "INVOICE_DQ_RECLASSIFY" }, select: { id: true } });
+        const ownIds = current.map((r) => r.id).filter((id) => !baselineReclassifyLogIds.has(id));
+        for (let i = 0; i < ownIds.length; i += 500) {
+          await prisma.operationLog.deleteMany({ where: { id: { in: ownIds.slice(i, i + 500) } } });
+        }
+      },
+    },
+    { name: "delete fixture DQ", run: () => prisma.invoiceDataQualityIssue.deleteMany({ where: { invoiceId: { in: invoiceIds.length ? invoiceIds : none } } }) },
+    { name: "delete fixture entity logs", run: () => (ids.length ? prisma.operationLog.deleteMany({ where: { entityId: { in: ids } } }) : Promise.resolve()) },
+    { name: "delete fixture invoices", run: () => prisma.invoice.deleteMany({ where: { id: { in: invoiceIds.length ? invoiceIds : none } } }) },
+    { name: "delete fixture contracts", run: () => prisma.contract.deleteMany({ where: { id: { in: contractIds.length ? contractIds : none } } }) },
+    { name: "delete fixture customers", run: () => prisma.customer.deleteMany({ where: { id: { in: customerIds.length ? customerIds : none } } }) },
+    {
+      name: "verify fixture customers cleaned",
+      run: async () => {
+        const left = await prisma.customer.count({ where: { code: { startsWith: TAG } } });
+        if (left !== 0) throw new Error(`仍有 ${left} 个测试客户未清理`);
+      },
+    },
+  ], () => prisma.$disconnect());
 });
 describe("在线数据质量重分类：权限、预览不写库、自动关闭/重开/幂等", () => {
   it("权限硬门：SALES 调用 service 也 403，FINANCE 可预览", async () => {
@@ -68,10 +126,7 @@ describe("在线数据质量重分类：权限、预览不写库、自动关闭/
   it("预览零写入 → apply 自动关闭 stale OPEN/重开 RESOLVED/新建 OPEN → 二次 apply 幂等全 0 → 条件消失再自动关闭", async () => {
     await ensureUsers();
     const m = await import("@/server/services/invoice/data-quality");
-    const codes = ["PENDING_INVOICE_NO", "NO_INVOICE_REQUIRED", "INVALID_AGING_DATE", "DUPLICATE_INVOICE_NO"];
-    const snapshot = await prisma.invoiceDataQualityIssue.findMany({ where: { issueCode: { in: codes } } });
-    const snapIds = new Set(snapshot.map((s) => s.id));
-    try {
+    await withDqSnapshot(async () => {
       const digits = String(Date.now()).slice(-8);
       const invPending = await mkIssued("PEND", { invoiceNo: `0000000${digits}` });
       const invNoInv = await mkIssued("NOINV", { remark: "客户明确不需要发票" });
@@ -112,17 +167,34 @@ describe("在线数据质量重分类：权限、预览不写库、自动关闭/
       expect(previewResolve.autoResolveCount).toBeGreaterThanOrEqual(1);
       await m.runInvoiceDqReclassify(financeUser!, { apply: true });
       expect((await prisma.invoiceDataQualityIssue.findUniqueOrThrow({ where: { id: pendIssue.id } })).status).toBe("RESOLVED");
-    } finally {
-      const current = await prisma.invoiceDataQualityIssue.findMany({ where: { issueCode: { in: codes } }, select: { id: true } });
-      const extraIds = current.map((c) => c.id).filter((id) => !snapIds.has(id));
-      if (extraIds.length) await prisma.invoiceDataQualityIssue.deleteMany({ where: { id: { in: extraIds } } });
-      for (const s of snapshot) {
-        await prisma.invoiceDataQualityIssue.update({
-          where: { id: s.id },
-          data: { status: s.status, detail: s.detail, resolvedAt: s.resolvedAt, updatedAt: s.updatedAt },
-        });
-      }
-    }
+    });
+  });
+  it("DB 回归：status=OPEN 但 resolvedAt 非空时 apply 清空 resolvedAt，详情未变也计入更新", async () => {
+    await ensureUsers();
+    const m = await import("@/server/services/invoice/data-quality");
+    await withDqSnapshot(async () => {
+      const inv = await mkIssued("OPENRES", { remark: "客户明确不需要发票" });
+      const row = await prisma.invoiceDataQualityIssue.create({
+        data: {
+          invoiceId: inv.id,
+          issueCode: "NO_INVOICE_REQUIRED",
+          status: "OPEN",
+          detail: "客户明确不需要发票",
+          resolvedAt: new Date("2026-01-01T00:00:00.000Z"),
+        },
+      });
+      const preview = await m.runInvoiceDqReclassify(financeUser!, { apply: false });
+      expect(preview.updateCount).toBeGreaterThanOrEqual(1);
+      expect((await prisma.invoiceDataQualityIssue.findUniqueOrThrow({ where: { id: row.id } })).resolvedAt?.getTime())
+        .toBe(new Date("2026-01-01T00:00:00.000Z").getTime());
+      const applied = await m.runInvoiceDqReclassify(financeUser!, { apply: true });
+      expect(applied.updateCount).toBeGreaterThanOrEqual(1);
+      const after = await prisma.invoiceDataQualityIssue.findUniqueOrThrow({ where: { id: row.id } });
+      expect(after.status).toBe("OPEN");
+      expect(after.resolvedAt).toBeNull();
+      const second = await m.runInvoiceDqReclassify(financeUser!, { apply: true });
+      expect(second.createCount + second.reopenCount + second.autoResolveCount + second.updateCount).toBe(0);
+    });
   });
   it("CLI 分类脚本 --dry-run 子进程执行成功且打印的 issueRows 等于各 code count 之和（不再是 code 种类数）", async () => {
     const tsxBin = path.resolve("node_modules/.bin/tsx");

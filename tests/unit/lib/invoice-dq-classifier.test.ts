@@ -50,6 +50,24 @@ describe("发票数据质量纯分类与重分类规划", () => {
     expect(second.createCount + second.reopenCount + second.autoResolveCount + second.updateCount).toBe(0);
     expect(second.unchangedCount).toBe(second.issueRows);
   });
+  it("OPEN 但 resolvedAt 非空属于待修复脏状态：计入 toUpdate 而非 unchanged", async () => {
+    const { buildDqPlan } = await import("@/lib/invoice/data-quality");
+    const inv = { id: "in-open-res", invoiceNo: "INV-OK", remark: "不开票", actualIssueDate: null, dueDate: null, amount: "100" };
+    const plan = buildDqPlan(
+      [inv],
+      [{
+        id: "iss-open-res",
+        invoiceId: inv.id,
+        issueCode: "NO_INVOICE_REQUIRED",
+        status: "OPEN",
+        detail: "不开票",
+        resolvedAt: new Date("2026-01-01T00:00:00.000Z"),
+      }],
+    );
+    expect(plan.updateCount).toBe(1);
+    expect(plan.unchangedCount).toBe(0);
+    expect(plan.toUpdate).toEqual([{ id: "iss-open-res", detail: "不开票" }]);
+  });
   it("金额汇总按分精确累加且结果保留两位小数精度", async () => {
     const { buildDqPlan } = await import("@/lib/invoice/data-quality");
     const rows = ["0.1", "0.2", "0.3", "999999999999.99"].map((amount, i) => ({

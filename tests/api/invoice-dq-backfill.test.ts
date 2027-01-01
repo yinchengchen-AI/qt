@@ -1,5 +1,6 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { prisma } from "@/server/db/prisma";
+import { runCleanupSteps } from "@/tests/helpers/run-cleanup-steps";
 const TAG = `T6DGB${Date.now().toString(36).toUpperCase()}`;
 let adminId = "";
 let customerId = "";
@@ -32,16 +33,16 @@ async function mkInv(suffix: string, legacyNo: string, amount: string, actualIss
   return inv;
 }
 afterAll(async () => {
-  if (invoiceIds.length) {
-    await prisma.invoiceDataQualityIssue.deleteMany({ where: { invoiceId: { in: invoiceIds } } }).catch(() => {});
-    await prisma.operationLog.deleteMany({ where: { action: "INVOICE_DQ_DATE_BACKFILL", entityId: { in: invoiceIds } } }).catch(() => {});
-  }
-  const ids = [...invoiceIds, ...contractIds, customerId].filter(Boolean);
-  if (ids.length) await prisma.operationLog.deleteMany({ where: { entityId: { in: ids } } }).catch(() => {});
-  if (invoiceIds.length) await prisma.invoice.deleteMany({ where: { id: { in: invoiceIds } } }).catch(() => {});
-  if (contractIds.length) await prisma.contract.deleteMany({ where: { id: { in: contractIds } } }).catch(() => {});
-  if (customerId) await prisma.customer.deleteMany({ where: { id: customerId } }).catch(() => {});
-  await prisma.$disconnect().catch(() => {});
+  const none = ["__none__"];
+  const ids = [...invoiceIds, ...contractIds, ...(customerId ? [customerId] : [])];
+  await runCleanupSteps([
+    { name: "backfill DQ", run: () => prisma.invoiceDataQualityIssue.deleteMany({ where: { invoiceId: { in: invoiceIds.length ? invoiceIds : none } } }) },
+    { name: "backfill action logs", run: () => prisma.operationLog.deleteMany({ where: { action: "INVOICE_DQ_DATE_BACKFILL", entityId: { in: invoiceIds.length ? invoiceIds : none } } }) },
+    { name: "backfill entity logs", run: () => prisma.operationLog.deleteMany({ where: { entityId: { in: ids.length ? ids : none } } }) },
+    { name: "backfill invoices", run: () => prisma.invoice.deleteMany({ where: { id: { in: invoiceIds.length ? invoiceIds : none } } }) },
+    { name: "backfill contracts", run: () => prisma.contract.deleteMany({ where: { id: { in: contractIds.length ? contractIds : none } } }) },
+    { name: "backfill customer", run: () => (customerId ? prisma.customer.deleteMany({ where: { id: customerId } }) : Promise.resolve()) },
+  ], () => prisma.$disconnect());
 });
 describe("异常日期回填：只修异常字段且事务审计", () => {
   it("纯函数：仅 dueDate 异常不改 actualIssueDate，仅 actualIssueDate 异常不改 dueDate", async () => {
@@ -110,6 +111,21 @@ describe("异常日期回填：只修异常字段且事务审计", () => {
     expect(m.planInvoiceDqDateFix({ actualIssueDate: bad, dueDate: bad }, bad)).toEqual({ data: {}, resolveIssue: false });
     expect(m.planInvoiceDqDateFix({ actualIssueDate: bad, dueDate: bad }, new Date("invalid"))).toEqual({ data: {}, resolveIssue: false });
   });
+  it("金额匹配使用 Decimal + MONEY_TOLERANCE：超过 2^53 的 Decimal 差值不被 Number 舍入误判相等", async () => {
+    await setup();
+    const m = await import("@/scripts/data-quality/backfill-invoice-dq-dates");
+    const badA = new Date("1999-02-01T00:00:00.000Z");
+    const inv = await mkInv("BIGDEC", "LEG-BIGDEC", "9007199254740993.00", badA, new Date("2026-03-01T00:00:00Z"));
+    await prisma.invoiceDataQualityIssue.create({ data: { invoiceId: inv.id, issueCode: "INVALID_AGING_DATE", status: "OPEN" } });
+    const legacyRows = [
+      { id: "301", invoiceNo: `${TAG}-LEG-BIGDEC`, amount: 9007199254740992, invoiceDate: "2026-01-01 00:00:00" },
+    ];
+    const dry = await m.runBackfillInvoiceDqDates({ apply: false, legacyRows, invoiceIds: [inv.id] });
+    expect(dry.matched).toBe(0);
+    expect(dry.updated).toBe(0);
+    const parsed = m.parseLegacyCsv("ID\tInvoiceNo\tInvoiceAmount\tInvoiceDate\n302\tLEG-BIGDEC\t9007199254740993.00\t2026-01-01 00:00:00\n");
+    expect(parsed[0]?.amount).toBe("9007199254740993.00");
+  });
   it("并发安全：预读后另一事务人工修好日期，回填拿锁重读时不覆盖人工值", async () => {
     await setup();
     const m = await import("@/scripts/data-quality/backfill-invoice-dq-dates");
@@ -164,7 +180,7 @@ describe("异常日期回填：只修异常字段且事务审计", () => {
   it("parseLegacyCsv 解析 TSV 表头并保持原列语义", async () => {
     const m = await import("@/scripts/data-quality/backfill-invoice-dq-dates");
     const rows = m.parseLegacyCsv("ID\tInvoiceNo\tInvoiceAmount\tInvoiceDate\n10\tN1\t123.45\t2026-01-02 00:00:00\n");
-    expect(rows).toEqual([{ id: "10", invoiceNo: "N1", amount: 123.45, invoiceDate: "2026-01-02 00:00:00" }]);
+    expect(rows).toEqual([{ id: "10", invoiceNo: "N1", amount: "123.45", invoiceDate: "2026-01-02 00:00:00" }]);
     const dateOnly = m.parseLegacyCsv("ID\tInvoiceNo\tInvoiceAmount\tInvoiceDate\n11\tN2\t10\t2026-01-02\n");
     expect(dateOnly[0]?.invoiceDate).toBe("2026-01-02");
   });

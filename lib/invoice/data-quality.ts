@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+
 /**
  * 应收账龄口径需要隔离的数据质量问题。
  * DUPLICATE_INVOICE_NO 只打标不隔离, 因此不在该列表里。
@@ -63,7 +65,14 @@ export function classifyInvoiceDqIssues(inv: DqClassifyInput): Array<{ code: DqI
 }
 
 export type DqPlanInvoice = DqClassifyInput & { id: string; amount: number | string | { toString(): string } };
-export type DqExistingIssue = { id: string; invoiceId: string; issueCode: string; status: string; detail: string | null };
+export type DqExistingIssue = {
+  id: string;
+  invoiceId: string;
+  issueCode: string;
+  status: string;
+  detail: string | null;
+  resolvedAt?: Date | string | null;
+};
 
 export type DqPlan = {
   issueRows: number;
@@ -86,15 +95,15 @@ export type DqPlan = {
  *   - 命中且无记录 → toCreate；
  *   - 命中但已 RESOLVED → reopenItems（重新 OPEN 并清 resolvedAt）；
  *   - OPEN 不再命中（含发票已非 ISSUED 的残留 OPEN） → toResolveIds 自动 RESOLVED；
- *   - OPEN 仍命中但 detail 变化 → toUpdate；完全一致 → unchanged。
+ *   - OPEN 仍命中但 detail 变化或 resolvedAt 非空 → toUpdate（落库时同时清 resolvedAt:null）；完全一致 → unchanged。
  */
 export function buildDqPlan(invoices: DqPlanInvoice[], existing: DqExistingIssue[]): DqPlan {
   const expected = new Map<string, { invoiceId: string; code: DqIssueCode; detail: string }>();
-  const amountCentsByCode: Record<DqIssueCode, number> = {
-    PENDING_INVOICE_NO: 0,
-    NO_INVOICE_REQUIRED: 0,
-    INVALID_AGING_DATE: 0,
-    DUPLICATE_INVOICE_NO: 0,
+  const amountDecByCode: Record<DqIssueCode, Prisma.Decimal> = {
+    PENDING_INVOICE_NO: new Prisma.Decimal(0),
+    NO_INVOICE_REQUIRED: new Prisma.Decimal(0),
+    INVALID_AGING_DATE: new Prisma.Decimal(0),
+    DUPLICATE_INVOICE_NO: new Prisma.Decimal(0),
   };
   const byCode: Record<DqIssueCode, { count: number; amount: number }> = {
     PENDING_INVOICE_NO: { count: 0, amount: 0 },
@@ -103,16 +112,15 @@ export function buildDqPlan(invoices: DqPlanInvoice[], existing: DqExistingIssue
     DUPLICATE_INVOICE_NO: { count: 0, amount: 0 },
   };
   for (const inv of invoices) {
-    const amtCents = Math.round(Number(inv.amount.toString()) * 100);
     for (const item of classifyInvoiceDqIssues(inv)) {
       const key = `${inv.id}::${item.code}`;
       expected.set(key, { invoiceId: inv.id, code: item.code, detail: item.detail });
       byCode[item.code].count += 1;
-      amountCentsByCode[item.code] += amtCents;
+      amountDecByCode[item.code] = amountDecByCode[item.code].plus(inv.amount.toString());
     }
   }
   for (const code of DQ_ISSUE_CODES) {
-    byCode[code].amount = amountCentsByCode[code] / 100;
+    byCode[code].amount = amountDecByCode[code].toDecimalPlaces(2).toNumber();
   }
 
   const seenKeys = new Set<string>();
@@ -130,7 +138,7 @@ export function buildDqPlan(invoices: DqPlanInvoice[], existing: DqExistingIssue
       seenKeys.add(key);
       if (e.status === "RESOLVED") {
         reopenItems.push({ id: e.id, detail: exp.detail });
-      } else if (e.detail !== exp.detail) {
+      } else if (e.detail !== exp.detail || e.resolvedAt != null) {
         toUpdate.push({ id: e.id, detail: exp.detail });
       } else {
         unchangedCount += 1;

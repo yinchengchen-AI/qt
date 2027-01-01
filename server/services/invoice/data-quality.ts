@@ -277,7 +277,7 @@ async function loadDqPlanInput(db: Prisma.TransactionClient) {
     }),
     db.invoiceDataQualityIssue.findMany({
       where: { issueCode: { in: [...DQ_ISSUE_CODES] } },
-      select: { id: true, invoiceId: true, issueCode: true, status: true, detail: true },
+      select: { id: true, invoiceId: true, issueCode: true, status: true, detail: true, resolvedAt: true },
     }),
   ]);
   return { invoices, existing };
@@ -338,7 +338,7 @@ export async function executeInvoiceDqReclassify(options: { apply: boolean; acto
         for (const item of plan.toUpdate) {
           await tx.invoiceDataQualityIssue.updateMany({
             where: { id: item.id, status: "OPEN" },
-            data: { detail: item.detail, updatedAt: now },
+            data: { detail: item.detail, resolvedAt: null, updatedAt: now },
           });
         }
 

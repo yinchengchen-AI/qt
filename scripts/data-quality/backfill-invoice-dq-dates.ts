@@ -14,6 +14,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { audit } from "@/server/audit";
 import { parseIsoDateOnly } from "@/lib/shared/business-date";
+import { MONEY_TOLERANCE } from "@/lib/shared/money-tolerance";
 
 const CUTOFF = new Date("2000-01-01T00:00:00.000Z");
 const DEFAULT_CSV_PATH = path.resolve("ops/legacy/csv/invoices.csv");
@@ -21,7 +22,7 @@ const DEFAULT_CSV_PATH = path.resolve("ops/legacy/csv/invoices.csv");
 export type LegacyInvoice = {
   id: string;
   invoiceNo: string;
-  amount: number;
+  amount: Prisma.Decimal.Value;
   invoiceDate: string;
 };
 
@@ -59,7 +60,7 @@ export function parseLegacyCsv(content: string): LegacyInvoice[] {
     return {
       id: (cols[idIdx] ?? "").trim(),
       invoiceNo: (cols[noIdx] ?? "").trim(),
-      amount: amountText === "" ? Number.NaN : Number(amountText),
+      amount: amountText,
       invoiceDate: (cols[dateIdx] ?? "").trim(),
     };
   });
@@ -80,10 +81,12 @@ function resolveSource(
   const { base, index } = stripDupSuffix(no);
   const rows = (byBase.get(base) ?? []).slice().sort((a, b) => Number(a.id) - Number(b.id));
   const candidate = rows[index];
-  if (!candidate || !Number.isFinite(candidate.amount)) return null;
+  if (!candidate) return null;
   try {
-    const diff = new Prisma.Decimal(candidate.amount).minus(current.amount).abs();
-    if (diff.greaterThan("0.01")) return null;
+    const candAmt = new Prisma.Decimal(candidate.amount);
+    const curAmt = new Prisma.Decimal(current.amount);
+    if (!candAmt.isFinite() || !curAmt.isFinite()) return null;
+    if (candAmt.minus(curAmt).abs().greaterThan(MONEY_TOLERANCE)) return null;
   } catch {
     return null;
   }
@@ -179,7 +182,7 @@ export async function runBackfillInvoiceDqDates(options: BackfillOptions): Promi
       skipped += 1;
       continue;
     }
-    const source = resolveSource({ invoiceNo: inv.invoiceNo, amount: Number(inv.amount) }, byBase);
+    const source = resolveSource({ invoiceNo: inv.invoiceNo, amount: inv.amount }, byBase);
     if (!source) {
       skipped += 1;
       continue;
