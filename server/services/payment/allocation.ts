@@ -22,6 +22,33 @@ export type EffectivePaidPaymentLike = {
   allocations: ReadonlyArray<{ invoiceId: string; amount: DecimalLike }>;
 };
 
+/** 历史已收截止条件，精确对应 COALESCE(confirmedAt, receivedAt) <= cutoff。 */
+export function paymentPaidCutoffWhere(cutoff: Date): Prisma.PaymentWhereInput {
+  return {
+    OR: [
+      { confirmedAt: { lte: cutoff } },
+      { AND: [{ confirmedAt: null }, { receivedAt: { lte: cutoff } }] },
+    ],
+  };
+}
+
+/** 先按整笔回款决定分摊/回退模式，再逐笔输出有效贡献，避免部分过滤导致双算。 */
+export function forEachEffectivePaymentContribution(
+  payment: EffectivePaidPaymentLike,
+  visit: (invoiceId: string, amount: Prisma.Decimal) => void,
+): void {
+  const add = (invoiceId: string, value: DecimalLike) => {
+    const amount = value instanceof Prisma.Decimal ? value : new Prisma.Decimal(value.toString());
+    if (!amount.isFinite() || amount.isZero()) return;
+    visit(invoiceId, amount);
+  };
+  if (payment.allocations.length > 0) {
+    for (const allocation of payment.allocations) add(allocation.invoiceId, allocation.amount);
+  } else if (payment.invoiceId) {
+    add(payment.invoiceId, payment.amount);
+  }
+}
+
 /**
  * 纯内存有效已收聚合（也可用于已加载 payments+完整 allocations 的账龄计算）。
  * 返回每个有贡献发票的 Decimal 汇总；targetInvoiceIds 过滤发生在“分摊 vs 回退”模式判断之后。
@@ -32,18 +59,12 @@ export function computeEffectivePaidMap(
 ): Map<string, Prisma.Decimal> {
   const targetSet = targetInvoiceIds ? new Set(targetInvoiceIds) : null;
   const out = new Map<string, Prisma.Decimal>();
-  const add = (invoiceId: string, value: DecimalLike) => {
+  const add = (invoiceId: string, amount: Prisma.Decimal) => {
     if (targetSet && !targetSet.has(invoiceId)) return;
-    const amount = value instanceof Prisma.Decimal ? value : new Prisma.Decimal(value.toString());
-    if (!amount.isFinite() || amount.isZero()) return;
     out.set(invoiceId, (out.get(invoiceId) ?? new Prisma.Decimal(0)).plus(amount));
   };
   for (const p of payments) {
-    if (p.allocations.length > 0) {
-      for (const a of p.allocations) add(a.invoiceId, a.amount);
-    } else if (p.invoiceId) {
-      add(p.invoiceId, p.amount);
-    }
+    forEachEffectivePaymentContribution(p, add);
   }
   return out;
 }
@@ -62,16 +83,19 @@ function uniqueIds(ids: readonly string[]): string[] {
 export async function getEffectivePaidByInvoiceIds(
   db: DbClient,
   invoiceIds: readonly string[],
-  opts?: { excludePaymentId?: string; receivedAtLte?: Date },
+  opts?: { excludePaymentId?: string; receivedAtLte?: Date; confirmedOrReceivedLte?: Date },
 ): Promise<Map<string, Prisma.Decimal>> {
   const ids = uniqueIds(invoiceIds);
   if (ids.length === 0) return new Map();
+  const cutoffClauses: Prisma.PaymentWhereInput[] = [];
+  if (opts?.receivedAtLte) cutoffClauses.push({ receivedAt: { lte: opts.receivedAtLte } });
+  if (opts?.confirmedOrReceivedLte) cutoffClauses.push(paymentPaidCutoffWhere(opts.confirmedOrReceivedLte));
   const payments = await db.payment.findMany({
     where: {
       status: { in: [...PAID_PAYMENT_STATUSES] },
       deletedAt: null,
       ...(opts?.excludePaymentId ? { id: { not: opts.excludePaymentId } } : {}),
-      ...(opts?.receivedAtLte ? { receivedAt: { lte: opts.receivedAtLte } } : {}),
+      ...(cutoffClauses.length > 0 ? { AND: cutoffClauses } : {}),
       OR: [
         { invoiceId: { in: ids } },
         { allocations: { some: { invoiceId: { in: ids } } } },

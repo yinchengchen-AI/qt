@@ -116,6 +116,7 @@ END $$;
 | 70 | `202612311303_normalize_blank_invoice_no` | 历史空串/纯空格 `invoiceNo` 归一为 NULL（避免占住 #69 部分唯一索引槽位；幂等短锁事务） | `Invoice` |
 | 71 | `202612311304_reconciliation_hardening` | BankTransaction 新增 `direction`（IN/OUT）/`accountNo` 与 4 个 unmatch 回滚快照列；去重改为 `BankTx_Dedupe_Key`（账号+流水号+日期+金额+方向+币种）六元组唯一；预清理重复占用后建 `BankTransaction_active_payment_uidx` 活跃回款占用部分唯一索引；新增无外键导入批次台账表 `BankImportBatch`（存量按批次聚合回填并 GRANT qt_app） | `BankTransaction`、`BankImportBatch` |
 | 72 | `202612311305_payment_allocations` | 重建多票分摊表 `PaymentAllocation`（`(paymentId, invoiceId)` 唯一、`invoiceId` 索引、双向 `onDelete: Cascade` FK、`qt_app` 幂等 GRANT）；回填存量未软删 `CONFIRMED/RECONCILED` 且 `invoiceId` 非空回款为整笔分摊（`id='pa_'||paymentId`，`ON CONFLICT DO NOTHING` 幂等） | `PaymentAllocation`、`Payment`、`Invoice` |
+| 73 | `202612311306_payment_confirmed_at` | Payment 新增首次确认时点 `confirmedAt` 与 `(status, confirmedAt)` 索引；存量已确认/已对账行以 `COALESCE(reconciledAt, receivedAt)` 近似回填，历史已收 cutoff 统一使用 `COALESCE(confirmedAt, receivedAt)` | `Payment` |
 
 ## 4. 三个特别需要记住的历史点
 

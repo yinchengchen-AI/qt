@@ -177,6 +177,7 @@ export type Payment = {
   recorderUserId: string;
   reconcileUserId: string | null;
   reconciledAt: string | null;
+  confirmedAt?: string | null;
   invoice: Invoice | null;
   allocations?: Array<{
     id: string;

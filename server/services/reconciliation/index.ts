@@ -1016,6 +1016,7 @@ async function writebackPaymentOnMatch(
             receivedAt: transaction.transactionDate,
             reconcileUserId: null,
             reconciledAt: null,
+            confirmedAt: payment.confirmedAt ?? now,
           }
         : { bankRefNo: ref }
       : {
@@ -1023,6 +1024,7 @@ async function writebackPaymentOnMatch(
           status: "RECONCILED",
           reconcileUserId: user.id,
           reconciledAt: now,
+          confirmedAt: payment.confirmedAt ?? now,
           ...(wasPlanned ? { receivedAt: transaction.transactionDate } : {}),
         },
   });
@@ -1276,6 +1278,9 @@ export async function unmatchTransaction(
               receivedAt: transaction.paymentPrevReceivedAt ?? payment.receivedAt,
               reconcileUserId: transaction.paymentPrevReconcileUserId,
               reconciledAt: transaction.paymentPrevReconciledAt,
+              confirmedAt: (prevStatus === "CONFIRMED" || prevStatus === "RECONCILED")
+                ? (payment.confirmedAt ?? new Date())
+                : null,
             },
           });
           paymentTouched = true;

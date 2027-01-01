@@ -97,7 +97,7 @@ export async function listPayments(
         id: true, paymentNo: true, customerId: true, contractId: true, invoiceId: true,
         amount: true, receivedAt: true, method: true, bankRefNo: true, bankName: true,
         remark: true, status: true, recorderUserId: true, reconcileUserId: true,
-        reconciledAt: true, createdAt: true, updatedAt: true, createdById: true,
+        reconciledAt: true, confirmedAt: true, createdAt: true, updatedAt: true, createdById: true,
         updatedById: true, deletedAt: true,
         contract: { select: { contractNo: true, title: true, customerName: true, serviceType: true, totalAmount: true } },
         // 导出 Excel"关联发票号"列用 (正式号可空时回落申请单号); 列表页 UI 不消费该字段
@@ -266,6 +266,7 @@ export async function createPayment(
         remark: finalRemark,
         // force 补录直接确认; 普通登记保持 PLANNED 走财务确认两步
         status: options?.force === true ? "CONFIRMED" : "PLANNED",
+        confirmedAt: options?.force === true ? new Date() : null,
         recorderUserId: user.id,
         createdById: user.id,
         updatedById: user.id
@@ -345,6 +346,7 @@ export async function refundPaymentInTx(
       remark: `${remarkPrefix}:${reason}${current.remark ? ` | 原备注:${current.remark}` : ""}`,
       reconcileUserId: null,
       reconciledAt: null,
+      confirmedAt: null,
       updatedById: userId,
     }),
     audit: (current) => ({
@@ -428,12 +430,16 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
             throw new ApiError(ERROR_CODES.PAYMENT_OVER_CONTRACT, "该合同累计回款将超过合同总额", 422);
           }
         },
-        extraData: (current) => ({
-          bankRefNo: input.bankRefNo ?? current.bankRefNo,
-          // 预建/登记时的 receivedAt 可能是开票时间快照, confirm 时允许更正为实际到账日
-          ...(input.receivedAt ? { receivedAt: new Date(input.receivedAt) } : {}),
-          ...(input.method ? { method: input.method } : {}),
-        }),
+        extraData: (current) => {
+          const confirmNow = new Date();
+          return {
+            bankRefNo: input.bankRefNo ?? current.bankRefNo,
+            // 预建/登记时的 receivedAt 可能是开票时间快照, confirm 时允许更正为实际到账日
+            ...(input.receivedAt ? { receivedAt: new Date(input.receivedAt) } : {}),
+            ...(input.method ? { method: input.method } : {}),
+            confirmedAt: current.confirmedAt ?? confirmNow,
+          };
+        },
         audit: (current) => {
           const ref = input.bankRefNo ?? current.bankRefNo;
           return {
@@ -473,7 +479,14 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         loadInTx: commonLoad,
         from: ["CONFIRMED"],
         to: "RECONCILED",
-        extraData: () => ({ reconcileUserId: user.id, reconciledAt: new Date() }),
+        extraData: (current) => {
+          const now = new Date();
+          return {
+            reconcileUserId: user.id,
+            reconciledAt: now,
+            confirmedAt: current.confirmedAt ?? now,
+          };
+        },
         audit: () => ({ actorId: user.id, action: "PAYMENT_RECONCILE", before: { status: "CONFIRMED" }, after: { status: "RECONCILED" } }),
         mismatchError: { ...mismatch, message: (_c, to) => `仅 CONFIRMED 可对账(目标: ${to})` },
       });
@@ -497,6 +510,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
           remark: `退款:${reason}${current.remark ? ` | 原备注:${current.remark}` : ""}`,
           reconcileUserId: null,
           reconciledAt: null,
+          confirmedAt: null,
           updatedById: user.id,
         }),
         audit: (current) => ({
@@ -519,6 +533,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         loadInTx: commonLoad,
         from: ["PLANNED"],
         to: "CANCELLED",
+        extraData: () => ({ confirmedAt: null }),
         precondition: async (current, t) => {
           await lockPaymentInvoiceScopeInTx(t, { id: current.id, contractId: current.contractId, invoiceId: current.invoiceId });
           if (current.recorderUserId !== user.id && user.roleCode !== "ADMIN" && user.roleCode !== "FINANCE") {
@@ -557,6 +572,7 @@ export async function paymentAction(user: SessionUser, id: string, input: Paymen
         },
         extraData: (current) => ({
           remark: `退回重录:${reason}${current.remark ? ` | 原备注:${current.remark}` : ""}`,
+          confirmedAt: null,
           updatedById: user.id,
         }),
         audit: (current) => ({

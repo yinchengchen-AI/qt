@@ -579,6 +579,7 @@ model Payment {
   recorderUserId  String
   reconcileUserId String?
   reconciledAt    DateTime? @db.Timestamptz(6)
+  confirmedAt     DateTime? @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
   createdById     String
@@ -593,6 +594,7 @@ model Payment {
   @@index([contractId])
   @@index([status])
   @@index([receivedAt])
+  @@index([status, confirmedAt])
   @@index([customerId])
   @@index([origin, status])
 }

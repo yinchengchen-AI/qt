@@ -91,7 +91,7 @@ async function cancelPlannedPayments(
   if (planned.length === 0) return;
   await tx.payment.updateMany({
     where: { id: { in: planned.map((p) => p.id) } },
-    data: { status: "CANCELLED", updatedById: actorId }
+    data: { status: "CANCELLED", confirmedAt: null, updatedById: actorId }
   });
   for (const p of planned) {
     await audit(tx, {
