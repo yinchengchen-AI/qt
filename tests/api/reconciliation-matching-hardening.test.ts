@@ -417,3 +417,106 @@ describe("汇总卡互斥与列表筛选口径一致", () => {
     await expect(listBankTransactions(fin(), { page: 1, pageSize: 50, startDate: "2026-02-30" })).rejects.toMatchObject({ status: 400 });
   }));
 });
+
+describe("T5 复审并发与半快照边界回归", () => {
+  it("autoMatch 与并发退款交错：外层持 Payment 行锁提交 REFUNDED 后，autoMatch 不得绑定到已退款回款", guard(async () => {
+    const cust = await mkCustomer();
+    const ct = await mkContract(cust.id, cust.name, "100000");
+    const inv = await mkInvoice(ct.id, cust.id, "23456");
+    const payment = await mkPayment(ct.id, cust.id, inv.id, "23456", { status: "CONFIRMED", receivedAt: new Date() });
+    const tx = await mkTx("AUTOMATCH-RACE-LOCK", 23456, { date: new Date(), keywordInSummary: `发票号 ${inv.invoiceNo}` });
+    // 提高对方名相似度以稳达高置信分
+    await prisma.bankTransaction.update({ where: { id: tx.id }, data: { counterpartyName: cust.name } });
+
+    let autoPromise: Promise<{ ok: true } | { ok: false; error: unknown }> | null = null;
+    await prisma.$transaction(async (outerTx) => {
+      await outerTx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${payment.id} FOR UPDATE`;
+      autoPromise = autoMatchTransaction(fin(), tx.id).then(
+        () => ({ ok: true as const }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+      // 给事务外候选读取充足时间：旧实现会在此窗口内直接改完 BankTransaction 并 resolve
+      await new Promise((r) => setTimeout(r, 400));
+      await outerTx.payment.update({ where: { id: payment.id }, data: { status: "REFUNDED", bankRefNo: `${TAG}-EXT-REF` } });
+    }, { timeout: 15_000 });
+
+    const outcome = await autoPromise!;
+    const pAfter = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    const btAfter = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: tx.id } });
+    expect(pAfter.status).toBe("REFUNDED");
+    // 绝不允许 REFUNDED 回款上还挂着活跃匹配流水
+    expect(btAfter.matchStatus).toBe("UNMATCHED");
+    expect(btAfter.paymentId).toBeNull();
+    expect(outcome.ok).toBe(false);
+  }));
+
+  it("AUTO_MATCHED 上的历史半快照（有 prevStatus 无 prevReceivedAt）在首次 confirm 时补齐为当前回款完整快照", guard(async () => {
+    const cust = await mkCustomer();
+    const ct = await mkContract(cust.id, cust.name, "100000");
+    const origReceived = new Date("2026-08-07T02:00:00.000Z");
+    const payment = await mkPayment(ct.id, cust.id, null, "3100", { receivedAt: origReceived, bankRefNo: `${TAG}-HALF-ORIG` });
+    const tx = await mkTx("HALF-ON-AUTO", 3100, {
+      matchStatus: "AUTO_MATCHED",
+      paymentId: payment.id,
+      paymentPrevStatus: "CONFIRMED",
+      date: new Date("2026-08-09T00:00:00.000Z"),
+    });
+    await confirmMatch(fin(), tx.id, payment.id);
+    const txSnap = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: tx.id } });
+    expect(txSnap.paymentPrevStatus).toBe("PLANNED");
+    expect(txSnap.paymentPrevReceivedAt?.getTime()).toBe(origReceived.getTime());
+    expect(txSnap.paymentPrevBankRefNo).toBe(`${TAG}-HALF-ORIG`);
+
+    await unmatchTransaction(fin(), tx.id);
+    const restored = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(restored.status).toBe("PLANNED");
+    expect(restored.bankRefNo).toBe(`${TAG}-HALF-ORIG`);
+  }));
+
+  it("历史已确认匹配上的半快照解绑时保守跳过 Payment，不把流水号/对账字段清成 null", guard(async () => {
+    const cust = await mkCustomer();
+    const ct = await mkContract(cust.id, cust.name, "100000");
+    const refNow = `${TAG}-CURRENT-MATCH-REF`;
+    const payment = await mkPayment(ct.id, cust.id, null, "4500", { status: "RECONCILED", bankRefNo: refNow });
+    await prisma.payment.update({ where: { id: payment.id }, data: { reconcileUserId: fin().id, reconciledAt: new Date() } });
+    const tx = await mkTx("LEGACY-HALF-CONFIRMED", 4500, {
+      matchStatus: "CONFIRMED_MATCHED",
+      paymentId: payment.id,
+      paymentPrevStatus: "CONFIRMED",
+    });
+    await unmatchTransaction(fin(), tx.id);
+    const after = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(after.bankRefNo).toBe(refNow);
+    expect(after.status).toBe("RECONCILED");
+    expect(after.reconcileUserId).toBe(fin().id);
+    expect(after.reconciledAt).not.toBeNull();
+    expect((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: tx.id } })).matchStatus).toBe("UNMATCHED");
+  }));
+
+  it("unmatch 恢复原 CONFIRMED 流水号时遵守 R-10：原号已被其他回款确认占用则 409 并保留原匹配，释放占用后可恢复", guard(async () => {
+    const cust = await mkCustomer();
+    const ct = await mkContract(cust.id, cust.name, "200000");
+    const xRef = `${TAG}-X-ORIG-REF`;
+    const payA = await mkPayment(ct.id, cust.id, null, "5200", { status: "CONFIRMED", bankRefNo: xRef });
+    const txY = await mkTx("RESTORE-R10-TXY", 5200, { date: new Date() });
+    await manualMatch(fin(), txY.id, payA.id);
+    expect((await prisma.payment.findUniqueOrThrow({ where: { id: payA.id } })).status).toBe("RECONCILED");
+
+    // 回款 B 合法确认占用已被 A 让出的 X 流水号
+    const payB = await mkPayment(ct.id, cust.id, null, "2100", { status: "PLANNED" });
+    await paymentAction(fin(), payB.id, { action: "confirm", bankRefNo: xRef });
+
+    await expect(unmatchTransaction(fin(), txY.id)).rejects.toMatchObject({ status: 409 });
+    const aStill = await prisma.payment.findUniqueOrThrow({ where: { id: payA.id } });
+    expect(aStill.status).toBe("RECONCILED");
+    expect(aStill.bankRefNo).toBe(txY.bankRefNo);
+    expect((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: txY.id } })).matchStatus).toBe("MANUAL_MATCHED");
+
+    // B 退款释放 X 后，再 unmatch A 成功恢复 CONFIRMED + X
+    await paymentAction(fin(), payB.id, { action: "refund", reason: "测试释放原流水号" });
+    await unmatchTransaction(fin(), txY.id);
+    const aRestored = await prisma.payment.findUniqueOrThrow({ where: { id: payA.id } });
+    expect(aRestored.status).toBe("CONFIRMED");
+    expect(aRestored.bankRefNo).toBe(xRef);
+  }));
+});

@@ -484,32 +484,29 @@ async function findCandidatePayments(
   const amountMin = Number(tx.amount) - amountTolerance;
   const amountMax = Number(tx.amount) + amountTolerance;
 
-  // 候选池先取 200 条再由调用方评分排序截断 Top N；排除已被其他活跃匹配流水占用的回款；
-  // 系统 PLANNED 计划的 receivedAt 是计划生成时刻，豁免 ±7 天窗口限制
-  const where: Prisma.PaymentWhereInput = {
+  // 候选池总上限 200 但分池取配额，避免大量新系统计划按 receivedAt desc 把窗口内普通候选挤出池子：
+  // 普通窗口池 150 + 系统 PLANNED 计划池 50（两池条件互补不重叠），再由调用方评分排序截断 Top N
+  const baseClauses: Prisma.PaymentWhereInput[] = [
+    { deletedAt: null, status: { in: ["PLANNED", "CONFIRMED"] } },
+    { amount: { gte: new Prisma.Decimal(Math.max(amountMin, 0)), lte: new Prisma.Decimal(amountMax) } },
+    { bankTransactions: { none: { deletedAt: null, matchStatus: { in: [...MATCHED_STATUSES] } } } },
+  ];
+  const normalWhere: Prisma.PaymentWhereInput = {
     AND: [
-      { deletedAt: null, status: { in: ["PLANNED", "CONFIRMED"] } },
-      { amount: { gte: new Prisma.Decimal(Math.max(amountMin, 0)), lte: new Prisma.Decimal(amountMax) } },
-      { bankTransactions: { none: { deletedAt: null, matchStatus: { in: [...MATCHED_STATUSES] } } } },
-      {
-        OR: [
-          { receivedAt: { gte: dateStart, lte: dateEnd } },
-          { origin: "SYSTEM_INVOICE_PLAN", status: "PLANNED" },
-        ],
-      },
+      ...baseClauses,
+      { NOT: { origin: "SYSTEM_INVOICE_PLAN", status: "PLANNED" } },
+      { receivedAt: { gte: dateStart, lte: dateEnd } },
     ],
   };
-
-  return prisma.payment.findMany({
-    where,
-    include: {
-      invoice: true,
-      contract: true,
-      customer: true,
-    },
-    orderBy: { receivedAt: "desc" },
-    take: 200,
-  });
+  const systemPlanWhere: Prisma.PaymentWhereInput = {
+    AND: [...baseClauses, { origin: "SYSTEM_INVOICE_PLAN", status: "PLANNED" }],
+  };
+  const include = { invoice: true, contract: true, customer: true } as const;
+  const [normalPool, systemPool] = await Promise.all([
+    prisma.payment.findMany({ where: normalWhere, include, orderBy: { receivedAt: "desc" }, take: 150 }),
+    prisma.payment.findMany({ where: systemPlanWhere, include, orderBy: { receivedAt: "desc" }, take: 50 }),
+  ]);
+  return [...normalPool, ...systemPool];
 }
 
 /**
@@ -680,8 +677,26 @@ export async function autoMatchTransaction(
 
   // 高置信度: ≥80 分且领先第二名 ≥20 分
   if (best.score >= 80 && (!second || best.score - second.score >= 20)) {
-    // 自动匹配：只把流水置 AUTO_MATCHED 占用 paymentId（不推进 Payment），条件 updateMany 原子占位防并发重复处理
+    // 自动匹配：只把流水置 AUTO_MATCHED 占用 paymentId（不推进 Payment）；锁后重读回款复核状态，防与并发退款交错
     const updated = await withReconciliationTransaction(async (db) => {
+      await db.$queryRaw`SELECT id FROM "BankTransaction" WHERE id = ${transactionId} AND "deletedAt" IS NULL FOR UPDATE`;
+      const lockedBt = await db.bankTransaction.findFirst({ where: { id: transactionId, deletedAt: null } });
+      if (!lockedBt || lockedBt.matchStatus !== "UNMATCHED" || lockedBt.direction !== "IN") {
+        throw new ApiError(ERROR_CODES.CONFLICT, "流水状态已变化，请刷新后重试", 409);
+      }
+      // 与退款及确认匹配一致的锁顺序：BT（已锁）→ Contract → Invoice → Payment
+      await db.$queryRaw`SELECT id FROM "Contract" WHERE id = ${best.payment.contractId} FOR UPDATE`;
+      if (best.payment.invoiceId) {
+        await db.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${best.payment.invoiceId} FOR UPDATE`;
+      }
+      await db.$queryRaw`SELECT id FROM "Payment" WHERE id = ${best.payment.id} FOR UPDATE`;
+      const targetPayment = await db.payment.findUnique({ where: { id: best.payment.id } });
+      if (!targetPayment || targetPayment.deletedAt !== null || (targetPayment.status !== "PLANNED" && targetPayment.status !== "CONFIRMED")) {
+        throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "回款状态已变化或已退款，不可自动匹配", 422);
+      }
+      if (targetPayment.contractId !== best.payment.contractId) {
+        throw new ApiError(ERROR_CODES.CONFLICT, "回款归属在匹配期间发生变化，请重试", 409);
+      }
       const now = new Date();
       const res = await db.bankTransaction.updateMany({
         where: { id: transactionId, matchStatus: "UNMATCHED", deletedAt: null, direction: "IN" },
@@ -968,8 +983,9 @@ async function writebackPaymentOnMatch(
     data: {
       matchStatus: matchedStatus,
       paymentId: payment.id,
-      // 只在尚无快照时写入原始快照；已有快照绝不覆盖（防止 AUTO_MATCHED/重复确认覆盖原状态）
-      ...(transaction.paymentPrevStatus == null
+      // 完整快照以 paymentPrevStatus + paymentPrevReceivedAt 同时非空判定（receivedAt 非空是新建完整快照标志）；
+      // 半快照（历史行仅有 prevStatus）在 AUTO_MATCHED 首次确认时补齐为当前回款完整快照，完整快照绝不覆盖
+      ...(!hasCompletePaymentSnapshot(transaction)
         ? {
             paymentPrevStatus: payment.status,
             paymentPrevBankRefNo: payment.bankRefNo,
@@ -1137,6 +1153,11 @@ export async function manualMatch(
   );
 }
 
+/** 完整快照判定：receivedAt 在 Payment 上恒非空，故 prevReceivedAt 非空可可靠区分“完整新快照”与“旧迁移半快照”。 */
+function hasCompletePaymentSnapshot(bt: BankTransaction): boolean {
+  return bt.paymentPrevStatus !== null && bt.paymentPrevReceivedAt !== null;
+}
+
 function resetBankToUnmatchedFields() {
   return {
     matchStatus: "UNMATCHED",
@@ -1194,7 +1215,12 @@ export async function unmatchTransaction(
 
     let paymentTouched = false;
     let skippedReason: string | null = null;
-    if (transaction.paymentId && transaction.paymentPrevStatus !== null) {
+    if (transaction.paymentId && hasCompletePaymentSnapshot(transaction)) {
+      // 目标恢复原流水号时先按既定顺序在 Contract 锁之前获取 advisory(prevRef)（与 confirm 的 advisory 顺序一致）
+      const prevRef = transaction.paymentPrevBankRefNo;
+      if (prevRef) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prevRef})::bigint)`;
+      }
       const prePay = await tx.payment.findUnique({ where: { id: transaction.paymentId }, select: { id: true, contractId: true, invoiceId: true } });
       if (prePay) {
         await tx.$queryRaw`SELECT id FROM "Contract" WHERE id = ${prePay.contractId} FOR UPDATE`;
@@ -1204,10 +1230,22 @@ export async function unmatchTransaction(
         await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${prePay.id} FOR UPDATE`;
         const payment = await tx.payment.findUnique({ where: { id: prePay.id } });
         if (payment && payment.deletedAt === null && (payment.status === "CONFIRMED" || payment.status === "RECONCILED")) {
+          const prevStatus = transaction.paymentPrevStatus!;
+          // R-10 保护：恢复回 CONFIRMED/RECONCILED 且原 bankRefNo 非空时，不得与另一笔已确认/已对账回款重复占号
+          if ((prevStatus === "CONFIRMED" || prevStatus === "RECONCILED") && prevRef) {
+            const dup = await tx.payment.findFirst({
+              where: { bankRefNo: prevRef, status: { in: ["CONFIRMED", "RECONCILED"] }, deletedAt: null, NOT: { id: payment.id } },
+              select: { id: true },
+            });
+            if (dup) {
+              // 抛错触发整个事务回滚：保留原匹配与回款当前状态，不写半截恢复
+              throw new ApiError(ERROR_CODES.PAYMENT_DUPLICATE_REF, `原银行流水号 ${prevRef} 已被其他已确认回款占用，请先处理占用后再取消匹配`, 409);
+            }
+          }
           await tx.payment.update({
             where: { id: payment.id },
             data: {
-              status: transaction.paymentPrevStatus,
+              status: prevStatus,
               bankRefNo: transaction.paymentPrevBankRefNo,
               receivedAt: transaction.paymentPrevReceivedAt ?? payment.receivedAt,
               reconcileUserId: transaction.paymentPrevReconcileUserId,
@@ -1215,7 +1253,7 @@ export async function unmatchTransaction(
             },
           });
           paymentTouched = true;
-          if (transaction.paymentPrevStatus === "PLANNED" && payment.invoiceId) {
+          if (prevStatus === "PLANNED" && payment.invoiceId) {
             await syncAutoPlannedPaymentsForInvoice(tx, payment.invoiceId, user.id);
           }
         } else {
@@ -1225,7 +1263,7 @@ export async function unmatchTransaction(
         skippedReason = "PAYMENT_MISSING";
       }
     } else {
-      skippedReason = "NO_PAYMENT_SNAPSHOT";
+      skippedReason = transaction.paymentPrevStatus !== null ? "INCOMPLETE_PAYMENT_SNAPSHOT" : "NO_PAYMENT_SNAPSHOT";
     }
 
     await tx.reconciliationDiscrepancy.updateMany({

@@ -415,12 +415,12 @@ PLANNED（计划中）──确认──▶ CONFIRMED（已确认）──对账
    - 金额**一致**（容差 ¥0.01）：流水变为 `CONFIRMED_MATCHED` 或 `MANUAL_MATCHED`，关联回款补充银行流水号并变为 **`RECONCILED`**（记对账人/对账时间；若原回款为 `PLANNED`，到账日更新为流水交易日，补发 `PAYMENT_RECEIVED` 并同步收缩系统计划；原本已 `CONFIRMED` 的回款保持原 `receivedAt` 且不重复发到账通知）。
    - 金额**不一致**（差额绝对值 > ¥0.01）：创建 `AMOUNT_MISMATCH` 差异（`difference` 记带正负号的“流水金额 − 回款金额”，绝对值 > ¥100 为 `HIGH`、其余 `MEDIUM`）并发差异通知；原 `PLANNED` 回款推进到 **`CONFIRMED`（入账但差异未清）而非 `RECONCILED`**（不发对账时间、清对账人，发 `PAYMENT_RECEIVED` 并同步系统计划），原本已 `CONFIRMED` 的回款保持 `CONFIRMED`。处理差异需财务核实后在差异抽屉关闭，或取消匹配回退。
    - 写回前在锁后复核 R-10/R-11/R-12（均排除已软删记录）。**改绑限制**：已 `CONFIRMED_MATCHED`/`MANUAL_MATCHED` 或已自动匹配到另一笔回款的 `AUTO_MATCHED` 流水不能换绑其他回款（同流水同回款重复确认幂等不重复发通知/建差异）；确需改绑必须先“取消匹配”再重新匹配。
-   - **快照**：首次写回在流水上保存匹配前回款快照（`paymentPrevStatus`、`paymentPrevBankRefNo`、`paymentPrevReceivedAt`、`paymentPrevReconcileUserId`、`paymentPrevReconciledAt` 五项），后续确认不覆盖原快照。
+   - **快照**：首次写回在流水上保存匹配前回款完整快照（`paymentPrevStatus`、`paymentPrevBankRefNo`、`paymentPrevReceivedAt`、`paymentPrevReconcileUserId`、`paymentPrevReconciledAt` 五项；以 `paymentPrevStatus` 和 `paymentPrevReceivedAt` 同时非空判定为完整快照）。若历史行只有 `paymentPrevStatus` 的“半快照”，在 `AUTO_MATCHED` 首次确认时会按当前回款补齐完整快照；已有完整快照的后续确认不覆盖。
 
 3. **取消匹配（`unmatch`）**：仅已匹配或已忽略流水可取消，`UNMATCHED` 流水调用会拒绝（422）：
 
-   - 匹配时有完整快照且回款当前仍处 `CONFIRMED/RECONCILED`：按五项快照**精确恢复**回款原 `status`、原 `bankRefNo`（原来为空才恢复空，原有值则还原原值）、原 `receivedAt`、原对账人与对账时间（回到 `PLANNED` 时同步系统计划）；若回款已被人工改为其他状态则不强行覆盖并记录审计。
-   - 无快照（如从未改过回款的 `AUTO_MATCHED` 自动匹配）或 `IGNORED` 流水：只把流水重置回 `UNMATCHED` 并清空关联与快照，**绝不修改 Payment**。
+   - 匹配时有完整快照且回款当前仍处 `CONFIRMED/RECONCILED`：按五项快照**精确恢复**回款原 `status`、原 `bankRefNo`（原来为空才恢复空，原有值则还原原值）、原 `receivedAt`、原对账人与对账时间（回到 `PLANNED` 时同步系统计划）；若回款已被人工改为其他状态则不强行覆盖并记录审计。**若恢复的是 `CONFIRMED/RECONCILED` 且原 `bankRefNo` 非空，系统会先查重（R-10）——若该原流水号在此期间已被另一笔回款确认占用，则返回 409 并整笔回滚取消操作，保留原匹配不变**，请先处理占用冲突后再解绑。
+   - 无完整快照（含从未改过回款的 `AUTO_MATCHED` 自动匹配，以及历史只有 `paymentPrevStatus` 而没有完整回滚字段的已确认半快照）或 `IGNORED` 流水：只把流水重置回 `UNMATCHED` 并清空关联与快照，**绝不修改 Payment**（不会把原流水号或对账人清空成 null）。
    - 取消匹配会同时关闭该流水关联的 `OPEN` 差异（标记 `RESOLVED` 并注明取消匹配关闭），全程写审计。取消后再次自动匹配会产生新的对账通知（不会被旧去重键吞掉）。
 
 4. **忽略与取消忽略**：只有底层 `UNMATCHED` 的流水可“忽略（非回款）”（已 `IGNORED` 重复忽略幂等；已匹配或 `AUTO_MATCHED` 须先取消匹配才能忽略），忽略写审计；误忽略点“恢复为待匹配”（调用 `unignore`）把流水恢复为普通 `UNMATCHED`（清空建议分数、不动 Payment）并写审计，已非 `IGNORED` 调用 `unignore` 拒绝 422。
