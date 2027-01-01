@@ -19,7 +19,9 @@ import { useSession } from "next-auth/react";
 import { hasPermissionInList, RESOURCE, ACTION } from "@/lib/shared/permissions";
 import Link from "next/link";
 import { useListRequest } from "@/lib/client/use-list-request";
-import { parseDelimitedText } from "@/lib/reconciliation/statement-text";
+import { parseDelimitedText, getSourceRow } from "@/lib/reconciliation/statement-text";
+import { downloadExcel } from "@/lib/client/excel-client";
+import { buildImportIssueRows, buildImportIssuePreviewRows } from "@/lib/reconciliation/import-result";
 
 // 对账状态映射
 // SUGGESTED 是虚拟状态: 数据上仍是 UNMATCHED, 只是引擎给出了 ≥60 分建议
@@ -57,7 +59,11 @@ type BankTransactionRow = {
   bankRefNo: string;
   transactionDate: string;
   amount: string;
+  direction: string;
+  currency?: string;
+  accountNo?: string;
   counterpartyName?: string;
+  counterpartyAccount?: string;
   summary?: string;
   matchStatus: string;
   matchScore?: number;
@@ -67,7 +73,7 @@ type BankTransactionRow = {
     paymentNo: string;
     amount: string;
     status: string;
-    invoice?: { invoiceNo: string } | null;
+    invoice?: { invoiceNo: string | null; applicationNo?: string | null } | null;
     contract?: { contractNo: string } | null;
     customer?: { name: string } | null;
   } | null;
@@ -155,6 +161,7 @@ export default function ReconciliationPage() {
   const manualSearchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importText, setImportText] = useState("");
+  const [importAccountNo, setImportAccountNo] = useState("");
   const [importFileList, setImportFileList] = useState<UploadFile[]>([]);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<ImportBatchResult | null>(null);
@@ -366,17 +373,18 @@ export default function ReconciliationPage() {
   };
 
   /** 粘贴区内容 → 行记录: JSON 数组, 或从 Excel 直接复制的表格文本 (TSV/CSV, 首行表头) */
-  const parseImportText = (text: string): Array<Record<string, unknown>> => {
+  const parseImportText = (text: string): { rows: Array<Record<string, unknown>>; sourceRows: number[] } => {
     const trimmed = text.trim();
     if (!trimmed) throw new Error("请粘贴流水数据, 或选择文件上传");
     if (trimmed.startsWith("[")) {
       const rows = JSON.parse(trimmed);
       if (!Array.isArray(rows)) throw new Error("请输入 JSON 数组格式");
-      return rows;
+      return { rows, sourceRows: rows.map((_, i) => i + 1) };
     }
-    const rows = parseDelimitedText(trimmed);
+    // 传原文而非 trim 后的文本，保留前导/中间空行的真实物理行号
+    const rows = parseDelimitedText(text);
     if (rows.length === 0) throw new Error("未解析到数据行（首行须为表头, 如: 流水号 交易日期 金额）");
-    return rows;
+    return { rows, sourceRows: rows.map((r, i) => getSourceRow(r, i + 2)) };
   };
 
   const handleImport = async () => {
@@ -387,18 +395,23 @@ export default function ReconciliationPage() {
         // 文件导入: 服务端解析 .xlsx / .csv
         const form = new FormData();
         form.append("file", importFileList[0]!.originFileObj);
+        if (importAccountNo.trim()) form.append("accountNo", importAccountNo.trim());
         res = await fetch("/api/reconciliation/import", {
           method: "POST",
           credentials: "include",
           body: form,
         });
       } else {
-        const rows = parseImportText(importText);
+        const parsedInput = parseImportText(importText);
         res = await fetch("/api/reconciliation/import", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ rows }),
+          body: JSON.stringify({
+            rows: parsedInput.rows,
+            sourceRows: parsedInput.sourceRows,
+            accountNo: importAccountNo.trim() || undefined,
+          }),
         });
       }
       const j = await res.json().catch(() => null);
@@ -457,11 +470,31 @@ export default function ReconciliationPage() {
       ),
     },
     {
+      title: "本方账号",
+      dataIndex: "accountNo",
+      width: 150,
+      ellipsis: true,
+      search: false,
+      render: (_: unknown, r: BankTransactionRow) => r.accountNo || "—",
+    },
+    {
       title: "金额",
       dataIndex: "amount",
-      width: 120,
+      width: 170,
       search: false,
-      render: (_: unknown, r: BankTransactionRow) => <CurrencyCell value={r.amount} />,
+      render: (_: unknown, r: BankTransactionRow) => (
+        <Space size={4}>
+          <Tag color={r.direction === "OUT" ? "orange" : "green"}>{r.direction === "OUT" ? "支" : "收"}</Tag>
+          <CurrencyCell value={r.amount} />
+        </Space>
+      ),
+    },
+    {
+      title: "币种",
+      dataIndex: "currency",
+      width: 80,
+      search: false,
+      render: (_: unknown, r: BankTransactionRow) => r.currency || "CNY",
     },
     {
       title: "对方户名",
@@ -543,6 +576,8 @@ export default function ReconciliationPage() {
     },
   ];
 
+  const importIssueRows = importResult ? buildImportIssueRows(importResult) : [];
+
   return (
     <Page>
       <PageHeader
@@ -599,6 +634,7 @@ export default function ReconciliationPage() {
             qs.set("pageSize", String(params.pageSize ?? 20));
             if (params.keyword) qs.set("keyword", String(params.keyword));
             if (params.matchStatus) qs.set("matchStatus", String(params.matchStatus));
+            if (params.direction) qs.set("direction", String(params.direction));
             if (params.startDate) qs.set("startDate", String(params.startDate));
             if (params.endDate) qs.set("endDate", String(params.endDate));
             try {
@@ -624,6 +660,20 @@ export default function ReconciliationPage() {
               dataIndex: "keyword",
               hideInTable: true,
               fieldProps: { placeholder: "流水号 / 对方户名 / 摘要" },
+            },
+            {
+              title: "收支方向",
+              dataIndex: "direction",
+              hideInTable: true,
+              valueType: "select",
+              fieldProps: {
+                options: [
+                  { label: "收入", value: "IN" },
+                  { label: "支出", value: "OUT" },
+                ],
+                allowClear: true,
+                placeholder: "全部方向",
+              },
             },
             {
               title: "匹配状态",
@@ -667,9 +717,17 @@ export default function ReconciliationPage() {
           <div>
             <Descriptions column={2} size="small" bordered>
               <Descriptions.Item label="交易日期">{formatDateTime(selectedTx.transactionDate)}</Descriptions.Item>
+              <Descriptions.Item label="收支方向">
+                <Tag color={selectedTx.direction === "OUT" ? "orange" : "green"}>
+                  {selectedTx.direction === "OUT" ? "支出 (OUT)" : "收入 (IN)"}
+                </Tag>
+              </Descriptions.Item>
               <Descriptions.Item label="金额">{formatCurrency(selectedTx.amount)}</Descriptions.Item>
+              <Descriptions.Item label="币种">{selectedTx.currency || "CNY"}</Descriptions.Item>
               <Descriptions.Item label="流水号">{selectedTx.bankRefNo}</Descriptions.Item>
               <Descriptions.Item label="对方户名">{selectedTx.counterpartyName ?? "—"}</Descriptions.Item>
+              <Descriptions.Item label="本方账号">{selectedTx.accountNo || "—"}</Descriptions.Item>
+              <Descriptions.Item label="对方账号">{selectedTx.counterpartyAccount || "—"}</Descriptions.Item>
               <Descriptions.Item label="摘要" span={2}>{selectedTx.summary ?? "—"}</Descriptions.Item>
               <Descriptions.Item label="匹配状态" span={2}>
                 <Tag color={MATCH_STATUS_MAP[effectiveStatus(selectedTx)]?.color}>
@@ -692,7 +750,9 @@ export default function ReconciliationPage() {
                     <Link href={`/payments/${selectedTx.payment.id}`}>{selectedTx.payment.paymentNo}</Link>
                   </Descriptions.Item>
                   <Descriptions.Item label="金额">{formatCurrency(selectedTx.payment.amount)}</Descriptions.Item>
-                  <Descriptions.Item label="发票号">{selectedTx.payment.invoice?.invoiceNo ?? "—"}</Descriptions.Item>
+                  <Descriptions.Item label="发票号">
+                    {selectedTx.payment.invoice?.invoiceNo || selectedTx.payment.invoice?.applicationNo || "—"}
+                  </Descriptions.Item>
                   <Descriptions.Item label="合同号">{selectedTx.payment.contract?.contractNo ?? "—"}</Descriptions.Item>
                   <Descriptions.Item label="客户">{selectedTx.payment.customer?.name ?? "—"}</Descriptions.Item>
                 </Descriptions>
@@ -822,18 +882,41 @@ export default function ReconciliationPage() {
         confirmLoading={importing}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-          <span style={{ fontSize: 12, color: "var(--qt-text-muted)" }}>支持上传文件或直接粘贴表格；部分失败时可修正后直接重试</span>
-          <Button
-            type="link"
-            size="small"
-            disabled={importing}
-            onClick={() => { setImportText(""); setImportFileList([]); setImportResult(null); }}
-          >
-            清空内容
-          </Button>
+          <span style={{ fontSize: 12, color: "var(--qt-text-muted)" }}>支持上传文件或直接粘贴表格；CSV 自动识别 UTF-8/GBK；部分失败时可修正后直接重试</span>
+          <Space size={8}>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              disabled={importing}
+              onClick={() => {
+                void downloadExcel("/api/reconciliation/import-template", "银行流水导入模板.xlsx").catch((e) => {
+                  message.error(e instanceof Error ? e.message : "模板下载失败");
+                });
+              }}
+            >
+              下载导入模板
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              disabled={importing}
+              onClick={() => { setImportText(""); setImportFileList([]); setImportResult(null); }}
+            >
+              清空内容
+            </Button>
+          </Space>
+        </div>
+        <div style={{ marginBottom: 8 }}>
+          <Input
+            maxLength={100}
+            allowClear
+            value={importAccountNo}
+            onChange={(e) => setImportAccountNo(e.target.value)}
+            placeholder="本方银行账号（选填；多账号合并导入建议填写或文件含「本方账号」列，用于去重）"
+          />
         </div>
         <Upload.Dragger
-          accept=".xlsx,.csv"
+          accept=".xlsx,.csv,.txt"
           maxCount={1}
           fileList={importFileList}
           beforeUpload={() => false}
@@ -841,7 +924,7 @@ export default function ReconciliationPage() {
         >
           <p className="ant-upload-drag-icon"><InboxOutlined /></p>
           <p className="ant-upload-text">点击或拖拽上传银行导出的流水文件</p>
-          <p className="ant-upload-hint">支持 .xlsx / .csv，第一行为表头（流水号、交易日期、金额、对方户名、摘要…），单次最多 5000 行</p>
+          <p className="ant-upload-hint">支持 .xlsx / .csv / .txt，第一行为表头（流水号、交易日期、金额、借贷方向、对方户名等），单次最多 5000 行</p>
         </Upload.Dragger>
         <div style={{ margin: "12px 0 8px", color: "#999", fontSize: 12 }}>
           也可以直接从 Excel 复制表格粘贴到下面（含表头）, 或粘贴 JSON 数组；上传文件时本框内容会被忽略
@@ -853,65 +936,67 @@ export default function ReconciliationPage() {
           placeholder={"流水号\t交易日期\t金额\t对方户名\t摘要\n20260820001\t2026-08-20\t50000.00\t杭州某某科技有限公司\t合同款"}
         />
 
-        {importResult && (importResult.failed > 0 || importResult.skipped > 0) && (
+        {importResult && (
           <div style={{ marginTop: 16 }}>
             <Alert
               type={importResult.failed > 0 ? "warning" : "info"}
               showIcon
               title={`本次结果：新增 ${importResult.success} 条，跳过重复 ${importResult.skipped} 条，失败 ${importResult.failed} 条`}
-              description={importResult.failed > 0
-                ? "弹窗与输入内容已保留。已成功导入或原本就存在的流水，重新导入时会自动跳过，请修正失败行后再次点击导入。"
-                : "重复流水已自动跳过，无需额外处理；重新导入也不会重复入库。"}
+              description={
+                <div>
+                  <div>导入批次号：{importResult.batchId}</div>
+                  <div style={{ marginTop: 4 }}>
+                    {importResult.failed > 0
+                      ? "弹窗与输入内容已保留。已成功导入或原本就存在的流水，重新导入时会自动跳过，请修正失败行后再次点击导入。"
+                      : "重复流水已自动跳过，无需额外处理；重新导入也不会重复入库。"}
+                  </div>
+                </div>
+              }
             />
-            {importResult.errors.length > 0 && (
+            {importIssueRows.length > 0 && (
               <div style={{ marginTop: 12 }}>
                 <Space wrap style={{ marginBottom: 8 }}>
                   <Button
                     size="small"
                     icon={<CopyOutlined />}
                     onClick={async () => {
-                      const text = importResult.errors.map((e) => `第 ${e.row} 行：${e.message}`).join("\n");
+                      const text = [
+                        "行号\t类型\t原因",
+                        ...buildImportIssuePreviewRows(importResult).map((r) => r.join("\t")),
+                      ].join("\n");
                       const ok = await copyToClipboard(text);
-                      if (ok) message.success("全部失败明细已复制");
+                      if (ok) message.success("失败与跳过明细已全部复制");
                       else message.warning("自动复制失败，请使用下载按钮导出明细");
                     }}
                   >
-                    复制全部失败原因
+                    复制失败与跳过明细
                   </Button>
                   <Button
                     size="small"
                     icon={<DownloadOutlined />}
                     onClick={() => downloadCsv(
-                      `对账导入失败明细_${new Date().toISOString().slice(0, 10)}.csv`,
-                      ["Excel行号", "失败原因"],
-                      importResult.errors.map((e) => [e.row, e.message])
+                      `对账导入明细_${new Date().toISOString().slice(0, 10)}.csv`,
+                      ["行号", "类型", "原因"],
+                      buildImportIssuePreviewRows(importResult)
                     )}
                   >
                     下载完整明细 CSV
                   </Button>
                 </Space>
                 <div style={{ maxHeight: 220, overflow: "auto", padding: 8, background: "var(--qt-bg-subtle, #fafafa)", borderRadius: 6, fontSize: 12 }}>
-                  {importResult.errors.slice(0, 100).map((e, i) => (
-                    <div key={`${e.row}-${i}`} style={{ padding: "2px 0" }}>第 {e.row} 行：{e.message}</div>
+                  {importIssueRows.slice(0, 100).map((r, i) => (
+                    <div key={`${r.type}-${r.row}-${i}`} style={{ padding: "2px 0" }}>
+                      <Tag color={r.type === "失败" ? "red" : "default"} style={{ marginRight: 6 }}>{r.type}</Tag>
+                      <span>第 {r.row} 行：{r.reason}</span>
+                    </div>
                   ))}
-                  {importResult.errors.length > 100 && (
+                  {importIssueRows.length > 100 && (
                     <div style={{ color: "var(--qt-text-muted)", marginTop: 4 }}>
-                      共 {importResult.errors.length} 条失败记录，此处预览前 100 条，完整列表请复制或下载 CSV。
+                      共 {importIssueRows.length} 条失败/跳过记录，此处预览前 100 条，完整列表请复制或下载 CSV。
                     </div>
                   )}
                 </div>
               </div>
-            )}
-            {importResult.skippedRows && importResult.skippedRows.length > 0 && (
-              <details style={{ marginTop: 8, fontSize: 12 }}>
-                <summary style={{ cursor: "pointer" }}>查看已跳过的重复记录（{importResult.skipped} 条）</summary>
-                <div style={{ maxHeight: 140, overflow: "auto", marginTop: 4, color: "var(--qt-text-muted)" }}>
-                  {importResult.skippedRows.slice(0, 50).map((s, i) => (
-                    <div key={`${s.row}-${i}`}>第 {s.row} 行：{s.message}</div>
-                  ))}
-                  {importResult.skippedRows.length > 50 && <div>…共 {importResult.skipped} 条</div>}
-                </div>
-              </details>
             )}
           </div>
         )}

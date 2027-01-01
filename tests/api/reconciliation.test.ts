@@ -26,6 +26,7 @@ import { createInvoice, invoiceAction } from "@/server/services/invoice";
 let dbReachable = false;
 const TAG = `TEST-RECON-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const createdTxIds: string[] = [];
+const createdBatchIds: string[] = [];
 const createdPaymentIds: string[] = [];
 const createdInvoiceIds: string[] = [];
 const createdContractNos: string[] = [];
@@ -78,6 +79,25 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
+  try {
+    const taggedTxs = await prisma.bankTransaction.findMany({
+      where: { bankRefNo: { contains: TAG } },
+      select: { id: true, importBatchId: true },
+    });
+    const allTxIds = [...new Set([...createdTxIds, ...taggedTxs.map((t) => t.id)])];
+    const allBatchIds = [...new Set([...createdBatchIds, ...taggedTxs.map((t) => t.importBatchId)])];
+    if (allBatchIds.length > 0) {
+      await prisma.operationLog.deleteMany({
+        where: { entity: "BankImportBatch", entityId: { in: allBatchIds } },
+      });
+      await prisma.bankImportBatch.deleteMany({ where: { id: { in: allBatchIds } } });
+    }
+    if (allTxIds.length > 0) {
+      await prisma.bankTransaction.deleteMany({ where: { id: { in: allTxIds } } });
+    }
+  } catch {
+    // 不影响后续其他清理
+  }
   try {
     if (createdTxIds.length > 0) {
       await prisma.bankTransaction.deleteMany({ where: { id: { in: createdTxIds } } });
@@ -141,6 +161,12 @@ const buildSales = (): SessionUser => {
   if (!salesUser) throw new Error("sales not bootstrapped");
   return { id: salesUser.id, employeeNo: salesUser.employeeNo, name: salesUser.name, email: salesUser.email, roleCode: "SALES", permissions: [] };
 };
+
+async function runImport(rows: Array<Record<string, unknown>>) {
+  const r = await importBankTransactions(buildFinance(), rows);
+  createdBatchIds.push(r.batchId);
+  return r;
+}
 
 async function mkContract(totalAmount: string, suffix: string) {
   if (!adminUser || !testCustomerId) throw new Error("setup not ready");
@@ -252,9 +278,7 @@ describe("parseBankTransactionRow", () => {
       "金额": "10000",
     };
     const result = parseBankTransactionRow(row, 2);
-    expect(result.transactionDate.getFullYear()).toBe(2026);
-    expect(result.transactionDate.getMonth()).toBe(7); // 0-based
-    expect(result.transactionDate.getDate()).toBe(20);
+    expect(result.transactionDate.toISOString()).toBe("2026-08-19T16:00:00.000Z");
   });
 
   it("缺少必填字段抛错", () => {
@@ -275,10 +299,10 @@ describe("parseBankTransactionRow", () => {
     ).toThrow("金额格式无效");
   });
 
-  it("负数支出拒绝导入，绝不取绝对值冒充回款", () => {
-    expect(() =>
-      parseBankTransactionRow({ "流水号": "001", "交易日期": "2026-08-20", "金额": "-5000" }, 2)
-    ).toThrow(/负数金额.*不属于回款导入/);
+  it("负数支出识别为 OUT 且金额为正绝对值，不冒充收入", () => {
+    const r = parseBankTransactionRow({ "流水号": "001", "交易日期": "2026-08-20", "金额": "-5000" }, 2);
+    expect(r.direction).toBe("OUT");
+    expect(r.amount).toBe(5000);
   });
 
   it("非法日历日期拒绝自动进位，支持带时间的日期文本", () => {
@@ -300,7 +324,7 @@ describe("importBankTransactions", () => {
       { "流水号": `${TAG}-001`, "交易日期": "2026-08-20", "金额": "10000", "对方户名": `${TAG}-客户` },
       { "流水号": `${TAG}-002`, "交易日期": "2026-08-20", "金额": "20000", "对方户名": `${TAG}-客户` },
     ];
-    const result = await importBankTransactions(buildFinance(), rows);
+    const result = await runImport(rows);
     expect(result.total).toBe(2);
     expect(result.success).toBe(2);
     expect(result.failed).toBe(0);
@@ -311,7 +335,7 @@ describe("importBankTransactions", () => {
       { "流水号": `${TAG}-DUP-001`, "交易日期": "2026-08-20", "金额": "10000" },
       { "流水号": `${TAG}-DUP-001`, "交易日期": "2026-08-20", "金额": "10000" },
     ];
-    const result = await importBankTransactions(buildFinance(), rows);
+    const result = await runImport(rows);
     expect(result.total).toBe(2);
     expect(result.success).toBe(1); // 只有一条成功
     expect(result.skipped).toBe(1);
@@ -322,8 +346,8 @@ describe("importBankTransactions", () => {
 
   it("跨批次重复流水静默跳过", guard(async () => {
     const row = { "流水号": `${TAG}-EXIST-001`, "交易日期": "2026-08-20", "金额": "5000" };
-    await importBankTransactions(buildFinance(), [row]);
-    const result = await importBankTransactions(buildFinance(), [row]);
+    await runImport([row]);
+    const result = await runImport([row]);
     expect(result.success).toBe(0); // 已存在，跳过
     expect(result.skipped).toBe(1);
     expect(result.failed).toBe(0);
@@ -333,11 +357,11 @@ describe("importBankTransactions", () => {
   it("混合部分失败时计数守恒且保留真实 Excel 行号", guard(async () => {
     const rows = [
       { "流水号": `${TAG}-MIX-OK`, "交易日期": "2026-08-20", "金额": "100" },
-      { "流水号": `${TAG}-MIX-NEG`, "交易日期": "2026-08-20", "金额": "-50" },
+      { "流水号": `${TAG}-MIX-NEG`, "交易日期": "2026-02-30", "金额": "50" },
       { "流水号": `${TAG}-MIX-OK`, "交易日期": "2026-08-20", "金额": "100" },
       { "流水号": `${TAG}-MIX-BAD`, "交易日期": "2026-08-20", "金额": "100abc" },
     ];
-    const result = await importBankTransactions(buildFinance(), rows);
+    const result = await runImport(rows);
     expect(result.total).toBe(4);
     expect(result.success).toBe(1);
     expect(result.skipped).toBe(1);

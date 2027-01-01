@@ -8,6 +8,9 @@ import type { SessionUser } from "@/lib/types/session";
 import { requirePermission } from "@/server/auth/permissions";
 import { RESOURCE, ACTION, type Action } from "@/lib/shared/permissions";
 import { Prisma } from "@prisma/client";
+import { decodeStatementBuffer, getSourceRow } from "@/lib/reconciliation/statement-text";
+import { parseBankTransactionDate } from "@/lib/reconciliation/parse-date";
+import { buildBankImportTemplate } from "@/lib/reconciliation/template";
 import { audit } from "@/server/audit";
 import { syncAutoPlannedPaymentsForInvoice } from "@/server/services/payment/planned-sync";
 import { emit } from "@/server/events/bus";
@@ -72,10 +75,17 @@ function requireFinanceOrAdmin(user: SessionUser): void {
  * 解析银行流水 Excel/CSV 数据
  * 支持标准格式: 交易日期 | 流水号 | 金额 | 对方户名 | 对方账号 | 摘要 | 用途
  */
-export function parseBankTransactionRow(row: Record<string, unknown>, _rowIndex: number): {
+export function parseBankTransactionRow(
+  row: Record<string, unknown>,
+  _rowIndex: number,
+  options?: { accountNo?: string; currency?: string },
+): {
   bankRefNo: string;
   transactionDate: Date;
   amount: number;
+  direction: "IN" | "OUT";
+  currency: string;
+  accountNo: string;
   counterpartyName?: string;
   counterpartyAccount?: string;
   counterpartyBank?: string;
@@ -86,66 +96,110 @@ export function parseBankTransactionRow(row: Record<string, unknown>, _rowIndex:
     const v = row[key];
     return v != null ? String(v).trim() : "";
   };
+  // 银行导出常见 "-" / "—" 占位符视为空金额单元格，但不作为借贷方向列读取
+  const firstMoneyRaw = (keys: readonly string[]): unknown => {
+    for (const k of keys) {
+      const v = row[k];
+      if (v == null) continue;
+      const s = String(v).trim();
+      if (s !== "" && s !== "-" && s !== "—") return v;
+    }
+    return undefined;
+  };
+  const firstRaw = (keys: readonly string[]): unknown => {
+    for (const k of keys) {
+      const v = row[k];
+      if (v != null && String(v).trim() !== "") return v;
+    }
+    return undefined;
+  };
+  // 解析金额绝对值与正负号（支持千分位、货币符号、负数、括号负数）
+  const parseMoneyToken = (rawVal: unknown): { value: number; negative: boolean } => {
+    let s = String(rawVal ?? "").replace(/[,¥￥$\s]/g, "");
+    let negative = false;
+    if ((s.startsWith("(") && s.endsWith(")")) || (s.startsWith("（") && s.endsWith("）"))) {
+      negative = true;
+      s = s.slice(1, -1);
+    } else if (s.startsWith("-")) {
+      negative = true;
+      s = s.slice(1);
+    } else if (s.startsWith("+")) {
+      s = s.slice(1);
+    }
+    if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(s)) {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额格式无效 "${String(rawVal)}"（须为最多 2 位小数）`, 400);
+    }
+    const value = Number(s);
+    if (!Number.isFinite(value) || value === 0) {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额必须大于 0 "${String(rawVal)}"`, 400);
+    }
+    return { value, negative };
+  };
 
-  const bankRefNo = get("流水号") || get("银行流水号") || get("交易流水号") || get("refNo") || "";
-  const dateStr = get("交易日期") || get("日期") || get("transactionDate") || "";
-  const amountStr = get("金额") || get("交易金额") || get("amount") || "";
-  const counterpartyName = get("对方户名") || get("对方名称") || get("counterpartyName") || "";
-  const counterpartyAccount = get("对方账号") || get("counterpartyAccount") || "";
-  const counterpartyBank = get("对方开户行") || get("counterpartyBank") || "";
-  const summary = get("摘要") || get("summary") || "";
-  const purpose = get("用途") || get("附言") || get("purpose") || "";
+  const bankRefNo = get("流水号") || get("银行流水号") || get("交易流水号") || get("refNo");
+  const dateRaw = firstRaw(["交易日期", "日期", "transactionDate"]);
+  const counterpartyName = get("对方户名") || get("对方名称") || get("counterpartyName");
+  const counterpartyAccount = get("对方账号") || get("counterpartyAccount");
+  const counterpartyBank = get("对方开户行") || get("counterpartyBank");
+  const summary = get("摘要") || get("summary");
+  const purpose = get("用途") || get("附言") || get("purpose");
 
   if (!bankRefNo) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "流水号不能为空", 400);
   }
-  if (!dateStr) {
+  if (dateRaw === undefined) {
     throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "交易日期不能为空", 400);
   }
-  if (!amountStr) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "金额不能为空", 400);
-  }
 
-  // 解析日期: 支持 YYYY-MM-DD, YYYY/MM/DD, YYYYMMDD，并校验真实日历日期（拒绝 2026-02-30 自动进位）
   let transactionDate: Date;
-  const cleaned = dateStr.replace(/\//g, "-").trim();
-  const compactMatch = /^(\d{4})(\d{2})(\d{2})$/.exec(cleaned);
-  const dashMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[T\s])/.exec(cleaned);
-  const ymd = compactMatch
-    ? { y: Number(compactMatch[1]), m: Number(compactMatch[2]), d: Number(compactMatch[3]) }
-    : dashMatch
-      ? { y: Number(dashMatch[1]), m: Number(dashMatch[2]), d: Number(dashMatch[3]) }
-      : null;
-  if (ymd) {
-    const dayStart = new Date(ymd.y, ymd.m - 1, ymd.d);
-    if (dayStart.getFullYear() !== ymd.y || dayStart.getMonth() !== ymd.m - 1 || dayStart.getDate() !== ymd.d) {
-      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `交易日期无效 "${dateStr}"`, 400);
-    }
-    transactionDate = compactMatch || cleaned.length <= 10 ? dayStart : new Date(cleaned);
-  } else {
-    transactionDate = new Date(cleaned);
-  }
-  if (Number.isNaN(transactionDate.getTime())) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `交易日期格式无效 "${dateStr}"`, 400);
+  try {
+    transactionDate = parseBankTransactionDate(dateRaw);
+  } catch (e) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, e instanceof Error ? e.message : "交易日期格式无效", 400);
   }
 
-  // 解析金额: 去除千分位与货币符号；支出/退款（负数）绝不取绝对值冒充回款
-  const amountClean = amountStr.replace(/[,¥￥\s]/g, "");
-  if (/^-/.test(amountClean)) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `负数金额 "${amountStr}" 属于支出/退款，不属于回款导入`, 400);
+  const creditRaw = firstMoneyRaw(["贷方发生额", "收入金额", "贷方金额"]);
+  const debitRaw = firstMoneyRaw(["借方发生额", "支出金额", "借方金额"]);
+  const creditAmount = creditRaw !== undefined ? parseMoneyToken(creditRaw).value : 0;
+  const debitAmount = debitRaw !== undefined ? parseMoneyToken(debitRaw).value : 0;
+  if (creditAmount > 0 && debitAmount > 0) {
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "金额方向冲突：借贷发生额列不能同时非零", 400);
   }
-  if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(amountClean)) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额格式无效 "${amountStr}"（须为最多 2 位小数的正数）`, 400);
+
+  let colDir: "IN" | "OUT" | null = null;
+  const dirRaw = firstRaw(["借贷方向", "借贷标志", "收付方向", "方向", "direction"]);
+  if (dirRaw !== undefined) {
+    const ds = String(dirRaw).trim();
+    if (/^(贷|收|入|IN|CR|CREDIT)/i.test(ds)) colDir = "IN";
+    else if (/^(借|付|出|支|OUT|DR|DEBIT)/i.test(ds)) colDir = "OUT";
+    else throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额借贷方向无法识别 "${ds}"`, 400);
   }
-  const amount = Number(amountClean);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, `金额必须大于 0 "${amountStr}"`, 400);
+
+  let baseAmount: number;
+  let baseDir: "IN" | "OUT";
+  if (creditAmount > 0 || debitAmount > 0) {
+    baseAmount = creditAmount > 0 ? creditAmount : debitAmount;
+    baseDir = creditAmount > 0 ? "IN" : "OUT";
+  } else {
+    const mainAmountRaw = firstMoneyRaw(["金额", "交易金额", "amount"]);
+    if (mainAmountRaw === undefined) {
+      throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "金额不能为空", 400);
+    }
+    const m = parseMoneyToken(mainAmountRaw);
+    baseAmount = m.value;
+    baseDir = m.negative ? "OUT" : "IN";
   }
+
+  const currency = (get("币种") || get("币别") || get("currency") || options?.currency || "CNY").trim().toUpperCase();
+  const accountNo = options?.accountNo?.trim() || get("本方账号") || get("本方银行账号") || get("accountNo");
 
   return {
     bankRefNo,
     transactionDate,
-    amount,
+    amount: baseAmount,
+    direction: colDir ?? baseDir,
+    currency: currency || "CNY",
+    accountNo,
     counterpartyName: counterpartyName || undefined,
     counterpartyAccount: counterpartyAccount || undefined,
     counterpartyBank: counterpartyBank || undefined,
@@ -170,7 +224,7 @@ export async function parseStatementFile(
   let rows: Array<Record<string, unknown>>;
   if (lower.endsWith(".csv") || lower.endsWith(".txt")) {
     const { parseDelimitedText } = await import("@/lib/reconciliation/statement-text");
-    rows = parseDelimitedText(buffer.toString("utf-8"));
+    rows = parseDelimitedText(decodeStatementBuffer(buffer));
   } else if (lower.endsWith(".xlsx")) {
     const { default: ExcelJS } = await import("exceljs");
     const wb = new ExcelJS.Workbook();
@@ -192,10 +246,13 @@ export async function parseStatementFile(
         const h = headers[col - 1];
         if (h) r[h] = cellText(cell.value);
       });
-      if (Object.values(r).some((v) => String(v).trim() !== "")) rows.push(r);
+      if (Object.values(r).some((v) => String(v).trim() !== "")) {
+        Object.defineProperty(r, "__sourceRow", { value: rowNumber, enumerable: false });
+        rows.push(r);
+      }
     });
   } else {
-    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "仅支持 .xlsx / .csv 文件", 400);
+    throw new ApiError(ERROR_CODES.VALIDATION_FAILED, "仅支持 .xlsx / .csv / .txt 文件", 400);
   }
 
   if (rows.length === 0) {
@@ -211,9 +268,15 @@ export async function parseStatementFile(
 function cellText(value: ExcelJS.CellValue): string {
   if (value == null) return "";
   if (value instanceof Date) {
-    const y = value.getFullYear();
-    const m = String(value.getMonth() + 1).padStart(2, "0");
-    const d = String(value.getDate()).padStart(2, "0");
+    const y = value.getUTCFullYear();
+    const m = String(value.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(value.getUTCDate()).padStart(2, "0");
+    const hh = value.getUTCHours();
+    const mm = value.getUTCMinutes();
+    const ss = value.getUTCSeconds();
+    if (hh !== 0 || mm !== 0 || ss !== 0) {
+      return `${y}-${m}-${d} ${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+    }
     return `${y}-${m}-${d}`;
   }
   if (typeof value === "object") {
@@ -232,7 +295,13 @@ function cellText(value: ExcelJS.CellValue): string {
  */
 export async function importBankTransactions(
   user: SessionUser,
-  rows: Array<Record<string, unknown>>
+  rows: Array<Record<string, unknown>>,
+  options?: {
+    accountNo?: string;
+    sourceRowNumbers?: number[];
+    fileName?: string;
+    sourceType?: string;
+  },
 ): Promise<ImportBatchResult> {
   requireReconciliationPermission(user, ACTION.CREATE);
   requireFinanceOrAdmin(user);
@@ -248,34 +317,41 @@ export async function importBankTransactions(
   const skippedRows: Array<{ row: number; message: string }> = [];
   let success = 0;
 
-  // 先解析所有行，收集错误
+  // 先解析所有行，收集错误（优先使用源物理行号 / options.sourceRowNumbers）
   const parsedRows: Array<{ rowIndex: number; data: ReturnType<typeof parseBankTransactionRow> }> = [];
   for (let i = 0; i < rows.length; i++) {
-    const rowIndex = i + 2; // Excel 行号从 2 开始（第 1 行是表头）
+    const srcOpt = options?.sourceRowNumbers?.[i];
+    const rowIndex =
+      typeof srcOpt === "number" && Number.isInteger(srcOpt) && srcOpt > 0
+        ? srcOpt
+        : getSourceRow(rows[i]!, i + 2);
     try {
-      const data = parseBankTransactionRow(rows[i]!, rowIndex);
+      const data = parseBankTransactionRow(rows[i]!, rowIndex, { accountNo: options?.accountNo });
       parsedRows.push({ rowIndex, data });
     } catch (e) {
       errors.push({ row: rowIndex, message: e instanceof Error ? e.message : "解析失败" });
     }
   }
 
-  // 去重: 同批次内 (bankRefNo, transactionDate, amount) 重复的行只保留第一条，其余明确记为跳过并保留行号
+  const dedupeKey = (data: ReturnType<typeof parseBankTransactionRow>): string =>
+    `${data.accountNo}|${data.bankRefNo}|${data.transactionDate.toISOString()}|${new Prisma.Decimal(data.amount).toFixed(2)}|${data.direction}|${data.currency}`;
+
+  // 去重: 同批次内同账号+流水号+日期+金额+方向+币种只保留第一条，其余明确记为跳过并保留真实源行号
   const uniqueRows: typeof parsedRows = [];
   const firstSeenRow = new Map<string, number>();
   for (const item of parsedRows) {
     const { rowIndex, data } = item;
-    const key = `${data.bankRefNo}|${data.transactionDate.toISOString()}|${data.amount}`;
+    const key = dedupeKey(data);
     const firstRow = firstSeenRow.get(key);
     if (firstRow !== undefined) {
-      skippedRows.push({ row: rowIndex, message: `与第 ${firstRow} 行流水号、日期、金额重复，已跳过` });
+      skippedRows.push({ row: rowIndex, message: `与第 ${firstRow} 行账号、流水号、日期、金额、方向重复，已跳过` });
       continue;
     }
     firstSeenRow.set(key, rowIndex);
     uniqueRows.push(item);
   }
 
-  // 批量插入（已存在的记为跳过；真实插入异常计入失败并保留原始 Excel 行号）
+  // 逐行插入：唯一冲突(P2002)记跳过；非 P2002 异常只向用户返回安全文案并服务端记日志
   for (const { rowIndex, data } of uniqueRows) {
     try {
       await prisma.bankTransaction.create({
@@ -288,16 +364,41 @@ export async function importBankTransactions(
       success++;
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-        skippedRows.push({ row: rowIndex, message: "相同流水号、交易日期、金额的流水已存在，已跳过" });
+        skippedRows.push({ row: rowIndex, message: "相同账号、流水号、交易日期、金额、方向、币种的流水已存在，已跳过" });
         continue;
       }
-      errors.push({ row: rowIndex, message: `插入失败: ${e instanceof Error ? e.message : "未知错误"}` });
+      console.error("[reconciliation] bank tx insert failed", { batchId, rowIndex, error: e });
+      errors.push({ row: rowIndex, message: "写入失败，请联系管理员查看服务端日志" });
     }
   }
 
   // 按原始 Excel 行号排序，方便对照源表逐行核对
   errors.sort((a, b) => a.row - b.row);
   skippedRows.sort((a, b) => a.row - b.row);
+
+  const batchCounts = {
+    fileName: options?.fileName ?? null,
+    sourceType: options?.sourceType ?? (options?.fileName ? "FILE" : "PASTE"),
+    accountNo: options?.accountNo?.trim() || null,
+    totalRows: rows.length,
+    successCount: success,
+    skippedCount: skippedRows.length,
+    failedCount: errors.length,
+  };
+  await prisma.$transaction(async (tx) => {
+    await tx.bankImportBatch.upsert({
+      where: { id: batchId },
+      create: { id: batchId, importedById: user.id, ...batchCounts },
+      update: batchCounts,
+    });
+    await audit(tx, {
+      actorId: user.id,
+      action: "RECONCILIATION_IMPORT",
+      entity: "BankImportBatch",
+      entityId: batchId,
+      after: batchCounts,
+    });
+  });
 
   return {
     batchId,
@@ -308,6 +409,13 @@ export async function importBankTransactions(
     errors,
     skippedRows,
   };
+}
+
+/** 下载银行流水导入模板（权限与导入一致） */
+export async function getBankImportTemplate(user: SessionUser): Promise<Buffer> {
+  requireReconciliationPermission(user, ACTION.CREATE);
+  requireFinanceOrAdmin(user);
+  return buildBankImportTemplate();
 }
 
 // =====================================================
@@ -1006,17 +1114,19 @@ export async function listBankTransactions(
     endDate?: string;
     minAmount?: number;
     maxAmount?: number;
+    direction?: string;
   }
 ) {
   requireReconciliationPermission(user, ACTION.READ);
 
-  const { page, pageSize, matchStatus, keyword, startDate, endDate, minAmount, maxAmount } = params;
+  const { page, pageSize, matchStatus, keyword, startDate, endDate, minAmount, maxAmount, direction } = params;
 
   // SUGGESTED 是虚拟状态: 数据上仍是 UNMATCHED, 只是引擎已给出 ≥60 分建议
   const isSuggested = matchStatus === "SUGGESTED";
 
   const where: Prisma.BankTransactionWhereInput = {
     deletedAt: null,
+    ...(direction ? { direction } : {}),
     ...(matchStatus
       ? isSuggested
         ? { matchStatus: "UNMATCHED", matchScore: { gte: 60 } }
@@ -1062,7 +1172,7 @@ export async function listBankTransactions(
             paymentNo: true,
             amount: true,
             status: true,
-            invoice: { select: { invoiceNo: true } },
+            invoice: { select: { invoiceNo: true, applicationNo: true } },
             contract: { select: { contractNo: true } },
             customer: { select: { name: true } },
           },

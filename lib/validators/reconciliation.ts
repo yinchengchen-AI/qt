@@ -6,6 +6,9 @@ import { z } from "zod";
 
 export const bankTransactionImportSchema = z.object({
   rows: z.array(z.record(z.string(), z.unknown())).min(1, "至少导入一行数据").max(5000, "单次最多导入 5000 行"),
+  accountNo: z.string().trim().max(100).optional(),
+  sourceRows: z.array(z.number().int().positive()).max(5000, "sourceRows 长度超限").optional(),
+  fileName: z.string().max(255).optional(),
 });
 
 export type BankTransactionImportInput = z.infer<typeof bankTransactionImportSchema>;
@@ -23,6 +26,7 @@ export const bankTransactionListQuerySchema = z.object({
   endDate: z.string().optional(),
   minAmount: z.coerce.number().optional(),
   maxAmount: z.coerce.number().optional(),
+  direction: z.enum(["IN", "OUT"]).optional(),
 });
 
 export type BankTransactionListQuery = z.infer<typeof bankTransactionListQuerySchema>;
