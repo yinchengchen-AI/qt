@@ -9,7 +9,7 @@
 //   - trustHost 显式 (P1-3)
 //   - lastLoginAt 失败不阻塞主流程 (P3-3)
 //   - mustChangePassword 写入 jwt, 强制跳改密页
-import type { AuthOptions } from "next-auth";
+import type { AuthOptions, Session } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcrypt";
 import { prisma } from "@/server/db/prisma";
@@ -48,7 +48,7 @@ declare module "next-auth" {
     roleVersion: number;
     mustChangePassword: boolean;
     /** 登录时 +1 的会话版本号; JWT 校验 sessionVersion === user.sessionVersion
-     *  不等时 jwt callback 返 null, 触发前端 /login?reason=session-revoked */
+     *  不等时 jwt callback 返 null, session 输出空 body, 前端按未登录跳 /login */
     sessionVersion: number;
     /** 登录页"7 天内自动登录"勾选状态:false 明确 8h 过期,true/缺省 走 session.maxAge (7d) */
     remember?: boolean;
@@ -183,7 +183,12 @@ export const authOptions: AuthOptions = {
   jwt: {
     async encode(params) {
       const { token, maxAge, ...rest } = params;
-      const effectiveMaxAge = token?.remember === false ? 8 * 60 * 60 : maxAge;
+      // jwt 回调在单点互踢/账号禁用/删除时返回 null, NextAuth v4 会把 token: null 继续传给 jwt.encode。
+      // defaultJwtEncode 的默认参数 token = {} 对 null 不生效, EncryptJWT(null) 会抛
+      // "JWT Claims Set MUST be an object"。返回 "" 时 SessionStore.chunk("") 只下发已有 Cookie 分片的
+      // Max-Age=0 删除项, 不写空 JWT, 让浏览器在下一次 /api/auth/session 响应中清掉失效 Cookie。
+      if (!token) return "";
+      const effectiveMaxAge = token.remember === false ? 8 * 60 * 60 : maxAge;
       return await defaultJwtEncode({ ...rest, token, maxAge: effectiveMaxAge });
     },
     async decode(params) {
@@ -324,7 +329,7 @@ export const authOptions: AuthOptions = {
           return null as unknown as typeof token;
         }
         // 单点登录校验:新登录会让 user.sessionVersion +1, 旧 token 不等 → 失效
-        // (前端跳到 /login?reason=session-revoked, 提示用户在另一台设备登录)
+        // (session 回调输出空 body, 页面重定向 /login)
         if (typeof token.sessionVersion === "number" && token.sessionVersion !== u.sessionVersion) {
           return null as unknown as typeof token;
         }
@@ -343,10 +348,13 @@ export const authOptions: AuthOptions = {
       return token;
     },
     async session({ session, token }) {
-      // jwt 回调在用户被禁用/删除/sessionVersion 不一致（单点互踢）时返回 null：
-      // NextAuth v4 仍可能调用 session 回调并传入 null/空 token，必须防御性清空用户而不是解引用崩溃。
+      // jwt 回调在用户被禁用/删除/sessionVersion 不一致（单点互踢）时返回 null。
+      // NextAuth v4 自身的未登录响应就是零键 body = {}（session.js 未取到 sessionToken 时的初值）：
+      // 只有零键对象才会让 getServerSession 的 Object.keys(body).length 与客户端 fetchData 都判为未登录(null)。
+      // 若返回 { ...session, user: undefined }, getServerSession 仍返回 { user: undefined } 真值对象,
+      // 导致布局读 session.user.mustChangePassword 抛 500 (线上 digest 1278669662)。
       if (!token || typeof token.uid !== "string" || !token.uid || !token.roleCode) {
-        return { ...session, user: undefined };
+        return {} as unknown as Session;
       }
       // 每次请求都从 DB 拉一次最新权限 (2s 内走 rolePermCache), 灌进 lib/permissions 的
       // runtimeCache, 这样后续 requirePermission(roleCode, ...) 都基于 DB 真源判断.

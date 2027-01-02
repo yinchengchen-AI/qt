@@ -209,8 +209,8 @@ function LoginForm({ quickFillPassword }: { quickFillPassword: string }) {
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => { setHydrated(true); }, []);
 
-  // 单点登录:被另一台设备登录踢出时, jwt callback 返 null 触发
-  // NextAuth 重定向到 ?error=SessionRequired. 监听并显示提示.
+  // 单点登录:被另一台设备登录踢出时, 受保护布局检测到失效会话 Cookie 回跳 ?reason=session-revoked
+  // (兼容历史 ?error=SessionRequired)。监听并显示提示。
   useEffect(() => {
     const reason = search.get("reason");
     const err = search.get("error");
