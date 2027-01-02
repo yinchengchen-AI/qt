@@ -235,6 +235,7 @@ set -a && . /opt/qt/.env && set +a
 | 现象 / 报错 | 定位与处理 |
 |---|---|
 | 浏览器登录后又回登录页、`session-revoked` | 1) 该账号是否在另一台设备/标签页重新登录（单点登录 `sessionVersion` +1 会踢旧设备）；2) HTTPS 站点是否忘了 `FORCE_HTTPS=true`；3) 服务器时间是否漂移 |
+| 历史版本页面报 500 `错误编号: 1278669662`（日志 `JWT Claims Set MUST be an object` + `mustChangePassword` of undefined） | v0.32.0 及之前版本在会话被顶号/禁用/删除后的 NextAuth `jwt.encode`/`session` 回调链路缺陷，`v0.32.1` 已修复。升级部署后让用户刷新页面即可自动跳回 `/login?reason=session-revoked`（无需手工清 Cookie）；若临时不能升级，让用户手动清除站点 Cookie 或开无痕窗口重新登录可绕过死循环 |
 | 登录接口 429 | `proxy.ts` 对 credentials signin 有 5 次/分钟桶，route 层有 5 分钟 20 次失败 IP 限速，账号另有 DB 失败锁定。停止连续重试；管理员可在审计日志 → 安全审计解锁账号（同时清账号锁定与最近 IP 桶） |
 | 登录后所有业务 API 返回 403“请先修改登录密码” | 账号 `mustChangePassword=true`（新建员工或管理员重置密码后的预期行为），到 `/change-password` 完成改密 |
 | 密码重置链接无效/过期 | token 30 分钟过期且一次性；且当前登录页不发放 token。正常路径请管理员在【员工列表】重置密码，再用临时密码登录改密 |

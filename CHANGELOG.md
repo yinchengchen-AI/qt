@@ -2,6 +2,30 @@
 
 本文件记录 qt-biz 每个版本的详细变更。项目快速入口请见 [README.md](README.md)。
 
+## v0.32.1(2027-01-02)热修复：会话失效（单点互踢/禁用/删除）导致 500 死循环（错误编号 1278669662）
+
+修复线上 P1 可用性故障：账号在另一台设备/标签页登录（单点登录 `sessionVersion` 不一致）、被管理员禁用/删除，或改密/重置密码导致旧 JWT 版本过期后，旧会话访问系统报 500 并展示 `错误编号: 1278669662`，且浏览器 Cookie 未被清除，刷新或点击返回工作台都重复 500，用户无法自行回到登录页重新登录。
+
+### 根因链路
+
+NextAuth v4 的 `session` 路由在 `jwt` 回调返回 `null`（本项目用于踢下线）后，仍会继续调用 `session` 回调并把结果写入 `response.body`，随后调用 `jwt.encode({ token: null })`：
+
+1. 自定义 `jwt.encode` 将 `token: null` 透传给 `defaultJwtEncode`；后者默认参数 `token = {}` 对 `null` 不生效，`new EncryptJWT(null)` 抛 `TypeError: JWT Claims Set MUST be an object`（日志中的 `[next-auth][error][JWT_SESSION_ERROR]`）。
+2. `jwt.encode` 抛错被 NextAuth 捕获时，`response.body` 已被赋值为 `session` 回调返回的 `{ ...session, user: undefined }`。`getServerSession` 只检查 `Object.keys(body).length` 而 `user: undefined` 也是自有键，于是返回真值对象 `{ user: undefined }`；HTTP `/api/auth/session` 在 RSC 内 `setCookie` 又是空操作，失效 Cookie 留在浏览器里。
+3. `app/(app)/layout.tsx` 仅判断 `if (!session)` 后读取 `session.user.mustChangePassword`，抛出 `Cannot read properties of undefined (reading 'mustChangePassword')`，以 `digest: '1278669662'` 渲染全局 500 页。
+
+### 修复内容
+
+- **`jwt.encode` 空 token 保护**（`server/auth/index.ts`）：`token` 为空（`null/undefined`）时直接返回 `""`。NextAuth 原生 `SessionStore.chunk("")` 此时只下发已有会话 Cookie（含 `.0/.1` 分片）的 `Max-Age=0` 删除项而不写入空 JWT，`/api/auth/session` 在下一次响应中干净清除浏览器失效 Cookie，不再产生 `JWT_SESSION_ERROR`。
+- **`session` 回调输出零键空 body**：token 为空或缺 `uid`/`roleCode` 时返回 `{}`（与 NextAuth 自身无 sessionToken 时的未登录响应完全一致），保证 `getServerSession` 与客户端 `fetchData`/`useSession` 都严格得到 `null`（未登录），绝不再返回 `{ user: undefined }`。
+- **页面空值守卫与回跳提示**：`app/(app)/layout.tsx`、`app/page.tsx` 统一改为 `!session?.user` 判空（与 dashboard/overview/change-password 页对齐）；受保护布局对携带已失效会话 Cookie（含分片 Cookie）的请求回跳 `/login?reason=session-revoked`，展示“在另一台设备登录已自动登出”提示（对齐 `USER_MANUAL.md`），无 Cookie 的普通访客回跳纯 `/login`。
+
+### 兼容与影响声明
+
+- **Auth / 权限语义**：单点互踢（新登录 `sessionVersion +1` 踢旧设备）、禁用/删除立即失效、改密后重新登录、`remember` 未勾选 8h / 勾选 7d 的 JWT 硬上限以及 2s `loadActiveUser` 身份缓存 TTL 均保持不变；不改 `Role.permissions`、不改权限矩阵。仅把“会话失效”的落地表现从 500 死循环修正为跳登录页并清 Cookie。
+- **DB schema / migrations**：无变化（0 新迁移，历史 SQL 零改动）。**Storage**：无变化。无需人工清库或改用户密码；已被卡住的用户部署后刷新页面（浏览器后台 `/api/auth/session` 也会清 Cookie）即自动回登录页。
+- **测试与验证**：新增 `tests/unit/server/auth-session-revocation.test.ts`（4 例，直接驱动 NextAuth `AuthHandler` + 真实 JWE 加解密）与 `tests/e2e/31-session-revocation.spec.ts`（顶号跳登录/清 Cookie/免手动清 Cookie 直接重登成功/禁用账号）。`typecheck`、`lint`、生产 `build` 通过；隔离库 Vitest 2341 通过（19 个失败均为本机 Windows `spawnSync npx/tsx ENOENT`、WSL 无 `/bin/bash` 与 SQL CRLF 环境差异，与本改动无关，CI Ubuntu 无此问题）；生产模式 Chromium E2E 会话失效 3 例 + 会话生命周期 2 例 + `auto-login` 2 例全通过（连续跑时注意登录接口同 IP 5 次/分钟限流）。
+
 ## v0.32.0(2027-01-01)核心业务与财务闭环升级与 2026 年度经营回顾：全屏动画、多票分摊、对账加固与资金并发治理
 
 本版合并发布两条已完成并统一验证的主线：① 按“先止损、再补流程与对账闭环、后做模型与统计结构升级”落地核心业务与财务模块改造（覆盖前后端、数据库迁移、CLI 脚本、测试与持续维护文档）；② 上线 2026 年度经营回顾全屏故事动画与每年 1 月自动登录提醒（含独立提醒状态表与接口）。历史迁移 SQL 零修改、零依赖新增、两份 lockfile 未变；**不静默改写 `Role.permissions` 或种子字典**。

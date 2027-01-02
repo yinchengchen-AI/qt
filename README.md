@@ -6,12 +6,12 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7.9.1-2d3748)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Release](https://img.shields.io/badge/release-v0.32.0-blue)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.32.1-blue)](CHANGELOG.md)
 [![CI](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yinchengchen-AI/qt/actions/workflows/ci.yml)
 
 面向杭州企泰安全科技的内部业务管理平台，覆盖客户、合同、开票、回款、银行对账、统计分析、通知公告与系统治理。
 
-- **当前代码版本**：`v0.32.0`（与 `package.json` 一致）。2027-01-01 完成核心业务与财务分阶段落地及年度经营回顾上线：新增 2026 年度经营回顾全屏故事动画与每年 1 月登录提醒（按会话与年度状态去重、分级实名榜）；财务侧落地发票申请单号/正式号分离与专票资料门、同合同多票分摊与统一有效已收、银行流水方向/去重/批次与导入模板、对账状态机与快照恢复加固、催收跟进与数据质量在线治理、首次确认时点 `confirmedAt` 与冻结历史账龄快照、合同发布/重开闭环及核心资金并发/锁序治理。详细变更与升级注意事项见 [CHANGELOG](CHANGELOG.md)。
+- **当前代码版本**：`v0.32.1`（与 `package.json` 一致）。2027-01-02 热修复会话失效（单点互踢/账号禁用/删除/改密作废旧会话）引发的 500 死循环（错误编号 `1278669662`）：现在会话失效会干净返回未登录、由 `/api/auth/session` 清除失效 Cookie，并回跳 `/login?reason=session-revoked` 提示重新登录。上一版 `v0.32.0`（2027-01-01）完成核心业务与财务分阶段落地及年度经营回顾上线：2026 年度经营回顾全屏故事动画与登录提醒；发票申请单号/正式号分离与专票资料门、同合同多票分摊与统一有效已收、银行流水方向/去重/批次与导入模板、对账状态机加固、催收与数据质量治理、`confirmedAt` 与冻结账龄快照、合同发布/重开闭环与资金并发治理。详细变更与升级注意事项见 [CHANGELOG](CHANGELOG.md)。
 - **文档入口**：[文档地图](docs/README.md) · [系统架构与业务设计](docs/architecture/DESIGN-v3.md) · [用户手册](docs/user/USER_MANUAL.md) · [部署说明](docs/ops/deploy-current.md) · [更新日志](CHANGELOG.md)
 - **贡献规则**：[AGENTS.md](AGENTS.md)（Claude Code 入口 [CLAUDE.md](CLAUDE.md) 指向同一套规则）
 
